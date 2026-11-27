@@ -76,7 +76,7 @@ export default function DiscoverPage() {
   // two on the next page, then rescoring all five, is the point.
   const [picked, setPicked] = useState<string[]>([]);
   const [applying, setApplying] = useState<string | null>(null);
-  const [confirmAuto, setConfirmAuto] = useState<{ ids: string[]; which: string } | null>(null);
+  const [confirmAuto, setConfirmAuto] = useState<{ ids: string[]; which: string; leads?: Lead[] } | null>(null);
   const [cleaning, setCleaning] = useState(false);
 
   // The address bar wins; a bare /discover (the nav link) falls back to the
@@ -182,6 +182,19 @@ export default function DiscoverPage() {
     load().catch((e) => (needsProfile(e) ? setNoProfile(true) : setError(e.message)));
   }, [load, ready]);
 
+  // Clear lead errors when switching tabs (status changes)
+  useEffect(() => {
+    setLeadErrors({});
+  }, [view.status]);
+
+  // Drop picks that aren't in eligible statuses (NEW or SHORTLISTED)
+  // This prevents stale picks from Processing or Applied tabs from being used
+  useEffect(() => {
+    if (view.status !== 'NEW' && view.status !== 'SHORTLISTED') {
+      setPicked([]);
+    }
+  }, [view.status]);
+
   useEffect(() => {
     api<{ rejectCategories: string[] }>('/api/sources')
       .then((d) => setCategories(d.rejectCategories))
@@ -198,12 +211,16 @@ export default function DiscoverPage() {
   // Which way "Find new jobs" opens: every company, or the one company last asked for.
   const [findScope, setFindScope] = useState<'find' | 'company'>('find');
   const [fullRefresh, setFullRefresh] = useState(false);
+  const [profileCountry, setProfileCountry] = useState<string | null>(null);
   useEffect(() => {
     let saved = '';
     try { saved = window.localStorage.getItem('ja.searchCountry') ?? ''; } catch { /* default below */ }
     if (saved === WORLDWIDE || countryByCode(saved)) { setCountry(saved); return; }
     api<{ profile: { country: string | null } | null }>('/api/profile')
-      .then((d) => setCountry(countryFromText(d.profile?.country)?.code ?? 'IN'))
+      .then((d) => {
+        setCountry(countryFromText(d.profile?.country)?.code ?? 'IN');
+        setProfileCountry(d.profile?.country ?? null);
+      })
       .catch(() => setCountry('IN'));
   }, []);
 
@@ -363,41 +380,64 @@ export default function DiscoverPage() {
    *
    * The server queues the lot in one request and works through them a few at
    * a time (five by default), so nothing here has to stay open once it returns.
+   *
+   * Only deep-scored (model-read) jobs are allowed for unattended submission.
    */
   async function autoApplyPicked() {
-    await autoApply([...picked], (n) => `${n} ticked job${n === 1 ? '' : 's'}`);
+    // Filter to only deep-scored jobs on the current page
+    const deepScoredLeads = leads.filter((l) => l.deepScored && picked.includes(l.id));
+    const deepScoredIds = deepScoredLeads.map((l) => l.id);
+    if (deepScoredIds.length === 0) {
+      setFlash('Only deep-scored jobs (marked "match" not "quick match") can be auto-applied. Use Rescore selected first.');
+      return;
+    }
+    if (deepScoredIds.length < picked.length) {
+      setFlash(`${deepScoredIds.length} of ${picked.length} selected jobs are deep-scored. Only those will be auto-applied.`);
+    }
+    await autoApply(deepScoredIds, (n) => `${n} ticked job${n === 1 ? '' : 's'}`, deepScoredLeads);
   }
 
   /**
    * Autopilot over the whole list: every job you have not acted on (For you
    * and Saved) whose match is at least AUTO_APPLY_MIN_MATCH, across all pages.
+   *
+   * Only deep-scored (model-read) jobs are included for unattended submission,
+   * and the same eligibility rules shown in the list are applied.
    */
   async function autoApplyGoodMatches() {
     setBusy('collect');
     setError(null);
-    let ids: string[] = [];
+    let leadsToApply: Lead[] = [];
+    const MAX_BULK_SIZE = 500; // Cap to prevent runaway batches
     try {
       for (const status of ['NEW', 'SHORTLISTED']) {
         for (let p = 1; ; p++) {
-          const r = await api<{ leads: Lead[]; pages: number }>(
-            `/api/leads?status=${status}&minScore=${AUTO_APPLY_MIN_MATCH}&sort=score&limit=100&page=${p}`,
+          // Require deep scoring (model-read) for unattended submission
+          // Apply the same filters as the list: excludeSenior, country, etc.
+          const filterParams = queryString(
+            { ...view, status, sort: 'score', depth: 'deep', minScore: String(AUTO_APPLY_MIN_MATCH) },
+            p,
           );
-          ids.push(...r.leads.map((l) => l.id));
+          const r = await api<{ leads: Lead[]; pages: number }>(`/api/leads?${filterParams}`);
+          leadsToApply.push(...r.leads);
           if (p >= r.pages) break;
+          if (leadsToApply.length >= MAX_BULK_SIZE) break;
         }
+        if (leadsToApply.length >= MAX_BULK_SIZE) break;
       }
-      ids = [...new Set(ids)];
+      leadsToApply = leadsToApply.slice(0, MAX_BULK_SIZE);
     } catch (e) {
       setError((e as Error).message);
       return;
     } finally {
       setBusy(null);
     }
-    if (!ids.length) {
-      setFlash(`No jobs at ${AUTO_APPLY_MIN_MATCH}%+ match waiting to be applied to.`);
+    if (!leadsToApply.length) {
+      setFlash(`No deep-scored jobs at ${AUTO_APPLY_MIN_MATCH}%+ match waiting to be applied to.`);
       return;
     }
-    await autoApply(ids, (n) => `${n} job${n === 1 ? '' : 's'} at ${AUTO_APPLY_MIN_MATCH}%+ match`);
+    const ids = leadsToApply.map((l) => l.id);
+    await autoApply(ids, (n) => `${n} job${n === 1 ? '' : 's'} at ${AUTO_APPLY_MIN_MATCH}%+ match`, leadsToApply);
   }
 
   /**
@@ -405,8 +445,11 @@ export default function DiscoverPage() {
    * "block dialogs from this page" make it return false without showing
    * anything, and the button then silently does nothing.
    */
-  async function autoApply(ids: string[], describe: (n: number) => string) {
-    if (ids.length) setConfirmAuto({ ids, which: describe(ids.length) });
+  async function autoApply(ids: string[], describe: (n: number) => string, leads?: Lead[]) {
+    if (ids.length) {
+      // Leads should always be provided by the caller
+      setConfirmAuto({ ids, which: describe(ids.length), leads: leads ?? [] });
+    }
   }
 
   async function runAutoApply(ids: string[]) {
@@ -421,57 +464,65 @@ export default function DiscoverPage() {
     };
     let failed: Record<string, string> = {};
     let atOnce: number | null = null;
+    let alreadyInProgress = 0;
     setApplying(`Queuing ${ids.length} job${ids.length === 1 ? '' : 's'}…`);
     try {
-      const r = await api<{ failed: Array<{ id: string; error: string }>; concurrency: number }>(
+      const r = await api<{ failed: Array<{ id: string; error: string }>; concurrency: number; waiting: number }>(
         '/api/leads/apply-bulk',
         { method: 'POST', body: JSON.stringify({ ...options, ids }) },
       );
       failed = Object.fromEntries(r.failed.map((f) => [f.id, f.error]));
       atOnce = r.concurrency;
+      alreadyInProgress = r.waiting;
     } catch (e) {
-      // A server without the bulk route: hand them over one by one instead.
-      if (!(e instanceof ApiError && e.status === 404)) {
-        setApplying(null);
+      setApplying(null);
+      if (e instanceof ApiError && e.status === 404) {
+        setError('Bulk apply endpoint not available. Please update the server.');
+      } else {
         setError((e as Error).message);
-        return;
       }
-      failed = await queueOneByOne(ids, options);
+      return;
     }
     setApplying(null);
     const failedIds = Object.keys(failed);
     setLeadErrors(failed);
-    setPicked(failedIds);
-    const ok = ids.length - failedIds.length;
-    setFlash(
-      `Queued ${ok} job${ok === 1 ? '' : 's'} for auto-apply. ${atOnce ? `${atOnce} run at a time` : 'They run a few at a time'} and submit by themselves; you can leave this page. Follow along on Runs.` +
-        (failedIds.length ? ` ${failedIds.length} could not be queued — see the rows below.` : ''),
-    );
-    await load();
-  }
-
-  async function queueOneByOne(ids: string[], options: object): Promise<Record<string, string>> {
-    const failed: Record<string, string> = {};
-    let done = 0;
-    const next = [...ids];
-    const worker = async () => {
-      for (let id = next.shift(); id; id = next.shift()) {
-        try {
-          await api(`/api/leads/${id}/apply`, { method: 'POST', body: JSON.stringify(options) });
-        } catch (e) {
-          failed[id] = (e as Error).message;
-        }
-        done++;
-        setApplying(`Queuing ${done} of ${ids.length}…`);
+    // Keep only genuinely retryable failures selected
+    // Filter out NEEDS_HUMAN and other states that shouldn't be retried blindly
+    const retryableIds = failedIds.filter((id) => {
+      const error = failed[id];
+      // Don't auto-reselect items that need human attention
+      if (error?.includes('Needs your attention') || error?.includes('may already have been pressed')) {
+        return false;
       }
-    };
-    await Promise.all(Array.from({ length: Math.min(3, ids.length) }, worker));
-    return failed;
+      // Don't auto-reselect items that are already in progress
+      if (error?.includes('Already in progress') || error?.includes('Already applied')) {
+        return false;
+      }
+      return true;
+    });
+    setPicked(retryableIds);
+    const ok = ids.length - failedIds.length;
+    // Build the message from actual counts
+    const parts: string[] = [];
+    if (ok > 0) {
+      parts.push(`Queued ${ok} job${ok === 1 ? '' : 's'} for auto-apply.`);
+      if (atOnce) parts.push(`${atOnce} run at a time.`);
+      parts.push('You can leave this page. Follow along on Runs.');
+    }
+    if (alreadyInProgress > 0) {
+      parts.push(`${alreadyInProgress} already in progress.`);
+    }
+    if (failedIds.length > 0) {
+      parts.push(`${failedIds.length} could not be queued — see the rows below.`);
+    }
+    setFlash(parts.join(' '));
+    await load();
   }
 
   const pageIds = leads.map((l) => l.id);
   const allPicked = pageIds.length > 0 && pageIds.every((id) => picked.includes(id));
   const filtered = FILTER_KEYS.some((k) => !isDefault(view, k));
+  const canPick = view.status === 'NEW' || view.status === 'SHORTLISTED';
 
   if (noProfile) return <Welcome />;
 
@@ -592,6 +643,7 @@ export default function DiscoverPage() {
           onRescore={rescorePicked}
           applying={applying}
           onAutoApply={autoApplyPicked}
+          currentStatus={view.status}
         />
 
         {loading ? (
@@ -632,6 +684,7 @@ export default function DiscoverPage() {
                 onShortlist={() => decide(lead, 'shortlist')}
                 onApplied={() => decide(lead, 'applied')}
                 onReject={() => setRejecting(lead)}
+                canPick={canPick}
               />
             ))}
           </div>
@@ -674,15 +727,36 @@ export default function DiscoverPage() {
       )}
       {confirmAuto && (
         <div className="modal-backdrop" onClick={() => setConfirmAuto(null)}>
-          <div className="modal" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
-            <h2 style={{ margin: '0 0 .2rem' }}>
+          <div className="modal" role="dialog" aria-modal="true" aria-labelledby="auto-apply-title" onClick={(e) => e.stopPropagation()}>
+            <h2 id="auto-apply-title" style={{ margin: '0 0 .2rem' }}>
               Auto-apply to {confirmAuto.which}?
             </h2>
             <p className="sub">
-              Each one is filled in and submitted without asking you first. Anything that needs you — a
+              Each one is filled in and submitted without asking you first. These are submitted unattended and cannot be recalled. Anything that needs you — a
               question it cannot answer from your profile, a captcha, a sign-in — is set aside and the rest
               carry on.
             </p>
+            {confirmAuto.leads && confirmAuto.leads.length > 0 && (
+              <div style={{ margin: '1rem 0', maxHeight: '20rem', overflowY: 'auto', fontSize: '0.9rem' }}>
+                <p className="muted" style={{ margin: '0 0 0.5rem' }}>
+                  {confirmAuto.leads.length} job{confirmAuto.leads.length === 1 ? '' : 's'} will be submitted at a rate of 5 per hour.
+                </p>
+                <ul style={{ margin: 0, paddingLeft: '1.2rem' }}>
+                  {confirmAuto.leads.slice(0, 20).map((lead) => (
+                    <li key={lead.id} style={{ marginBottom: '0.3rem' }}>
+                      <strong>{lead.companyName}</strong> · {lead.title}
+                      {lead.location && ` · ${lead.location}`}
+                      {profileCountry && lead.location && !lead.location.toLowerCase().includes(profileCountry.toLowerCase()) && (
+                        <span style={{ color: 'var(--color-warn)', marginLeft: '0.5rem' }}>⚠️ Outside your country</span>
+                      )}
+                    </li>
+                  ))}
+                  {confirmAuto.leads.length > 20 && (
+                    <li className="muted">… and {confirmAuto.leads.length - 20} more</li>
+                  )}
+                </ul>
+              </div>
+            )}
             <div className="row">
               <button className="primary" onClick={() => void runAutoApply(confirmAuto.ids)}>
                 Apply and submit

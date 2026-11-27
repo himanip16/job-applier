@@ -112,6 +112,21 @@ export const config = {
    * two. It exists to stop a loop, not to limit legitimate applications.
    */
   maxApplicationSteps: num(process.env.MAX_APPLICATION_STEPS, 12),
+  /**
+   * Maximum total iterations (including re-reads) for the entire walk.
+   * This bounds loops where re-reads decrement the step counter.
+   */
+  maxWalkIterations: num(process.env.MAX_WALK_ITERATIONS, 100),
+  /**
+   * Maximum wall-clock time for the entire walk, in milliseconds.
+   * Prevents a single slow step from blocking the run indefinitely.
+   */
+  maxWalkTimeMs: num(process.env.MAX_WALK_TIME_MS, 15 * 60 * 1000),
+  /**
+   * Maximum time to wait for human intervention (in milliseconds).
+   * Prevents an unattended batch from waiting forever on one application.
+   */
+  humanGateTimeoutMs: num(process.env.HUMAN_GATE_TIMEOUT_MS, 24 * 60 * 60 * 1000),
   maxSubmitsPerHour: num(process.env.MAX_SUBMITS_PER_HOUR, 10),
   /**
    * How long to wait between retries after a retryable model error, in ms.
@@ -152,6 +167,15 @@ export const config = {
    */
   validateSalary: bool(process.env.VALIDATE_SALARY, true),
   validateExperience: bool(process.env.VALIDATE_EXPERIENCE, true),
+
+  /**
+   * Company limit validation behavior.
+   *
+   * Controls what happens when a company application limit is reached:
+   * - 'block': Prevent the application from being created
+   * - 'warn': Allow the application but show a warning to the user
+   */
+  companyLimitBehavior: (process.env.COMPANY_LIMIT_BEHAVIOR as 'block' | 'warn') ?? 'block',
 
   /**
    * LLM cost tracking.

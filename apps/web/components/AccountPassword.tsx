@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useRef } from 'react';
 import { api } from '../lib/api';
 
 interface Waiting {
@@ -35,24 +35,51 @@ export function AccountPassword({ waiting }: { waiting: Waiting | null }) {
   const [confirmValue, setConfirmValue] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [checkError, setCheckError] = useState<string | null>(null);
+  const passwordInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!wall) return;
     let cancelled = false;
+    setLoading(true);
+    setCheckError(null);
     api<{ settings: Array<{ key: string; set: boolean }> }>('/api/settings')
       .then((r) => {
-        if (!cancelled) setSaved(Boolean(r.settings.find((x) => x.key === 'JOB_SITE_PASSWORD')?.set));
+        if (!cancelled) {
+          setSaved(Boolean(r.settings.find((x) => x.key === 'JOB_SITE_PASSWORD')?.set));
+          setLoading(false);
+        }
       })
-      .catch(() => {
-        // Unknown: better silent than a popup asking for something already saved.
-        if (!cancelled) setSaved(true);
+      .catch((error) => {
+        if (!cancelled) {
+          setCheckError((error as Error).message || 'Failed to check password status');
+          setLoading(false);
+        }
       });
     return () => {
       cancelled = true;
     };
   }, [wall, waiting?.id]);
 
-  if (!wall || saved !== false || dismissed === waiting!.id) return null;
+  useEffect(() => {
+    if (!wall) return;
+    const handleEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !busy) {
+        setDismissed(waiting!.id);
+      }
+    };
+    window.addEventListener('keydown', handleEscape);
+    return () => window.removeEventListener('keydown', handleEscape);
+  }, [wall, waiting?.id, busy]);
+
+  useEffect(() => {
+    if (wall && !checkError && passwordInputRef.current) {
+      passwordInputRef.current.focus();
+    }
+  }, [wall, checkError]);
+
+  if (!wall || (saved === true && !checkError && !loading) || dismissed === waiting!.id) return null;
 
   const problem =
     value.length < 8
@@ -88,47 +115,63 @@ export function AccountPassword({ waiting }: { waiting: Waiting | null }) {
   }
 
   return (
-    <div className="modal-backdrop" onClick={() => setDismissed(waiting!.id)}>
+    <div className="modal-backdrop">
       <form className="modal" onSubmit={save} onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
-        <h2 style={{ margin: '0 0 .2rem' }}>Password for job site accounts</h2>
-        <p className="sub">
-          {waiting!.title} — {waiting!.company} wants you to create an account or sign in. Choose a
-          password and the run fills it in with your profile email and carries on. It is saved and
-          used for every later job site account too. You can change it in Settings.
-        </p>
-        <label style={{ display: 'block', marginTop: '.8rem' }}>
-          Password
-          <input
-            type="password"
-            value={value}
-            onChange={(e) => setValue(e.target.value)}
-            autoComplete="new-password"
-            autoFocus
-            spellCheck={false}
-          />
-        </label>
-        <label style={{ display: 'block', marginTop: '.6rem' }}>
-          Type it again
-          <input
-            type="password"
-            value={confirmValue}
-            onChange={(e) => setConfirmValue(e.target.value)}
-            autoComplete="new-password"
-            spellCheck={false}
-          />
-        </label>
-        <p className="muted small" style={{ marginTop: '.5rem' }}>
-          Most sites want 8+ characters with upper and lower case, a number and a symbol.
-        </p>
-        {err && <div className="notice bad" style={{ margin: '.8rem 0' }}>{err}</div>}
-        <div className="row" style={{ marginTop: '1rem' }}>
-          <button className="primary" disabled={busy || !value || !confirmValue}>
-            {busy ? 'Saving…' : 'Save and sign in'}
-          </button>
-          <button type="button" className="ghost" disabled={busy} onClick={() => setDismissed(waiting!.id)}>
-            I will do it in the browser
-          </button>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'start' }}>
+          <h2 style={{ margin: '0 0 .2rem' }}>Password for job site accounts</h2>
+          <button type="button" className="ghost" disabled={busy} onClick={() => setDismissed(waiting!.id)} style={{ padding: '0.5rem', lineHeight: '1' }}>✕</button>
         </div>
+        {loading ? (
+          <p className="sub">Checking password status…</p>
+        ) : checkError ? (
+          <div className="notice bad" style={{ margin: '.8rem 0' }}>
+            Unable to check password status: {checkError}
+            <button type="button" className="ghost" disabled={loading} onClick={() => setCheckError(null)} style={{ marginLeft: '0.5rem' }}>
+              Retry
+            </button>
+          </div>
+        ) : (
+          <>
+            <p className="sub">
+              {waiting!.title} — {waiting!.company} wants you to create an account or sign in. Choose a
+              password and the run fills it in with your profile email and carries on. It is saved and
+              used for every later job site account too. You can change it in Settings.
+            </p>
+            <label style={{ display: 'block', marginTop: '.8rem' }}>
+              Password
+              <input
+                ref={passwordInputRef}
+                type="password"
+                value={value}
+                onChange={(e) => setValue(e.target.value)}
+                autoComplete="new-password"
+                spellCheck={false}
+              />
+            </label>
+            <label style={{ display: 'block', marginTop: '.6rem' }}>
+              Type it again
+              <input
+                type="password"
+                value={confirmValue}
+                onChange={(e) => setConfirmValue(e.target.value)}
+                autoComplete="new-password"
+                spellCheck={false}
+              />
+            </label>
+            <p className="muted small" style={{ marginTop: '.5rem' }}>
+              Most sites want 8+ characters with upper and lower case, a number and a symbol.
+            </p>
+            {err && <div className="notice bad" style={{ margin: '.8rem 0' }}>{err}</div>}
+            <div className="row" style={{ marginTop: '1rem' }}>
+              <button className="primary" disabled={busy || !value || !confirmValue}>
+                {busy ? 'Saving…' : 'Save and sign in'}
+              </button>
+              <button type="button" className="ghost" disabled={busy} onClick={() => setDismissed(waiting!.id)}>
+                I will do it in the browser
+              </button>
+            </div>
+          </>
+        )}
       </form>
     </div>
   );

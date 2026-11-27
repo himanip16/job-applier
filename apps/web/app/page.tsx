@@ -1,7 +1,7 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { api } from '../lib/api';
+import { useEffect, useState, useRef } from 'react';
+import { api, ApiError } from '../lib/api';
 import { useOverview, type Overview } from '../lib/overview';
 import { useAuth } from '../lib/auth';
 
@@ -31,10 +31,20 @@ interface Health {
 export default function Home() {
   const auth = useAuth();
   // Without a profile there is no overview to fetch - it would only come back as an error.
-  const { data: ov, error } = useOverview(auth.authenticated && !!auth.profile);
+  const { data: ov, error, refresh } = useOverview(auth.authenticated && !!auth.profile);
   const [health, setHealth] = useState<Health | null>(null);
   const [healthError, setHealthError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Cleanup timeout on unmount
+  useEffect(() => {
+    return () => {
+      if (timeoutRef.current) {
+        clearTimeout(timeoutRef.current);
+      }
+    };
+  }, []);
 
   // Health is separate and barely changes — a key being added is the only
   // thing that moves it, and that already forces a reload of this page.
@@ -63,6 +73,15 @@ export default function Home() {
     );
   }
 
+  if (!auth.authenticated) {
+    return (
+      <div className="panel">
+        <h2>Sign in to continue</h2>
+        <a href="/signin" className="btn primary">Sign in</a>
+      </div>
+    );
+  }
+
   if (auth.authenticated && !auth.profile) {
     return (
       <div className="panel">
@@ -77,40 +96,47 @@ export default function Home() {
 
   if (error) {
     // Say which kind of failure it was; only an unreachable server needs the start command.
-    const unreachable = /failed to fetch|econnrefused|networkerror/i.test(error);
+    const unreachable = error.kind === 'network';
     const title = unreachable
       ? 'Cannot reach the server'
-      : /\b5\d\d\b/.test(error)
+      : error.status && error.status >= 500
         ? 'Server error'
         : 'Could not load your overview';
     return (
       <div className="panel">
         <h2>{title}</h2>
-        <div className="notice bad">{error}</div>
-        {unreachable && (
-          <div className="row" style={{ gap: '.6rem', marginTop: '.6rem' }}>
-            <button
-              onClick={() =>
-                navigator.clipboard?.writeText('pnpm dev:server').then(() => {
-                  setCopied(true);
-                  setTimeout(() => setCopied(false), 2000);
-                })
-              }
-            >
-              {copied ? 'Copied!' : 'Copy start command'}
-            </button>
-            <span className="small muted">Server runs on port 8787</span>
-          </div>
-        )}
+        <div className="notice bad">{error.message}</div>
+        <div className="row" style={{ gap: '.6rem', marginTop: '.6rem' }}>
+          <button onClick={() => refresh()}>Retry</button>
+          {unreachable && (
+            <>
+              <button
+                onClick={() =>
+                  navigator.clipboard?.writeText('pnpm dev:server')
+                    .then(() => {
+                      setCopied(true);
+                      timeoutRef.current = setTimeout(() => setCopied(false), 2000);
+                    })
+                    .catch(() => {
+                      // Clipboard write failed - silently ignore
+                    })
+                }
+              >
+                {copied ? 'Copied!' : 'Copy start command'}
+              </button>
+              <span className="small muted">Server runs on port 8787</span>
+            </>
+          )}
+        </div>
       </div>
     );
   }
 
-  const outstanding = ov?.needsYou.needsInput ?? 0;
+  const outstanding = ov?.needsYou.total ?? 0;
 
   return (
     <>
-      <Hero ov={ov} />
+      <Hero ov={ov} outstanding={outstanding} />
 
       <NotAppliedYet ov={ov} />
 
@@ -220,6 +246,20 @@ export default function Home() {
         <div className="panel">
           <h2>Status unavailable</h2>
           <div className="notice bad">{healthError}</div>
+          <div className="row" style={{ gap: '.6rem', marginTop: '.6rem' }}>
+            <button
+              onClick={() => {
+                setHealthError(null);
+                api<Health>('/api/health')
+                  .then(setHealth)
+                  .catch((err) => {
+                    setHealthError(err.message || 'Failed to load status');
+                  });
+              }}
+            >
+              Retry
+            </button>
+          </div>
         </div>
       ) : health ? (
         <StatusPanel health={health} submitted={ov?.counts.submitted ?? 0} />
@@ -285,10 +325,9 @@ function NotAppliedYet({ ov }: { ov: Overview | null }) {
   );
 }
 
-function Hero({ ov }: { ov: Overview | null }) {
+function Hero({ ov, outstanding }: { ov: Overview | null; outstanding: number }) {
   const c = ov?.counts;
   const y = ov?.needsYou;
-  const outstanding = y?.total ?? 0;
   const loading = !ov;
   const nothingYet = !loading && (c?.leadsTotal ?? 0) === 0 && (c?.submitted ?? 0) === 0;
 

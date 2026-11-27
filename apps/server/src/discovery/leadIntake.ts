@@ -96,7 +96,7 @@ export async function admit(
     tally.relevant++;
     // No location passes the country rule because it cannot be ruled out, not
     // because it matched. Counted, so the report can say how many.
-    if (!job.remote && !job.location?.trim()) tally.unknownLocation++;
+    if (job.remote !== 'remote' && !job.location?.trim()) tally.unknownLocation++;
 
     const canonical = canonicalUrl(job.url);
     if (intake.known.has(canonical)) {
@@ -123,7 +123,7 @@ export async function admit(
         title: job.title,
         companyName: named.companyName,
         location: job.location ?? null,
-        remote: job.remote,
+        remote: job.remote === 'remote',
         descriptionText: job.descriptionText,
         // Only the date the source gave; never a guess.
         postedAt: job.postedAt && !Number.isNaN(job.postedAt.getTime()) ? job.postedAt : null,

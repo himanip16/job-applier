@@ -1,7 +1,7 @@
 import { fileHint } from '../types.js';
 import type { Page } from 'playwright';
 import type { FormField } from '@ja/shared';
-import type { AtsAdapter, JobMeta } from '../types.js';
+import type { AtsAdapter, JobMeta, PageOrFrame, SubmitResult } from '../types.js';
 import { extractFields } from '../../browser/extract.js';
 import { openApplicationForm } from '../../browser/openForm.js';
 
@@ -98,7 +98,7 @@ export const appleAdapter: AtsAdapter = {
     });
   },
 
-  async readJobMeta(page): Promise<JobMeta> {
+  async readJobMeta(scope: PageOrFrame): Promise<JobMeta> {
     return page.evaluate(() => {
       const clean = (s: string | null | undefined) => (s ?? '').replace(/\s+/g, ' ').trim();
       const byId = (id: string) => clean(document.getElementById(id)?.innerText);
@@ -123,10 +123,10 @@ export const appleAdapter: AtsAdapter = {
     });
   },
 
-  async extractForm(page) {
-    const fields = await extractFields(page, { harvestComboboxOptions: true });
+  async extractForm(scope: PageOrFrame) {
+    const fields = await extractFields(scope, { harvestComboboxOptions: true });
     const kept = fields.filter((f) => !SKILL_SEARCH.test(`${f.name ?? ''} ${f.selector}`));
-    return nameEmploymentFields(page, kept);
+    return nameEmploymentFields(scope, kept);
   },
 
   fileInputs(fields) {
@@ -140,8 +140,8 @@ export const appleAdapter: AtsAdapter = {
     };
   },
 
-  async isFinalStep(page) {
-    return page.evaluate(() => {
+  async isFinalStep(scope: PageOrFrame) {
+    return scope.evaluate(() => {
       const steps = Array.from(document.querySelectorAll('.apply-progress-steps > li'));
       const current = steps.findIndex((li) => li.getAttribute('aria-current') === 'step');
       // No tracker: nothing to go on, so believe the button.
@@ -149,14 +149,18 @@ export const appleAdapter: AtsAdapter = {
     });
   },
 
-  async beforeAdvance(page) {
-    await saveOpenSections(page);
+  async beforeAdvance(scope: PageOrFrame) {
+    await saveOpenSections(scope);
   },
 
-  async submit(page) {
-    const own = page.locator('#apply-step-continue-button');
-    if (await own.isVisible().catch(() => false)) return own.click();
-    await page.getByRole('button', { name: /^(submit|submit application|submit resume)$/i }).first().click();
+  async submit(scope: PageOrFrame): Promise<SubmitResult> {
+    const own = scope.locator('#apply-step-continue-button');
+    if (await own.isVisible().catch(() => false)) {
+      await own.click();
+      return { outcome: 'UNKNOWN', detail: 'Submit clicked, awaiting confirmation' };
+    }
+    await scope.getByRole('button', { name: /^(submit|submit application|submit resume)$/i }).first().click();
+    return { outcome: 'UNKNOWN', detail: 'Submit clicked, awaiting confirmation' };
   },
 
   alwaysReview: true,
@@ -172,8 +176,8 @@ export const appleAdapter: AtsAdapter = {
 };
 
 /** "Employment 1: Start date month" for each employment editor control, from its id. */
-async function nameEmploymentFields(page: Page, fields: FormField[]): Promise<FormField[]> {
-  const ids = await page.evaluate(
+async function nameEmploymentFields(scope: PageOrFrame, fields: FormField[]): Promise<FormField[]> {
+  const ids = await scope.evaluate(
     (selectors) => selectors.map((s) => document.querySelector(s)?.id ?? ''),
     fields.map((f) => f.selector),
   );
@@ -195,14 +199,14 @@ async function nameEmploymentFields(page: Page, fields: FormField[]): Promise<Fo
  * Press Save on every open section editor. Each closes when Apple accepts it;
  * one that stays open has a complaint on it, which Continue then reports.
  */
-async function saveOpenSections(page: Page): Promise<void> {
-  const saves = page.locator(`${SECTION_SAVE}:visible`);
+async function saveOpenSections(scope: PageOrFrame): Promise<void> {
+  const saves = scope.locator(`${SECTION_SAVE}:visible`);
   for (let n = await saves.count(); n > 0; n--) {
     const save = saves.first();
     const id = await save.getAttribute('id').catch(() => null);
     if (!id) return;
     await save.click({ timeout: 5000 }).catch(() => {});
-    const closed = await page
+    const closed = await scope
       .locator(`#${id}`)
       .waitFor({ state: 'hidden', timeout: 10_000 })
       .then(() => true)

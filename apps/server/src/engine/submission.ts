@@ -1,22 +1,26 @@
 import type { Page } from 'playwright';
-import { getCanonical, type FormField, type ResolvedAnswer } from '@ja/shared';
-import { prisma } from '../lib/db.js';
+import type { FormField, ResolvedAnswer } from '@ja/shared';
 import { config } from '../lib/config.js';
 import { bus } from '../lib/events.js';
-import { screenshot, saveDom, unlessClosed } from '../browser/session.js';
+import { unlessClosed, screenshot } from '../browser/session.js';
 import { detectBlockers, detectSubmissionOutcome } from '../browser/blockers.js';
 import type { AdvanceControl } from '../browser/steps.js';
 import type { AtsAdapter } from '../ats/types.js';
-import { rememberAnswer } from './answerBank.js';
 import { abandon, park, reviewKey } from './waiters.js';
-import { artifact, setStatus } from './runLog.js';
-import { markLeadApplied } from './leadSync.js';
+import { setStatus, artifact } from './runLog.js';
 import { whileWaitingOnHuman } from './slots.js';
 import type { FieldPlanEntry } from './fieldPlan.js';
 import { recordManualSubmit, watchForManualSubmit } from './manualSubmit.js';
-import { thisApplicationOnly, type BrowserEdits } from './browserEdits.js';
+import type { BrowserEdits } from './browserEdits.js';
 import { writeOutboxEvent } from './outbox.js';
-import { bestEffort, expected } from '../lib/errorHandler.js';
+import { bestEffort } from '../lib/errorHandler.js';
+import { SubmissionBudgetError, enforceSubmitBudget, withSubmitLock, recentSubmits } from './submissionBudget.js';
+import { persistLearnedAnswers } from './answerPersister.js';
+import { captchaOnScreen, getVisibleCaptcha, findCaptcha } from './captchaHandler.js';
+import { handleValidationError } from './submissionValidator.js';
+import { captureFilledForm, captureAfterSubmit } from './submissionArtifacts.js';
+import { setAside, markSubmitted, markNeedsHuman, getJobIdForApplication } from './applicationStatus.js';
+import { markLeadApplied } from './leadSync.js';
 
 /**
  * The last few feet, which are the ones that matter.
@@ -27,7 +31,7 @@ import { bestEffort, expected } from '../lib/errorHandler.js';
  * visible on the page. An application that may or may not have gone through is
  * reported as needing a human, never as done.
  */
-export class SubmissionBudgetError extends Error {}
+export { SubmissionBudgetError };
 
 export async function finishApplication(args: {
   applicationId: string;
@@ -45,17 +49,12 @@ export async function finishApplication(args: {
     args;
 
   const fillable = fields.filter((f) => f.kind !== 'FILE');
-  await artifact(applicationId, 'screenshot', 'filled', await screenshot(page, applicationId, 'filled'));
-  await artifact(applicationId, 'dom', 'filled-dom', await saveDom(page, applicationId, 'filled'));
+  await captureFilledForm(applicationId, page);
 
   // ---- Blockers, second look ---------------------------------------------
   const blockers = await detectBlockers(page);
-  const captcha = blockers.find((b) => b.kind === 'CAPTCHA');
-  // Armed is not blocked. Invisible reCAPTCHA is on every Greenhouse form and
-  // usually passes on submit; setting aside every one of those meant autopilot
-  // never submitted a Greenhouse job at all. Only a challenge already showing
-  // needs a person before the click - one that appears on submit is caught after.
-  const challenge = captcha?.onScreen ? captcha : undefined;
+  const captcha = findCaptcha(blockers);
+  const challenge = getVisibleCaptcha(blockers);
 
   // ---- Review gate ---------------------------------------------------------
   //
@@ -76,13 +75,13 @@ export async function finishApplication(args: {
     await setAside(applicationId, reason);
     return;
   }
-  if (autopilot && captcha) {
-    await bus.emitEvent(applicationId, 'LOG', `${captcha.detail} Submitting anyway; if it challenges, this is set aside for you.`);
+  if (autopilot && challenge) {
+    await bus.emitEvent(applicationId, 'LOG', `${challenge.detail} Submitting anyway; if it challenges, this is set aside for you.`);
   }
 
   if (!autopilot) {
-    const reason = captcha
-      ? `${captcha.detail} The form is filled and waiting; solve the challenge in the browser, then approve here.`
+    const reason = challenge
+      ? `${challenge.detail} The form is filled and waiting; solve the challenge in the browser, then approve here.`
       : adapter.id === 'generic'
         ? 'Unrecognised site, so this always goes through review.'
         : adapter.alwaysReview
@@ -187,14 +186,10 @@ export async function finishApplication(args: {
       unlessClosed(page, detectSubmissionOutcome(page, urlBefore, 10 * 60_000), 'while waiting for the captcha'),
     );
   }
-  await artifact(applicationId, 'screenshot', 'after-submit', await screenshot(page, applicationId, 'after-submit'));
+  await captureAfterSubmit(applicationId, page);
 
   if (outcome.outcome === 'SUBMITTED') {
-    await prisma.application.update({
-      where: { id: applicationId },
-      data: { status: 'SUBMITTED', submittedAt: new Date(), confirmation: outcome.detail, blockedReason: null },
-    });
-    await bus.emitEvent(applicationId, 'STATUS', 'Submitted.', { status: 'SUBMITTED' });
+    await markSubmitted(applicationId, outcome.detail);
     await markLeadApplied(applicationId);
     await persistLearnedAnswers(applicationId, app.profileId, fillable, answers, companyKey);
     // Write outbox event for reliable delivery
@@ -212,188 +207,24 @@ export async function finishApplication(args: {
     return;
   }
 
-  if (outcome.outcome === 'VALIDATION_ERROR' && autopilot) {
-    await setAside(applicationId, `The form rejected the submission: ${outcome.detail}. It is still open in the browser.`);
-    return;
-  }
-
   if (outcome.outcome === 'VALIDATION_ERROR') {
-    const retryPromise = park<{ approved: boolean; note?: string }>(reviewKey(applicationId));
-    await setStatus(
+    await handleValidationError(
       applicationId,
-      'REVIEW',
-      `The form rejected the submission: ${outcome.detail}. It is still open in the browser - fix it there and approve, or cancel.`,
+      page,
+      urlBefore,
+      autopilot,
+      edits,
+      pressSubmit,
+      app,
+      fillable,
+      answers,
+      companyKey,
     );
-    const retry = await edits.during(whileWaitingOnHuman(
-      applicationId,
-      unlessClosed(page, retryPromise, 'while waiting for your review'),
-    ));
-    if (!retry.approved) {
-      await setStatus(applicationId, 'CANCELLED', retry.note ?? 'Cancelled after a validation error.');
-      return;
-    }
-    await pressSubmit();
-    const second = await detectSubmissionOutcome(page, urlBefore);
-    // Rejected again means nothing went through. No answer either way means it
-    // may have - that is a person's call, never a FAILED to retry blind.
-    const status =
-      second.outcome === 'SUBMITTED' ? 'SUBMITTED' : second.outcome === 'UNKNOWN' ? 'NEEDS_HUMAN' : 'FAILED';
-    await prisma.application.update({
-      where: { id: applicationId },
-      data:
-        status === 'SUBMITTED'
-          ? { status, submittedAt: new Date(), confirmation: second.detail, blockedReason: null }
-          : { status, blockedReason: second.detail },
-    });
-    await bus.emitEvent(
-      applicationId,
-      'STATUS',
-      status === 'SUBMITTED'
-        ? 'Submitted.'
-        : status === 'NEEDS_HUMAN'
-          ? 'Submitted again, but no confirmation was visible. Check the browser before assuming it went through.'
-          : `The form rejected it again: ${second.detail}`,
-      { status, detail: second.detail, ...(status === 'NEEDS_HUMAN' ? { handoff: 'UNCONFIRMED' } : {}) },
-    );
-    if (second.outcome === 'SUBMITTED') {
-      await markLeadApplied(applicationId);
-      await persistLearnedAnswers(applicationId, app.profileId, fillable, answers, companyKey);
-    }
     return;
   }
 
   // Ambiguous. Never claim success we cannot see.
-  await prisma.application.update({
-    where: { id: applicationId },
-    data: { status: 'NEEDS_HUMAN', blockedReason: outcome.detail },
-  });
-  await bus.emitEvent(
-    applicationId,
-    'STATUS',
-    'Submitted, but no confirmation was visible. Check the browser before assuming it went through.',
-    { status: 'NEEDS_HUMAN', detail: outcome.detail, handoff: 'UNCONFIRMED' },
-  );
+  await markNeedsHuman(applicationId, outcome.detail, 'UNCONFIRMED');
 }
 
-/**
- * Autopilot hands over and moves on rather than parking. The page stays open
- * (the runner leaves it) so you can finish it there by hand.
- */
-async function setAside(applicationId: string, reason: string): Promise<void> {
-  await prisma.application.update({
-    where: { id: applicationId },
-    data: { status: 'NEEDS_HUMAN', blockedReason: `${reason} Autopilot moved on to the next job.` },
-  });
-  await bus.emitEvent(applicationId, 'STATUS', `Set aside: ${reason}`, {
-    status: 'NEEDS_HUMAN',
-    handoff: 'SET_ASIDE',
-  });
-}
 
-async function captchaOnScreen(page: Page): Promise<boolean> {
-  const blockers = await detectBlockers(page).catch(() => []);
-  return blockers.some((b) => b.kind === 'CAPTCHA' && b.onScreen);
-}
-
-let submitLock: Promise<unknown> = Promise.resolve();
-
-function withSubmitLock<T>(fn: () => Promise<T>): Promise<T> {
-  const turn = submitLock.then(fn);
-  submitLock = turn.catch(() => {});
-  return turn;
-}
-
-/**
- * The hourly cap. A run you are watching fails when it is reached; an
- * autopilot run waits for room, since the whole point is to keep going.
- *
- * Runs mid-submit count too: with several filling at once, one can be past
- * this check and not yet SUBMITTED when the next one arrives.
- */
-function recentSubmits(): Promise<number> {
-  return prisma.application.count({
-    where: {
-      OR: [
-        { status: 'SUBMITTED', submittedAt: { gte: new Date(Date.now() - 60 * 60 * 1000) } },
-        { status: 'SUBMITTING' },
-      ],
-    },
-  });
-}
-
-async function enforceSubmitBudget(waitingRun: string | null): Promise<void> {
-  let recent = await recentSubmits();
-  if (waitingRun && recent >= config.maxSubmitsPerHour) {
-    await bus.emitEvent(
-      waitingRun,
-      'LOG',
-      `Hourly limit reached (${recent}/${config.maxSubmitsPerHour}). Waiting for room, then submitting.`,
-    );
-    while (recent >= config.maxSubmitsPerHour) {
-      await new Promise((r) => setTimeout(r, 60_000));
-      recent = await recentSubmits();
-    }
-  }
-  if (recent >= config.maxSubmitsPerHour) {
-    throw new SubmissionBudgetError(
-      `Submission budget reached (${recent}/${config.maxSubmitsPerHour} in the last hour). ` +
-        'This cap exists so a bug cannot spray fifty applications in your name.',
-    );
-  }
-}
-
-/**
- * Write the answers worth keeping into the bank, after a confirmed submit.
- * Doing it here rather than at resolve time means a run that dies halfway
- * never poisons the bank with values that were never actually accepted.
- */
-async function persistLearnedAnswers(
-  applicationId: string,
-  profileId: string,
-  fields: FormField[],
-  answers: Map<string, ResolvedAnswer>,
-  companyKey: string,
-): Promise<void> {
-  const byId = new Map(fields.map((f) => [f.id, f]));
-  let saved = 0;
-  for (const [fieldId, answer] of answers) {
-    if (!answer.remember && answer.source !== 'USER') continue;
-    if (thisApplicationOnly.has(answer)) continue;
-    if (answer.source === 'GENERATED' || answer.source === 'SKIPPED') continue;
-    const field = byId.get(fieldId);
-    if (!field || answer.value === null) continue;
-    const canonical = answer.canonicalKey ? getCanonical(answer.canonicalKey) : undefined;
-    await rememberAnswer({
-      profileId,
-      canonicalKey: answer.canonicalKey,
-      rawLabel: field.label,
-      value: answer.value,
-      displayValue: answer.displayValue,
-      fieldKind: field.kind,
-      options: field.options,
-      source: answer.source === 'USER' ? 'USER' : 'INFERRED',
-      confidence: answer.confidence,
-      scope: canonical?.perCompany ? 'PER_COMPANY' : 'GLOBAL',
-      companyKey,
-    });
-    saved++;
-  }
-  if (saved) {
-    await bus.emitEvent(
-      applicationId,
-      'MEMORY_WRITTEN',
-      `Saved ${saved} answer${saved === 1 ? '' : 's'} to your answer bank. Future applications will reuse them.`,
-    );
-  }
-}
-
-async function getJobIdForApplication(applicationId: string): Promise<string> {
-  const application = await prisma.application.findUnique({
-    where: { id: applicationId },
-    select: { jobId: true },
-  });
-  if (!application) {
-    throw new Error(`Application ${applicationId} not found`);
-  }
-  return application.jobId;
-}

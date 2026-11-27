@@ -73,6 +73,7 @@ export async function recheckLeads(profileId: string, opts: { country?: Country;
     const job: DiscoveredJob = {
       ...lead,
       location: lead.location ?? undefined,
+      remote: lead.remote ? 'remote' : 'unknown',
       descriptionText: lead.descriptionText ?? '',
       postedAt: lead.postedAt ?? undefined,
     };

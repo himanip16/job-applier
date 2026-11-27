@@ -3,6 +3,7 @@ import type { AnswerGap, FormField, ResolvedAnswer } from '@ja/shared';
 import { prisma } from '../lib/db.js';
 import { bus } from '../lib/events.js';
 import { secret } from '../lib/secrets.js';
+import { config } from '../lib/config.js';
 import { screenshot, unlessClosed } from '../browser/session.js';
 import { detectBlockers, confirmationShowing, type Blocker } from '../browser/blockers.js';
 import { park, blockerKey, abandon } from './waiters.js';
@@ -92,19 +93,42 @@ export async function pauseForHuman(
   // Or you finish the whole thing there and submit it yourself, which ends the run.
   let decision: { carryOn: boolean; note?: string; submitted?: string };
   const done = new AbortController();
-  const waits: Array<Promise<typeof decision>> = [
+  let timeoutId: NodeJS.Timeout | null = null;
+  const waits: Array<Promise<{ carryOn: boolean; note?: string; submitted?: string }>> = [
     manual,
-    watchForClearance(applicationId, page, blocker),
+    watchForClearance(applicationId, page, blocker, done.signal),
     watchForManualSubmit(page, done.signal).then((detail) => ({ carryOn: false, submitted: detail })),
   ];
   if (askingForPassword) waits.push(signInOnceSaved(applicationId, page, blocker, done.signal));
   if (awaitingMicrosoft) waits.push(signInToMicrosoftOnceSaved(applicationId, page, done.signal));
+
+  const timeoutPromise = new Promise<{ carryOn: boolean; note?: string }>((_, reject) => {
+    timeoutId = setTimeout(() => {
+      reject(new Error(`Human gate timeout after ${config.humanGateTimeoutMs}ms`));
+    }, config.humanGateTimeoutMs);
+  });
+
   try {
     decision = await whileWaitingOnHuman(
       applicationId,
-      unlessClosed(page, Promise.race(waits), 'while waiting for you in the browser'),
+      unlessClosed(
+        page,
+        Promise.race([...waits, timeoutPromise]),
+        'while waiting for you in the browser',
+      ),
     );
+  } catch (err) {
+    if ((err as Error).message.includes('Human gate timeout')) {
+      await setStatus(applicationId, 'CANCELLED', 'Human gate timeout: no response received in time.');
+      // Close the page to avoid orphaned tabs on timeout
+      if (!page.isClosed()) {
+        await page.close().catch(() => {});
+      }
+      return false;
+    }
+    throw err;
   } finally {
+    if (timeoutId) clearTimeout(timeoutId);
     done.abort();
     abandon(key);
   }
@@ -132,7 +156,8 @@ export async function pauseForHuman(
 }
 
 export async function handOffToHuman(applicationId: string, page: Page, blocker: Blocker): Promise<void> {
-  await artifact(applicationId, 'screenshot', 'blocked', await screenshot(page, applicationId, 'blocked'));
+  const screenshotPath = await screenshot(page, applicationId, 'blocked').catch(() => '');
+  await artifact(applicationId, 'screenshot', 'blocked', screenshotPath);
   await prisma.application.update({
     where: { id: applicationId },
     data: { status: 'NEEDS_HUMAN', blockedReason: `${blocker.kind}: ${blocker.detail}` },

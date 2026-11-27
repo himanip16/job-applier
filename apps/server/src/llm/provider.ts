@@ -24,6 +24,8 @@ export interface GenerateArgs<T> {
   prompt: string;
   schema: z.ZodType<T>;
   maxTokens: number;
+  /** Optional signal to cancel the request. */
+  signal?: AbortSignal;
 }
 
 export interface LlmProvider {
@@ -46,6 +48,8 @@ export class LlmUnavailableError extends Error {
   constructor(
     message: string,
     readonly retryable: boolean,
+    readonly retryDelayMs?: number,
+    readonly isDailyCap?: boolean,
   ) {
     super(message);
     this.name = 'LlmUnavailableError';

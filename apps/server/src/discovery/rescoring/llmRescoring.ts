@@ -1,5 +1,5 @@
-import { prisma, type Prisma } from '../lib/db.js';
-import { renderCandidateContext } from '../llm/candidateContext.js';
+import { prisma, type Prisma } from '../../lib/db.js';
+import { renderCandidateContext } from '../../llm/candidateContext.js';
 import {
   assessFit,
   assessFitBatch,
@@ -9,9 +9,12 @@ import {
   loadScoringContext,
   scoreLexically,
   serialiseReasons,
-} from './scoring.js';
-import { applyHardRules, candidateConstraints } from './hardRules.js';
+} from '../scoring.js';
+import { applyHardRules, candidateConstraints } from '../hardRules.js';
+import { RescoreOutcome, RescoreFailure } from '../types/rescoring.js';
+import { NO_DESCRIPTION_MESSAGE, DECLINED_MESSAGE } from '../constants/messages.js';
 
+type Lead = Awaited<ReturnType<typeof prisma.jobLead.findFirstOrThrow>>;
 
 /**
  * Reading postings properly, one batch at a time.
@@ -28,27 +31,6 @@ import { applyHardRules, candidateConstraints } from './hardRules.js';
  * once per batch rather than once per lead is most of the work saved when you
  * tick twelve boxes.
  */
-
-/** Why a lead came back unscored. The caller maps these to status codes. */
-export type RescoreFailure = 'not-found' | 'no-description' | 'declined' | 'failed';
-
-export interface RescoreOutcome {
-  id: string;
-  ok: boolean;
-  /** The new blended score, when it worked. */
-  score?: number;
-  reason?: RescoreFailure;
-  /** A sentence written for a person, when it did not. */
-  error?: string;
-}
-
-export const NO_DESCRIPTION_MESSAGE =
-  'This lead has no description stored, so there is nothing to read. It came from a board ' +
-  'whose API would not answer; open the posting itself.';
-
-export const DECLINED_MESSAGE = 'The model declined to assess this one.';
-
-type Lead = Awaited<ReturnType<typeof prisma.jobLead.findFirstOrThrow>>;
 
 /**
  * Score a known set of leads with the model, in order, and report on each.
@@ -91,7 +73,7 @@ export async function rescoreLeads(profileId: string, leads: Lead[]): Promise<Re
       companyName: lead.companyName,
       location: lead.location ?? undefined,
       descriptionText: lead.descriptionText,
-      remote: lead.remote,
+      remote: lead.remote ? 'remote' as const : 'unknown' as const,
     };
 
     try {
@@ -106,16 +88,16 @@ export async function rescoreLeads(profileId: string, leads: Lead[]): Promise<Re
         outcomes.push({ id: lead.id, ok: false, reason: 'declined', error: DECLINED_MESSAGE });
         continue;
       }
-      const fit = applyHardRules(raw, { 
-        candidateYears: constraints.candidateYears, 
+      const fit = applyHardRules(raw, {
+        candidateYears: constraints.candidateYears,
         needsSponsorship: constraints.needsSponsorship,
         salaryExpectations: constraints.salaryExpectations,
         currentCTC: constraints.currentCTC,
-        job 
+        job
       });
       const lex = scoreLexically(job, scoring);
       const blended = blendScores(fit, lex);
-      
+
       // Ranking never changes a candidate decision. Low scores remain reviewable.
       await prisma.jobLead.update({
         where: { id: lead.id },
@@ -130,6 +112,7 @@ export async function rescoreLeads(profileId: string, leads: Lead[]): Promise<Re
     } catch (err) {
       // A scoring failure must never lose the lead: it keeps the lexical score
       // it already had and can be picked again.
+      // The lead remains in its current state (not marked as deep-scored if it wasn't)
       outcomes.push({ id: lead.id, ok: false, reason: 'failed', error: (err as Error).message });
     }
   }
@@ -157,20 +140,35 @@ export async function rescoreLeadsBatch(profileId: string, leads: Lead[]): Promi
   const candidateContext = renderCandidateContext(profile, profile.resumeText);
   const constraints = candidateConstraints(profile);
 
-  // Filter out leads without descriptions
-  const validLeads = leads.filter(l => l.descriptionText);
-  const withoutDesc = leads.filter(l => !l.descriptionText);
-  
-  const outcomes: RescoreOutcome[] = withoutDesc.map(lead => ({
+  // Cache: skip leads that were scored in the last 24 hours to avoid re-scoring on refreshes
+  const SCORE_CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+  const now = new Date();
+  const cachedLeads = leads.filter(l => l.scoredAt && (now.getTime() - l.scoredAt.getTime()) < SCORE_CACHE_TTL_MS);
+  const needsScoring = leads.filter(l => !l.scoredAt || (now.getTime() - l.scoredAt.getTime()) >= SCORE_CACHE_TTL_MS);
+
+  // Add outcomes for cached leads
+  const outcomes: RescoreOutcome[] = cachedLeads.map(lead => ({
+    id: lead.id,
+    ok: true,
+    score: lead.score,
+  }));
+
+  // Filter out leads without descriptions from those that need scoring
+  const validLeads = needsScoring.filter(l => l.descriptionText);
+  const withoutDesc = needsScoring.filter(l => !l.descriptionText);
+
+  outcomes.push(...withoutDesc.map(lead => ({
     id: lead.id,
     ok: false,
     reason: 'no-description' as const,
     error: NO_DESCRIPTION_MESSAGE,
-  }));
+  })));
 
   if (!validLeads.length) return outcomes;
 
   // Process in batches of 5 to balance between single-call efficiency and token limits
+  // Batches are processed sequentially to maintain order, but each batch call
+  // is limited by the LLM concurrency control in client.ts
   const BATCH_SIZE = 5;
   for (let i = 0; i < validLeads.length; i += BATCH_SIZE) {
     const batch = validLeads.slice(i, i + BATCH_SIZE);
@@ -179,7 +177,7 @@ export async function rescoreLeadsBatch(profileId: string, leads: Lead[]): Promi
       companyName: lead.companyName,
       location: lead.location ?? undefined,
       descriptionText: lead.descriptionText ?? '', // Ensure string, not null
-      remote: lead.remote,
+      remote: lead.remote ? 'remote' as const : 'unknown' as const,
     }));
 
     // Track which leads were successfully processed in batch to avoid duplicates in fallback
@@ -196,13 +194,13 @@ export async function rescoreLeadsBatch(profileId: string, leads: Lead[]): Promi
       for (let j = 0; j < batch.length; j++) {
         const lead = batch[j];
         if (!lead) continue;
-        
+
         // Bounds check: ensure assessments has enough items
         if (j >= assessments.length) {
           outcomes.push({ id: lead.id, ok: false, reason: 'failed', error: 'Assessment missing for this lead' });
           continue;
         }
-        
+
         const raw = assessments[j];
 
         if (!raw) {
@@ -254,7 +252,7 @@ export async function rescoreLeadsBatch(profileId: string, leads: Lead[]): Promi
           companyName: lead.companyName,
           location: lead.location ?? undefined,
           descriptionText: lead.descriptionText ?? '', // Ensure string, not null
-          remote: lead.remote,
+          remote: lead.remote ? 'remote' as const : 'unknown' as const,
         };
 
         try {
@@ -283,6 +281,7 @@ export async function rescoreLeadsBatch(profileId: string, leads: Lead[]): Promi
           });
           outcomes.push({ id: lead.id, ok: true, score: blended });
         } catch (innerErr) {
+          // Lead remains unscored (deepScored = false) with its lexical score
           outcomes.push({ id: lead.id, ok: false, reason: 'failed', error: (innerErr as Error).message });
         }
       }
@@ -319,151 +318,4 @@ export async function rescoreByIds(profileId: string, ids: string[]): Promise<Re
         error: 'That job is no longer in your list.',
       },
   );
-}
-
-/**
- * Re-apply the lexical score to every undecided lead.
- *
- * Called immediately after each decision, because the whole promise of the
- * triage queue is that rejecting one job re-ranks the ones like it. Without
- * this, the sibling posting two rows down keeps the score it was crawled with
- * and the learning is invisible until the next crawl.
- *
- * Free to run: no network, no model, and a queue is tens of rows.
- *
- * Leads that have had a model read keep it - their score is a blend the model
- * dominates, so re-deriving it from word counts alone would be a downgrade.
- * Their lexical component is refreshed on the next full rescore instead.
- */
-export async function rescoreLexically(profileId: string): Promise<number> {
-  const scoring = await loadScoringContext(profileId);
-  const leads = await prisma.jobLead.findMany({
-    where: { profileId, status: 'NEW', deepScored: false },
-  });
-
-  let updated = 0;
-  for (const lead of leads) {
-    const lex = scoreLexically(
-      {
-        title: lead.title,
-        descriptionText: lead.descriptionText ?? '',
-        location: lead.location ?? undefined,
-      },
-      scoring,
-    );
-
-    await prisma.jobLead.update({
-      where: { id: lead.id },
-      data: {
-        score: lex.unreadScore,
-        scoreReasons: serialiseReasons(lex, null),
-        deepScored: false,
-        scoredAt: new Date(),
-      },
-    });
-    updated++;
-  }
-  return updated;
-}
-
-/**
- * Cleanup old leads based on various criteria.
- *
- * This provides a way to clean up the leads queue by removing old, low-scoring,
- * or otherwise unwanted leads. Useful for maintaining a clean and relevant queue.
- */
-export interface CleanupOptions {
-  /** Only clean up leads older than this many days */
-  olderThanDays?: number;
-  /** Only clean up leads with this status */
-  status?: 'NEW' | 'SHORTLISTED' | 'REJECTED' | 'APPLIED' | 'EXPIRED' | 'ALL';
-  /** Only clean up leads with score below this threshold */
-  maxScore?: number;
-  /** Only clean up leads that haven't been deep scored */
-  quickScoreOnly?: boolean;
-  /** Dry run - don't actually delete, just report what would be deleted */
-  dryRun?: boolean;
-}
-
-export interface CleanupResult {
-  /** Number of leads that would be/were deleted */
-  deleted: number;
-  /** Breakdown by status */
-  byStatus: Record<string, number>;
-  /** Sample of lead titles that would be/were deleted */
-  samples: string[];
-}
-
-export async function cleanupLeads(profileId: string, opts: CleanupOptions = {}): Promise<CleanupResult> {
-  const {
-    olderThanDays = 20,
-    status = 'ALL',
-    maxScore = 40,
-    quickScoreOnly = false,
-    dryRun = false,
-  } = opts;
-
-  const where: any = { profileId };
-  
-  if (status !== 'ALL') {
-    where.status = status;
-  }
-  
-  if (olderThanDays > 0) {
-    const cutoffDate = new Date();
-    cutoffDate.setDate(cutoffDate.getDate() - olderThanDays);
-    where.discoveredAt = { lt: cutoffDate };
-  }
-  
-  if (maxScore !== undefined) {
-    // Include null scores (unscored leads) in the filter
-    where.OR = [
-      { score: null },
-      { score: { lt: maxScore } },
-    ];
-  }
-  
-  if (quickScoreOnly) {
-    where.deepScored = false;
-  }
-
-  // First, count and sample what would be deleted
-  const leadsToDelete = await prisma.jobLead.findMany({
-    where,
-    select: { id: true, title: true, status: true },
-    take: 1000, // Safety limit
-  });
-
-  const byStatus: Record<string, number> = {};
-  const samples: string[] = [];
-  
-  for (const lead of leadsToDelete) {
-    byStatus[lead.status] = (byStatus[lead.status] || 0) + 1;
-    if (samples.length < 10) {
-      samples.push(lead.title);
-    }
-  }
-
-  if (dryRun) {
-    return {
-      deleted: leadsToDelete.length,
-      byStatus,
-      samples,
-    };
-  }
-
-  // Actually delete the leads
-  const deleteResult = await prisma.jobLead.deleteMany({
-    where,
-  });
-
-  if (deleteResult.count > 0) {
-    process.stdout.write(`[discovery] cleaned up ${deleteResult.count} old lead(s)\n`);
-  }
-
-  return {
-    deleted: deleteResult.count,
-    byStatus,
-    samples,
-  };
 }

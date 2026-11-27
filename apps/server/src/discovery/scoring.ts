@@ -1,6 +1,9 @@
 // Re-export from modularized scoring components
-export {
+export type {
   ScorableJob,
+} from './featureExtraction.js';
+
+export {
   countable,
   jobTermWeights,
   jobTerms,
@@ -8,9 +11,12 @@ export {
   buildVocabulary,
 } from './featureExtraction.js';
 
-export {
+export type {
   LexicalScore,
   ScoringContext,
+} from './lexicalScoring.js';
+
+export {
   scoreLexically,
 } from './lexicalScoring.js';
 
@@ -19,8 +25,11 @@ export {
   learnFromDecision,
 } from './signalLearning.js';
 
-export {
+export type {
   FitAssessment,
+} from './modelScoring.js';
+
+export {
   assessFit,
   assessFitBatch,
 } from './modelScoring.js';

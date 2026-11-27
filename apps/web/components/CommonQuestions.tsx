@@ -1,60 +1,115 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import Link from 'next/link';
 import { api } from '../lib/api';
 import { Icon } from './Icon';
 import s from '../app/profile/profile.module.css';
 
 interface Fact { id: string; key: string; label: string; value: string }
 
+type QuestionCategory = 'Personal' | 'Work authorization' | 'Experience' | 'Compensation' | 'Availability' | 'Legal';
+
+interface Question {
+  key: string;
+  label: string;
+  category: QuestionCategory;
+  inputType?: 'text' | 'number' | 'date' | 'select' | 'yesno';
+  options?: string[];
+}
+
 /**
  * The questions nearly every form asks. Answering them once here is what
  * stops the popup appearing on every application. Stored as profile facts;
  * shown on the Answers page, which is where a person looks for "my answers".
  */
-const QUESTIONS: { key: string; label: string }[] = [
-  { key: 'citizenship.country', label: 'Citizenship country' },
-  { key: 'work_auth.authorized', label: 'Legally authorized to work in the country of the role' },
-  { key: 'work_auth.sponsorship_required', label: 'Requires visa sponsorship now or in future' },
-  { key: 'work_auth.visa_status', label: 'Current visa / work authorization status' },
-  { key: 'experience.years_total', label: 'Years of professional experience' },
-  { key: 'compensation.expectation', label: 'Salary expectation' },
-  { key: 'compensation.expectation_min', label: 'Minimum salary expectation' },
-  { key: 'compensation.expectation_max', label: 'Maximum salary expectation' },
-  { key: 'availability.notice_period', label: 'Notice period' },
-  { key: 'availability.start_date', label: 'Earliest start date' },
-  { key: 'logistics.relocate', label: 'Willing to relocate' },
-  { key: 'legal.age_18', label: 'At least 18 years old' },
-  { key: 'legal.non_compete', label: 'Subject to a non-compete' },
-  { key: 'legal.meets_min_qualifications', label: 'Certify you meet the minimum qualifications of jobs you apply to' },
-  { key: 'identity.legal_name_matches_id', label: 'Legal name matches your government ID' },
-  { key: 'history.worked_here_before', label: 'Previously worked for the companies you apply to' },
-  { key: 'history.family_employed', label: 'Family member works at the companies you apply to' },
-  { key: 'contact.sms_opt_in', label: 'Get recruiting updates by text message' },
-  { key: 'history.source', label: 'How did you hear about this role' },
+const QUESTIONS: Question[] = [
+  { key: 'citizenship.country', label: 'Citizenship country', category: 'Personal' },
+  { key: 'identity.legal_name_matches_id', label: 'Legal name matches your government ID', category: 'Personal', inputType: 'yesno' },
+  { key: 'work_auth.authorized', label: 'Legally authorized to work in the country of the role', category: 'Work authorization', inputType: 'yesno' },
+  { key: 'work_auth.sponsorship_required', label: 'Requires visa sponsorship now or in future', category: 'Work authorization', inputType: 'yesno' },
+  { key: 'work_auth.visa_status', label: 'Current visa / work authorization status', category: 'Work authorization' },
+  { key: 'experience.years_total', label: 'Years of professional experience', category: 'Experience', inputType: 'number' },
+  { key: 'compensation.expectation', label: 'Salary expectation', category: 'Compensation' },
+  { key: 'compensation.expectation_min', label: 'Minimum salary expectation', category: 'Compensation' },
+  { key: 'compensation.expectation_max', label: 'Maximum salary expectation', category: 'Compensation' },
+  { key: 'availability.notice_period', label: 'Notice period', category: 'Availability' },
+  { key: 'availability.start_date', label: 'Earliest start date', category: 'Availability', inputType: 'date' },
+  { key: 'logistics.relocate', label: 'Willing to relocate', category: 'Availability', inputType: 'yesno' },
+  { key: 'legal.age_18', label: 'At least 18 years old', category: 'Legal', inputType: 'yesno' },
+  { key: 'legal.non_compete', label: 'Subject to a non-compete', category: 'Legal', inputType: 'yesno' },
+  { key: 'legal.meets_min_qualifications', label: 'Certify you meet the minimum qualifications of jobs you apply to', category: 'Legal', inputType: 'yesno' },
+  { key: 'history.worked_here_before', label: 'Previously worked for the companies you apply to', category: 'Legal', inputType: 'yesno' },
+  { key: 'history.family_employed', label: 'Family member works at the companies you apply to', category: 'Legal', inputType: 'yesno' },
+  { key: 'contact.sms_opt_in', label: 'Get recruiting updates by text message', category: 'Legal', inputType: 'yesno' },
+  { key: 'history.source', label: 'How did you hear about this role', category: 'Legal' },
 ];
 
+type LoadState = 'loading' | 'success' | 'missing' | 'error';
+type SaveState = 'idle' | 'saving' | 'saved' | 'error';
+
 export function CommonQuestions() {
-  const [facts, setFacts] = useState<Fact[] | null>(null);
-  const [hasProfile, setHasProfile] = useState(true);
-  const [justSaved, setJustSaved] = useState<string[]>([]);
+  const [facts, setFacts] = useState<Fact[]>([]);
+  const [loadState, setLoadState] = useState<LoadState>('loading');
+  const [draftValues, setDraftValues] = useState<Record<string, string>>({});
+  const [saveStates, setSaveStates] = useState<Record<string, SaveState>>({});
 
   const load = useCallback(async () => {
-    const d = await api<{ profile: { facts: Fact[] } | null }>('/api/profile');
-    setHasProfile(Boolean(d.profile));
-    setFacts(d.profile?.facts ?? []);
+    setLoadState('loading');
+    try {
+      const d = await api<{ profile: { facts: Fact[] } | null }>('/api/profile');
+      if (!d.profile) {
+        setLoadState('missing');
+        setFacts([]);
+      } else {
+        setLoadState('success');
+        setFacts(d.profile.facts);
+        // Sync draft values with loaded facts
+        const newDrafts: Record<string, string> = {};
+        d.profile.facts.forEach((f) => {
+          newDrafts[f.key] = f.value;
+        });
+        setDraftValues(newDrafts);
+      }
+    } catch (e) {
+      setLoadState('error');
+      setFacts([]);
+    }
   }, []);
 
-  useEffect(() => { void load().catch(() => setFacts([])); }, [load]);
+  useEffect(() => { void load(); }, [load]);
 
   async function save(key: string, label: string, value: string) {
-    await api('/api/facts', { method: 'POST', body: JSON.stringify({ key, label, value }) });
-    setJustSaved((k) => [...k, key]);
-    await load();
+    setSaveStates((prev) => ({ ...prev, [key]: 'saving' }));
+    try {
+      await api('/api/facts', { method: 'POST', body: JSON.stringify({ key, label, value }) });
+      setSaveStates((prev) => ({ ...prev, [key]: 'saved' }));
+      await load();
+    } catch (e) {
+      setSaveStates((prev) => ({ ...prev, [key]: 'error' }));
+    }
+  }
+
+  async function clear(key: string, label: string) {
+    setDraftValues((prev) => ({ ...prev, [key]: '' }));
+    setSaveStates((prev) => ({ ...prev, [key]: 'saving' }));
+    try {
+      await api('/api/facts', { method: 'POST', body: JSON.stringify({ key, label, value: '' }) });
+      setSaveStates((prev) => ({ ...prev, [key]: 'saved' }));
+      await load();
+    } catch (e) {
+      setSaveStates((prev) => ({ ...prev, [key]: 'error' }));
+    }
   }
 
   const valueOf = (key: string) => facts?.find((f) => f.key === key)?.value ?? '';
   const answered = QUESTIONS.filter((q) => valueOf(q.key)).length;
+
+  const questionsByCategory = QUESTIONS.reduce((acc, q) => {
+    if (!acc[q.category]) acc[q.category] = [];
+    acc[q.category].push(q);
+    return acc;
+  }, {} as Record<QuestionCategory, Question[]>);
 
   return (
     <section className={s.section}>
@@ -63,40 +118,150 @@ export function CommonQuestions() {
           <span className={s.sectionIcon}><Icon name="checkCircle" size={18} /></span>
           <div>
             <h2>Common questions</h2>
-            <p>Asked on nearly every form. Answer once here and they are filled for you; leave one blank and you are asked the first time it comes up. Saves as you leave each box.</p>
+            <p>Asked on nearly every form. Answer once here and they are filled for you; leave one blank and you are asked the first time it comes up. Changes save automatically.</p>
           </div>
         </div>
-        {hasProfile && facts && (
+        {loadState === 'success' && (
           <span className={s.counter}><strong>{answered}</strong> of {QUESTIONS.length} answered</span>
         )}
       </div>
 
-      {!hasProfile ? (
+      {loadState === 'missing' ? (
         <div className={s.locked}>
-          These unlock once you have a profile. <a href="/profile">Set it up</a> — adding your resume is enough.
+          These unlock once you have a profile. <Link href="/profile">Set it up</Link> — adding your resume is enough.
         </div>
-      ) : facts === null ? (
+      ) : loadState === 'loading' ? (
         <div className={s.locked}>Loading…</div>
+      ) : loadState === 'error' ? (
+        <div className={s.locked} style={{ color: 'var(--bad)' }}>
+          Failed to load profile. <button onClick={() => load()} style={{ background: 'none', border: 'none', color: 'var(--link)', cursor: 'pointer', textDecoration: 'underline' }}>Retry</button>
+        </div>
       ) : (
         <div className={s.answers}>
-          {QUESTIONS.map((q) => (
-            <div className={s.answer} key={q.key}>
-              <label htmlFor={`fact-${q.key}`}>{q.label}</label>
-              <input
-                id={`fact-${q.key}`}
-                type="text"
-                defaultValue={valueOf(q.key)}
-                placeholder="Not set — you'll be asked"
-                onBlur={(e) => {
-                  const v = e.target.value.trim();
-                  if (v && v !== valueOf(q.key)) void save(q.key, q.label, v);
-                }}
-              />
-              <span aria-hidden>{justSaved.includes(q.key) && <Icon name="check" size={16} className={s.tick} />}</span>
+          {Object.entries(questionsByCategory).map(([category, questions]) => (
+            <div key={category} style={{ marginBottom: '2rem' }}>
+              <h3 style={{ fontSize: '1rem', fontWeight: 600, marginBottom: '1rem', color: 'var(--text-muted)' }}>{category}</h3>
+              {questions.map((q) => {
+                const savedValue = valueOf(q.key);
+                const currentValue = draftValues[q.key] ?? savedValue;
+                return (
+                  <div className={s.answer} key={q.key}>
+                    <label htmlFor={`fact-${q.key}`}>{q.label}</label>
+                    {renderInput(q, currentValue, savedValue, (v) => setDraftValues((prev) => ({ ...prev, [q.key]: v })), () => save(q.key, q.label, currentValue), () => clear(q.key, q.label))}
+                    {renderSaveStatus(saveStates[q.key], () => save(q.key, q.label, currentValue))}
+                  </div>
+                );
+              })}
             </div>
           ))}
         </div>
       )}
     </section>
   );
+}
+
+function renderInput(
+  q: Question,
+  value: string,
+  savedValue: string,
+  onChange: (v: string) => void,
+  onSave: () => void,
+  onClear: () => void,
+) {
+  const inputType = q.inputType || 'text';
+
+  if (inputType === 'yesno') {
+    return (
+      <div style={{ display: 'flex', gap: '1rem', alignItems: 'center' }}>
+        <select
+          id={`fact-${q.key}`}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          onBlur={() => value && value !== savedValue && onSave()}
+          style={{ flex: 1 }}
+        >
+          <option value="">Select…</option>
+          <option value="yes">Yes</option>
+          <option value="no">No</option>
+        </select>
+        {value && <button onClick={onClear} style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', fontSize: '0.875rem' }}>Clear</button>}
+      </div>
+    );
+  }
+
+  if (inputType === 'number') {
+    return (
+      <div style={{ display: 'flex', gap: '1rem', alignItems: 'center' }}>
+        <input
+          id={`fact-${q.key}`}
+          type="number"
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          onBlur={() => value && value !== savedValue && onSave()}
+          placeholder="Not set — you'll be asked"
+          style={{ flex: 1 }}
+        />
+        {value && <button onClick={onClear} style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', fontSize: '0.875rem' }}>Clear</button>}
+      </div>
+    );
+  }
+
+  if (inputType === 'date') {
+    return (
+      <div style={{ display: 'flex', gap: '1rem', alignItems: 'center' }}>
+        <input
+          id={`fact-${q.key}`}
+          type="date"
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          onBlur={() => value && value !== savedValue && onSave()}
+          style={{ flex: 1 }}
+        />
+        {value && <button onClick={onClear} style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', fontSize: '0.875rem' }}>Clear</button>}
+      </div>
+    );
+  }
+
+  return (
+    <div style={{ display: 'flex', gap: '1rem', alignItems: 'center' }}>
+      <input
+        id={`fact-${q.key}`}
+        type="text"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        onBlur={(e) => {
+          const v = e.target.value.trim();
+          if (v && v !== savedValue) onSave();
+        }}
+        placeholder="Not set — you'll be asked"
+        style={{ flex: 1 }}
+      />
+      {value && <button onClick={onClear} style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', fontSize: '0.875rem' }}>Clear</button>}
+    </div>
+  );
+}
+
+function renderSaveStatus(state: SaveState | undefined, onRetry?: () => void) {
+  if (state === 'saving') {
+    return <span className="muted" style={{ fontSize: '0.875rem', color: 'var(--text-muted)' }}>Saving…</span>;
+  }
+  if (state === 'saved') {
+    return <Icon name="check" size={16} className={s.tick} />;
+  }
+  if (state === 'error') {
+    return (
+      <span style={{ fontSize: '0.875rem', color: 'var(--bad)' }}>
+        Failed to save
+        {onRetry && (
+          <button
+            onClick={onRetry}
+            style={{ background: 'none', border: 'none', color: 'var(--link)', cursor: 'pointer', textDecoration: 'underline', marginLeft: '0.5rem', fontSize: '0.875rem' }}
+          >
+            Retry
+          </button>
+        )}
+      </span>
+    );
+  }
+  return null;
 }

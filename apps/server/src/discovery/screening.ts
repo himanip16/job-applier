@@ -34,7 +34,7 @@ export function screen(job: DiscoveredJob, rules: IntakeRules): Exclude<Rejectio
   if (isJuniorRole(job.title)) return 'tooJunior';
   if (rules.roleTitles && !jobMatchesPlan(job, rules.roleTitles)) return 'offPlan';
   // A board lists every office. You asked for one country.
-  if (rules.country && !locatedIn(job.location, job.remote, rules.country)) return 'otherCountry';
+  if (rules.country && !locatedIn(job.location, job.remote === 'remote', rules.country)) return 'otherCountry';
   if (!rules.country && rules.openToIndia && !openToIndia(job.location, job.remote, job.descriptionText)) return 'otherCountry';
   return null;
 }

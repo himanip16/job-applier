@@ -4,7 +4,9 @@ import { prisma } from '../lib/db.js';
 import { listLeads } from '../discovery/leadListing.js';
 import { backCheck } from '../discovery/backCheck.js';
 import { learnFromDecision } from '../discovery/scoring.js';
-import { cleanupLeads, rescoreByIds, rescoreLeadsBatch, rescoreLexically } from '../discovery/rescoreLeads.js';
+import { cleanupLeads } from '../discovery/rescoring/leadCleanup.js';
+import { rescoreByIds, rescoreLeadsBatch } from '../discovery/rescoring/llmRescoring.js';
+import { rescoreLexically } from '../discovery/rescoring/lexicalRescoring.js';
 import { NOT_YOURS, ownedLead } from '../auth/ownership.js';
 import { adapterFor } from '../ats/registry.js';
 import { activeRuns, enqueue, queuedRuns } from '../engine/queue.js';
@@ -19,8 +21,9 @@ import {
   removeCompanyExclusion,
   getExcludedCompanies,
   validateProfile,
+  hasScheduledInterview,
 } from '../engine/applicationReliability.js';
-import { validateApplicationEligibility } from '../engine/applicationValidation.js';
+import { validateApplicationEligibility } from '../engine/validation/index.js';
 import { writeOutboxEvent } from '../engine/outbox.js';
 
 /**
@@ -331,7 +334,7 @@ export function registerLeadRoutes(app: FastifyInstance, requireProfile: Require
     opts: { requiresReview: boolean; writeCoverLetter: boolean },
   ): Promise<
     | { applicationId: string; alreadyRunning?: boolean }
-    | { code: number; error: string; applicationId?: string; submittedAt?: Date | null }
+    | { code: number; error: string; applicationId?: string; submittedAt?: Date | null; existingApplicationId?: string; scheduledAt?: Date }
   > {
     // Validate profile before proceeding
     const validation = await validateProfile(profileId);
@@ -342,7 +345,7 @@ export function registerLeadRoutes(app: FastifyInstance, requireProfile: Require
     const lead = await ownedLead(profileId, leadId);
     if (!lead) return { code: 404, error: 'Not found' };
 
-    // Run comprehensive validation checks
+    // Run comprehensive validation checks (skip blocking for manual applications)
     const eligibilityCheck = await validateApplicationEligibility(
       profileId,
       {
@@ -354,6 +357,8 @@ export function registerLeadRoutes(app: FastifyInstance, requireProfile: Require
         workMode: lead.remote ? 'REMOTE' : undefined,
       },
       leadId,
+      undefined,
+      true, // skipValidation - allow manual applications regardless of preferences
     );
 
     if (!eligibilityCheck.allPassed) {
@@ -416,6 +421,17 @@ export function registerLeadRoutes(app: FastifyInstance, requireProfile: Require
     }
     // Mid-run: resetting it to QUEUED would misreport a form being filled.
     if (already && activeRuns().includes(already.id)) return { applicationId: already.id, alreadyRunning: true };
+
+    // Check for scheduled interviews at the same company
+    const interviewCheck = await hasScheduledInterview(profileId, job.company);
+    if (interviewCheck.hasInterview) {
+      return {
+        code: 409,
+        error: 'You already have a scheduled interview at this company.',
+        existingApplicationId: interviewCheck.applicationId,
+        scheduledAt: interviewCheck.scheduledAt,
+      };
+    }
 
     const { requiresReview, writeCoverLetter } = opts;
     const application = await prisma.application.upsert({

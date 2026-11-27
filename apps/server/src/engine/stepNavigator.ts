@@ -15,7 +15,7 @@ import { pauseForHuman } from './humanGate.js';
 import { artifact } from './runLog.js';
 import type { FormField } from '@ja/shared';
 
-export type StepOutcome = 'CONTINUE' | 'ABANDONED' | 'REACHED_END';
+export type StepOutcome = 'CONTINUE' | 'ABANDONED' | 'REACHED_END' | 'REREAD';
 
 /**
  * A required SuccessFactors picklist that was read with no choices and can be
@@ -43,11 +43,32 @@ export async function advanceStep(
 ): Promise<StepOutcome> {
   const { applicationId, page, adapter, edits } = context;
   // An upload or save can hold the continue button disabled for a moment.
-  await adapter.settle?.(page);
+  try {
+    await adapter.settle?.(page);
+  } catch (err) {
+    await bus.emitEvent(
+      applicationId,
+      'WARNING',
+      `Adapter settle failed: ${(err as Error).message}. Proceeding to find the advance control.`,
+    );
+  }
   let advance = await findAdvanceControl(page);
   // "Submit" on a step that is not the last one only moves the form along.
-  if (advance?.kind === 'SUBMIT' && adapter.isFinalStep && !(await adapter.isFinalStep(page).catch(() => true))) {
-    advance = { ...advance, kind: 'NEXT' };
+  if (advance?.kind === 'SUBMIT' && adapter.isFinalStep) {
+    let isFinal = false;
+    try {
+      isFinal = await adapter.isFinalStep(page);
+    } catch (err) {
+      await bus.emitEvent(
+        applicationId,
+        'WARNING',
+        `Adapter isFinalStep failed: ${(err as Error).message}. Treating as final step.`,
+      );
+      isFinal = true; // Safe default: don't risk submitting early
+    }
+    if (!isFinal) {
+      advance = { ...advance, kind: 'NEXT' };
+    }
   }
   if (!advance && (await detectAutofillPrompt(page))) {
     // Never the end of a form: it is the screen before the first step.
@@ -58,14 +79,21 @@ export async function advanceStep(
   if (!advance) {
     // Nothing to press. On a one-page form that is normal - the adapter
     // knows how to submit it. Mid-wizard it means the markup changed.
-    await bus.emitEvent(
-      applicationId,
-      'LOG',
-      state.step === 1
-        ? 'Single-page form; handing over to the adapter to submit.'
-        : `No next or submit control on step ${state.step}; letting the adapter try to submit.`,
-    );
-    return 'REACHED_END';
+    if (state.step === 1) {
+      await bus.emitEvent(applicationId, 'LOG', 'Single-page form; handing over to the adapter to submit.');
+      return 'REACHED_END';
+    }
+    // Mid-wizard: this is a markup change or a modal covering the button.
+    // Don't fall through to submit - pause for human instead.
+    const carryOn = await edits.during(pauseForHuman(applicationId, page, {
+      kind: 'UNKNOWN',
+      detail: `No next or submit control on step ${state.realStep}. The page may have a modal, or the markup changed. Fix it in the browser and continue, or cancel.`,
+      humanCanClear: true,
+      autoClears: false,
+    }));
+    if (!carryOn) return 'ABANDONED';
+    state.afterHumanPause = true;
+    return 'REREAD';
   }
 
   if (advance.kind === 'SUBMIT') {
@@ -81,17 +109,36 @@ export async function advanceStep(
   await artifact(
     applicationId,
     'screenshot',
-    `step-${state.step}`,
-    await screenshot(page, applicationId, `step-${state.step}`),
+    `step-${state.realStep}`,
+    await screenshot(page, applicationId, `step-${state.realStep}`),
   ).catch(() => {});
 
   // Last look before the step's values leave the screen.
   await edits.capture();
   await page.click(advance.selector).catch(async (err: unknown) => {
-    throw new Error(`Could not press "${advance.label}": ${(err as Error).message}`);
+    const wrapped = new Error(`Could not press "${advance.label}": ${(err as Error).message}`);
+    (wrapped as any).cause = err;
+    throw wrapped;
   });
-  const moved = await waitForStepChange(page, signature, 20_000);
-  if (!moved) return handleRejectedStep(context, state, signature, advance);
+  const timeoutMs = adapter.stepChangeTimeoutMs ?? 20_000;
+  const moved = await waitForStepChange(page, signature, timeoutMs);
+  if (!moved) {
+    // Timeout: check if the signature actually changed despite the timeout.
+    // A slow but successful Next should not be reported as failure.
+    const now = await pageSignature(page).catch(() => '');
+    if (now && now !== signature) {
+      await bus.emitEvent(
+        applicationId,
+        'LOG',
+        `Step changed after ${timeoutMs}ms timeout - a slow transition succeeded.`,
+      );
+      edits.forget();
+      state.stuckSignature = null;
+      state.navigationRetries = 0;
+      return 'CONTINUE';
+    }
+    return handleRejectedStep(context, state, signature, advance);
+  }
   edits.forget();
   state.stuckSignature = null;
   state.navigationRetries = 0;
@@ -111,7 +158,7 @@ async function handleRejectedStep(
   const errors = await readValidationErrors(page);
   const detail = errors.length
     ? `Step ${state.step} would not accept the form: ${errors.join(' · ')}`
-    : `Pressing "${advance.label}" on step ${state.step} did not move the application on, and the ` +
+    : `Pressing "${advance.label}" on step ${state.realStep} did not move the application on, and the ` +
       'page gave no reason.';
 
   if (state.stuckSignature === signature) {
@@ -132,8 +179,7 @@ async function handleRejectedStep(
   // what the next iteration does.
   state.stuckSignature = signature;
   await bus.emitEvent(applicationId, 'WARNING', `${detail} Re-reading the step.`);
-  state.step--;
-  return 'CONTINUE';
+  return 'REREAD';
 }
 
 export async function pauseForRequiredFields(
@@ -164,8 +210,7 @@ export async function pauseForRequiredFields(
   // You pressed Next yourself: this is a new step, read it as one.
   if (movedOn) return 'CONTINUE';
   state.afterHumanPause = true;
-  state.step--;
-  return 'CONTINUE';
+  return 'REREAD';
 }
 
 export async function recoverNavigation(

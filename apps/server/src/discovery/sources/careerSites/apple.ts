@@ -64,7 +64,7 @@ function toJob(r: Result): DiscoveredJob {
     title: r.postingTitle,
     companyName: 'Apple',
     location: location || undefined,
-    remote: r.homeOffice === true,
+    remote: r.homeOffice === true ? 'remote' : 'onsite',
     descriptionText: stripHtml(r.jobSummary ?? ''),
     postedAt: toDate(r.postDateInGMT),
   };

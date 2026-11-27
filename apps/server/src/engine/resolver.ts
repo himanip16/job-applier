@@ -32,6 +32,8 @@ export interface ResolveContext {
   coverLetter?: string;
   /** Answers the human supplied earlier in this same run. */
   sessionAnswers: Map<string, ResolvedAnswer>;
+  /** Job location for currency inference when other signals fail. */
+  jobLocation?: string | null;
 }
 
 /**
@@ -64,7 +66,7 @@ export async function resolveFields(
     }
   }
   splitCountryCode(fields, out, ctx.profile.countryCode);
-  await convertSalaries(fields, out, { jobDescription: ctx.jobDescription, profileCountry: ctx.profile.country });
+  await convertSalaries(fields, out, { jobDescription: ctx.jobDescription, profileCountry: ctx.profile.country, jobLocation: ctx.jobLocation });
   // Callers read the plan in form order.
   return new Map(fields.map((f) => [f.id, out.get(f.id)!]));
 }

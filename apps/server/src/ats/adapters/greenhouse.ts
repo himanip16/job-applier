@@ -3,7 +3,7 @@ import type { FormField } from '@ja/shared';
 import { extractFields } from '../../browser/extract.js';
 import { openApplicationForm } from '../../browser/openForm.js';
 import { fileHint } from '../types.js';
-import type { AtsAdapter, JobMeta } from '../types.js';
+import type { AtsAdapter, JobMeta, PageOrFrame, SubmitResult } from '../types.js';
 
 /**
  * Greenhouse job boards (job-boards.greenhouse.io, boards.greenhouse.io, and
@@ -40,8 +40,8 @@ export const greenhouseAdapter: AtsAdapter = {
     });
   },
 
-  async readJobMeta(page): Promise<JobMeta> {
-    return page.evaluate(() => {
+  async readJobMeta(scope: PageOrFrame): Promise<JobMeta> {
+    return scope.evaluate(() => {
       const clean = (s: string | null | undefined) => (s ?? '').replace(/\s+/g, ' ').trim();
       const title =
         clean(document.querySelector('h1, .app-title, .job__title h1')?.textContent) ||
@@ -64,8 +64,8 @@ export const greenhouseAdapter: AtsAdapter = {
     });
   },
 
-  async extractForm(page) {
-    const fields = await extractFields(page, { harvestComboboxOptions: true });
+  async extractForm(scope: PageOrFrame) {
+    const fields = await extractFields(scope, { harvestComboboxOptions: true });
     return fields.map(refineGreenhouseField);
   },
 
@@ -76,14 +76,15 @@ export const greenhouseAdapter: AtsAdapter = {
     };
   },
 
-  async submit(page) {
-    const btn = page
+  async submit(scope: PageOrFrame): Promise<SubmitResult> {
+    const btn = scope
       .locator('#application-form button[type="submit"], button[type="submit"]')
       .filter({ hasText: /submit/i })
       .first();
-    const target = (await btn.count()) ? btn : page.getByRole('button', { name: /submit application/i }).first();
+    const target = (await btn.count()) ? btn : scope.getByRole('button', { name: /submit application/i }).first();
     await target.scrollIntoViewIfNeeded();
     await target.click();
+    return { outcome: 'UNKNOWN', detail: 'Submit clicked, awaiting confirmation' };
   },
 
   notes: [

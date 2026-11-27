@@ -1,6 +1,6 @@
 import type { Page } from 'playwright';
 import type { FormField } from '@ja/shared';
-import type { AtsAdapter, JobMeta } from '../types.js';
+import type { AtsAdapter, JobMeta, PageOrFrame, SubmitResult } from '../types.js';
 import { extractFields } from '../../browser/extract.js';
 
 /**
@@ -39,8 +39,8 @@ function postingUrl(url: string): string {
 }
 
 /** Wait for the consent step or the form to draw. Bounded. */
-async function settle(page: Page): Promise<void> {
-  await page
+async function settle(scope: PageOrFrame): Promise<void> {
+  await scope
     .locator(`${CONSENT_SELECT}, ${FORM_FIELD}`)
     .first()
     .waitFor({ state: 'visible', timeout: SETTLE_MS })
@@ -51,8 +51,8 @@ async function settle(page: Page): Promise<void> {
  * Pick a consent policy and acknowledge the privacy notice. Prefers a policy
  * for India, then an all-locations one, then the first offered.
  */
-async function acceptConsent(page: Page): Promise<boolean> {
-  const select = page.locator(CONSENT_SELECT).first();
+async function acceptConsent(scope: PageOrFrame): Promise<boolean> {
+  const select = scope.locator(CONSENT_SELECT).first();
   if (!(await select.isVisible().catch(() => false))) return false;
   const options = await select.evaluate((el) =>
     Array.from((el as HTMLSelectElement).options)
@@ -65,19 +65,19 @@ async function acceptConsent(page: Page): Promise<boolean> {
     options[0];
   if (!pick) throw new Error('Jobvite consent step offers no location to choose.');
   await select.selectOption(pick.value);
-  const accept = page
+  const accept = scope
     .locator('form[name="consentForm"] button[type="submit"]')
     .filter({ hasText: /submit|accept|agree|continue/i })
     .first();
   await accept.waitFor({ state: 'visible', timeout: 10_000 });
   await accept.click();
-  await page.locator(FORM_FIELD).first().waitFor({ state: 'visible', timeout: SETTLE_MS });
+  await scope.locator(FORM_FIELD).first().waitFor({ state: 'visible', timeout: SETTLE_MS });
   return true;
 }
 
 /** Mark the two hidden file inputs as resume / cover letter, and say which exist. */
-async function markFileInputs(page: Page): Promise<Array<'resume' | 'cover_letter'>> {
-  return page.evaluate((attr) => {
+async function markFileInputs(scope: PageOrFrame): Promise<Array<'resume' | 'cover_letter'>> {
+  return scope.evaluate((attr) => {
     const found: Array<'resume' | 'cover_letter'> = [];
     for (const input of Array.from(document.querySelectorAll<HTMLInputElement>('input[type="file"]'))) {
       // Each menu is its own `#attachmentDropdown`, detached from the section
@@ -106,8 +106,8 @@ export const jobviteAdapter: AtsAdapter = {
     await settle(page);
   },
 
-  async readJobMeta(page): Promise<JobMeta> {
-    return page.evaluate(() => {
+  async readJobMeta(scope: PageOrFrame): Promise<JobMeta> {
+    return scope.evaluate(() => {
       const clean = (s: string | null | undefined) => (s ?? '').replace(/\s+/g, ' ').trim();
       // "Nutanix Careers - Apply for Systems Engineer – Enterprise, Milan"
       const [site, rest] = document.title.split(/\s+-\s+/, 2);
@@ -133,8 +133,8 @@ export const jobviteAdapter: AtsAdapter = {
     });
   },
 
-  async settle(page) {
-    await settle(page);
+  async settle(scope: PageOrFrame) {
+    await settle(scope);
   },
 
   async afterWall(page) {
@@ -142,9 +142,9 @@ export const jobviteAdapter: AtsAdapter = {
     await acceptConsent(page).catch(() => false);
   },
 
-  async extractForm(page) {
-    const fields = await extractFields(page);
-    const files = await markFileInputs(page);
+  async extractForm(scope: PageOrFrame) {
+    const fields = await extractFields(scope);
+    const files = await markFileInputs(scope);
     const fileFields: FormField[] = files.map((place) => ({
       id: `jobvite-${place}`,
       selector: `[${FILE_ATTR}="${place}"]`,
@@ -165,17 +165,20 @@ export const jobviteAdapter: AtsAdapter = {
     };
   },
 
-  async submit(page) {
-    const button = page.locator('button[type="submit"][aria-label="Send Application"]').first();
+  async submit(scope: PageOrFrame): Promise<SubmitResult> {
+    const button = scope.locator('button[type="submit"][aria-label="Send Application"]').first();
     const target = (await button.count())
       ? button
-      : page.getByRole('button', { name: /send application|submit application/i }).first();
+      : scope.getByRole('button', { name: /send application|submit application/i }).first();
     if (!(await target.isVisible().catch(() => false))) {
       throw new Error('No "Send Application" button on the Jobvite form.');
     }
     await target.scrollIntoViewIfNeeded().catch(() => {});
     await target.click();
-    await page.waitForLoadState('networkidle', { timeout: 20_000 }).catch(() => {});
+    if (scope instanceof Page) {
+      await scope.waitForLoadState('networkidle', { timeout: 20_000 }).catch(() => {});
+    }
+    return { outcome: 'UNKNOWN', detail: 'Submit clicked, awaiting confirmation' };
   },
 
   notes: [

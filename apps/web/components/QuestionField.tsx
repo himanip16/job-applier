@@ -74,7 +74,7 @@ export function QuestionField({
           checked={remember}
           onChange={(e) => onRemember(e.target.checked)}
         />
-        <span className="muted">Remember this answer for future applications</span>
+        <span className="muted">Remember this answer for future applications. You can review or edit it in your Answer Library.</span>
         {saved && <span className="muted" style={{ marginLeft: 'auto' }}>{saved}</span>}
       </label>
     </div>

@@ -15,6 +15,7 @@ export function LeadCard({
   onShortlist,
   onApplied,
   onReject,
+  canPick,
 }: {
   lead: Lead;
   index: number;
@@ -26,6 +27,8 @@ export function LeadCard({
   onShortlist: () => void;
   onApplied: () => void;
   onReject: () => void;
+  /** Whether the checkbox should be enabled (only for NEW and SHORTLISTED) */
+  canPick: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const r = lead.scoreReasons ?? {};
@@ -46,7 +49,8 @@ export function LeadCard({
           className="jc-pick"
           checked={picked}
           onChange={onPick}
-          title="Pick this one to be read in full"
+          disabled={!canPick}
+          title={canPick ? "Pick this one to be read in full" : "Selection only available on For you and Saved tabs"}
           aria-label={`Select ${lead.title} at ${lead.companyName}`}
         />
         <div className="jc-titles">

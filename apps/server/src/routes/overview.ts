@@ -9,6 +9,7 @@ import { config } from '../lib/config.js';
 import { estimateActivityCosts } from '../llm/models.js';
 import { activeRuns } from '../engine/queue.js';
 import type { RequireUser } from '../auth/requireProfile.js';
+import { SCORE_THRESHOLDS } from '@ja/shared';
 
 async function safeCount(fn: () => Promise<number>): Promise<number> {
   try {
@@ -72,7 +73,7 @@ export function registerOverviewRoutes(app: FastifyInstance) {
           : 0,
         safeCount(() =>
           profile
-            ? prisma.jobLead.count({ where: { profileId: profile.id, status: 'NEW', score: { gte: 70 } } })
+            ? prisma.jobLead.count({ where: { profileId: profile.id, status: 'NEW', score: { gte: SCORE_THRESHOLDS.STRONG } } })
             : Promise.resolve(0),
         ),
         safeCount(() => (profile ? prisma.jobLead.count({ where: { profileId: profile.id } }) : Promise.resolve(0))),

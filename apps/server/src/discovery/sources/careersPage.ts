@@ -1,6 +1,6 @@
 import type { Page } from 'playwright';
 import { jobPostingsFromLd, type LdJobPosting } from './jobPostingLd.js';
-import { looksRemote } from './text.js';
+import { looksRemote, remoteFrom } from './text.js';
 import type { DiscoveredJob } from './types.js';
 
 /** Links that look like a posting rather than navigation chrome. */
@@ -143,7 +143,7 @@ function fromLd(
     title,
     companyName: ld.companyName || company,
     location: ld.location,
-    remote: ld.remote || (!ld.location && looksRemote(`${title} ${descriptionText.slice(0, 1500)}`)),
+    remote: remoteFrom(ld.remote, `${ld.location ?? ''} ${title} ${descriptionText.slice(0, 1500)}`),
     descriptionText,
     postedAt: ld.postedAt,
   };

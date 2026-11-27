@@ -1,4 +1,5 @@
 import type { Country } from '@ja/shared';
+import type { WorkMode } from './text.js';
 
 export interface DiscoveredJob {
   url: string;
@@ -6,7 +7,7 @@ export interface DiscoveredJob {
   title: string;
   companyName: string;
   location?: string;
-  remote: boolean;
+  remote: WorkMode;
   descriptionText: string;
   postedAt?: Date;
 }

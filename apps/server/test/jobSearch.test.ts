@@ -355,7 +355,7 @@ describe('a full search run', () => {
       title: 'Senior Backend Engineer',
       companyName: 'acme',
       location: 'San Francisco, CA',
-      remote: false,
+      remote: 'onsite' as const,
       descriptionText: 'Go and Postgres on the payments ledger. '.repeat(20),
     },
     {
@@ -364,7 +364,7 @@ describe('a full search run', () => {
       title: 'Senior Backend Engineer, Ledger',
       companyName: 'acme',
       location: 'Remote',
-      remote: true,
+      remote: 'remote' as const,
       descriptionText: 'Distributed systems and settlement. '.repeat(20),
     },
     {
@@ -373,7 +373,7 @@ describe('a full search run', () => {
       title: 'Warehouse Associate',
       companyName: 'acme',
       location: 'Sparks, NV',
-      remote: false,
+      remote: 'onsite' as const,
       descriptionText: 'Lift boxes. '.repeat(20),
     },
     {
@@ -382,7 +382,7 @@ describe('a full search run', () => {
       title: 'Technical Recruiter',
       companyName: 'acme',
       location: 'San Francisco, CA',
-      remote: false,
+      remote: 'onsite' as const,
       descriptionText: 'Hire engineers. '.repeat(20),
     },
   ];
@@ -405,6 +405,7 @@ describe('a full search run', () => {
       'Senior Backend Engineer',
       'Senior Backend Engineer, Ledger',
     ]);
+    expect(leads.map((lead) => lead.remote)).toEqual([false, true]);
     // The warehouse job and the recruiter role are the reason the gate exists.
     expect(leads.some((l) => /warehouse|recruiter/i.test(l.title))).toBe(false);
     expect(leads[0]!.descriptionText!.length).toBeGreaterThan(200);
@@ -537,6 +538,7 @@ describe('a full search run', () => {
 
     const second = await findJobs(profileId, {
       deepScoreTop: 0,
+      mode: 'full',
       deps: { plan, companies: acmeOnly, fetchCompany: acmeBoard },
     });
     expect(second.newLeads).toBe(0);
@@ -551,6 +553,7 @@ describe('a full search run', () => {
 
     const second = await findJobs(profileId, {
       deepScoreTop: 0,
+      mode: 'full',
       deps: { plan, companies: acmeOnly, fetchCompany: httpBoard },
     });
     expect(second.newLeads).toBe(0);

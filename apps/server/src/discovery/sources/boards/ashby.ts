@@ -30,7 +30,7 @@ export const ashbySource: Source = {
         companyName: handle,
         location: j.location,
         remote: remoteFrom(
-          j.isRemote === true ? 'remote' : j.isRemote === false ? 'onsite' : 'unspecified',
+          j.isRemote === true ? 'remote' : j.isRemote === false ? 'onsite' : 'unknown',
           j.location ?? '',
         ),
         descriptionText: j.descriptionPlain ?? stripHtml(j.descriptionHtml ?? ''),

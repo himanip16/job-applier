@@ -54,7 +54,7 @@ export function registerDiscoveryRoutes(app: FastifyInstance, requireProfile: Re
     }
 
     try {
-      return { report: await findJobs(profile.id, { ...body, openToIndia: !body.country }) };
+      return { report: await findJobs(profile.id, { ...body, broaderSearch: true, openToIndia: !body.country }) };
     } catch (err) {
       // Everything reachable from here is a message written for a person -
       // an empty profile, a rejected key, an exhausted balance.

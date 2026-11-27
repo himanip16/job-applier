@@ -11,7 +11,8 @@ requireTestDatabase();
 const { prisma } = await import('../src/lib/db.js');
 const { generate } = await import('../src/llm/client.js');
 const { deepScoreLeads } = await import('../src/discovery/deepScore.js');
-const { rescoreLeads, rescoreLexically } = await import('../src/discovery/rescoreLeads.js');
+const { rescoreLeads } = await import('../src/discovery/rescoring/llmRescoring.js');
+const { rescoreLexically } = await import('../src/discovery/rescoring/lexicalRescoring.js');
 const { buildRejectionHistory } = await import('../src/discovery/scoring.js');
 const { buildSearchPlan } = await import('../src/discovery/searchQueries.js');
 

@@ -1,6 +1,7 @@
 import { prisma } from '../lib/db.js';
 import { config } from '../lib/config.js';
-import { validateApplicationEligibility, isEmergencyKillSwitchActive } from './applicationValidation.js';
+import { validateApplicationEligibility } from './validation/index.js';
+import { isEmergencyKillSwitchActive } from './killSwitch.js';
 
 /**
  * Application reliability layer.
@@ -16,7 +17,48 @@ import { validateApplicationEligibility, isEmergencyKillSwitchActive } from './a
  * - Dead-letter queue for permanently failed applications
  * - Job expiry detection
  * - Emergency kill switch check
+ * - Interview-based company exclusion
  */
+
+/**
+ * Check if a profile has any scheduled interviews for a given company.
+ *
+ * Returns true if there are any scheduled (not cancelled/failed/passed) interviews
+ * for applications to the same company.
+ */
+export async function hasScheduledInterview(
+  profileId: string,
+  companyName: string,
+): Promise<{ hasInterview: boolean; applicationId?: string; scheduledAt?: Date }> {
+  const scheduledRound = await prisma.interviewRound.findFirst({
+    where: {
+      application: {
+        profileId,
+        job: {
+          company: {
+            contains: companyName,
+            mode: 'insensitive',
+          },
+        },
+      },
+      status: 'SCHEDULED',
+    },
+    select: {
+      applicationId: true,
+      scheduledAt: true,
+    },
+  });
+
+  if (scheduledRound) {
+    return {
+      hasInterview: true,
+      applicationId: scheduledRound.applicationId,
+      scheduledAt: scheduledRound.scheduledAt ?? undefined,
+    };
+  }
+
+  return { hasInterview: false };
+}
 
 /**
  * Claim a lead atomically for application.
@@ -25,6 +67,30 @@ import { validateApplicationEligibility, isEmergencyKillSwitchActive } from './a
  * claiming the same lead simultaneously. Returns false if the lead was already
  * claimed or cannot be claimed.
  */
+
+// Reason text for a lead that already has an application, by that application's status.
+function reasonForExisting(status: string): string {
+  switch (status) {
+    case 'SUBMITTED':
+      return 'Already applied to this job';
+    case 'NEEDS_INPUT':
+      return 'Waiting for your answers. Open it on Runs to continue.';
+    case 'NEEDS_HUMAN':
+      return 'Needs your attention. Submit may already have been pressed; check for a confirmation before retrying.';
+    case 'REVIEW':
+      return 'Waiting for your review on Runs.';
+    case 'QUEUED':
+    case 'RUNNING':
+    case 'SUBMITTING':
+      return 'Already in progress';
+    case 'FAILED':
+    case 'CANCELLED':
+      return 'A previous attempt did not finish. Retry it from Runs.';
+    default:
+      return 'An application for this job already exists';
+  }
+}
+
 export async function claimLeadForApplication(
   profileId: string,
   leadId: string,
@@ -55,8 +121,19 @@ export async function claimLeadForApplication(
     }
 
     // Check if already applied
-    if (lead.status === 'APPLIED' || lead.applicationId) {
+    if (lead.status === 'APPLIED') {
       return { success: false, reason: 'Already applied to this job' };
+    }
+    if (lead.applicationId) {
+      const existing = await tx.application.findUnique({
+        where: { id: lead.applicationId },
+        select: { status: true },
+      });
+      return {
+        success: false,
+        reason: reasonForExisting(existing?.status ?? 'UNKNOWN'),
+        applicationId: lead.applicationId,
+      };
     }
 
     // Check if expired
@@ -82,6 +159,15 @@ export async function claimLeadForApplication(
     });
     if (excluded) {
       return { success: false, reason: `Company excluded: ${excluded.reason || 'No reason provided'}` };
+    }
+
+    // Check for scheduled interviews at the same company
+    const interviewCheck = await hasScheduledInterview(profileId, ownedLead.companyName);
+    if (interviewCheck.hasInterview) {
+      return {
+        success: false,
+        reason: `Already has scheduled interview at this company (application: ${interviewCheck.applicationId})`,
+      };
     }
 
     // Check emergency kill switch
@@ -143,7 +229,9 @@ export async function scheduleRetry(applicationId: string, error: string): Promi
     select: { retryCount: true, status: true },
   });
 
-  if (!app || app.status === 'SUBMITTED') {
+  // Never retry anything that may already have been sent.
+  const MAY_HAVE_SUBMITTED = new Set(['SUBMITTED', 'SUBMITTING', 'NEEDS_HUMAN']);
+  if (!app || MAY_HAVE_SUBMITTED.has(app.status)) {
     return;
   }
 

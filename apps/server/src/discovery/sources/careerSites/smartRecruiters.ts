@@ -1,5 +1,5 @@
 import { getJson } from '../http.js';
-import { remoteFrom, stripHtml } from '../text.js';
+import { remoteFrom, stripHtml, type WorkMode } from '../text.js';
 import type { DiscoveredJob, Source } from '../types.js';
 import { hydrate, searchPaged, toDate, uniqueBy } from './shared.js';
 
@@ -44,7 +44,7 @@ export const smartRecruitersSource: Source = {
         companyName: p.company?.name || handle,
         location,
         remote: remoteFrom(
-          p.location?.remote ? 'remote' : p.location?.hybrid ? 'hybrid' : p.location ? 'onsite' : 'unspecified',
+          p.location?.remote === true ? 'remote' : p.location?.hybrid === true ? 'hybrid' : p.location ? 'onsite' : 'unknown',
           location ?? '',
         ),
         descriptionText: Object.values(d.jobAd?.sections ?? {})

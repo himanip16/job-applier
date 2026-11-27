@@ -256,7 +256,7 @@ export async function hydrateJob(
     // The posting's own workplace tag beats guessing from the description, and
     // "hybrid" said explicitly is a fact that outranks a stray "remote" in the
     // benefits paragraph.
-    remote: workplace === 'remote',
+    remote: workplace === 'remote' ? 'remote' : workplace === 'hybrid' ? 'hybrid' : 'unknown',
     descriptionText: detail.description,
     postedAt: undefined,
   };

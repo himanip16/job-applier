@@ -1,4 +1,4 @@
-import { stripHtml } from './text.js';
+import { stripHtml, type WorkMode } from './text.js';
 
 /**
  * The schema.org JobPosting a careers page embeds for search engines.
@@ -14,7 +14,7 @@ export interface LdJobPosting {
   url?: string;
   descriptionText?: string;
   location?: string;
-  remote: boolean;
+  remote: WorkMode;
   postedAt?: Date;
   companyName?: string;
 }
@@ -61,9 +61,9 @@ function toPosting(node: Node): LdJobPosting {
   const locations = places.map(placeText).filter((l): l is string => !!l);
   // "Remote, open to India" is stated as a location requirement rather than a place.
   const requirements = [node.applicantLocationRequirements].flat().map(text).filter((l): l is string => !!l);
-  const remote = [node.jobLocationType].flat().some((t) => typeof t === 'string' && /telecommute/i.test(t));
+  const isRemote = [node.jobLocationType].flat().some((t) => typeof t === 'string' && /telecommute/i.test(t));
 
-  const location = [...new Set(locations.length ? locations : requirements.map((r) => (remote ? `Remote - ${r}` : r)))].join('; ');
+  const location = [...new Set(locations.length ? locations : requirements.map((r) => (isRemote ? `Remote - ${r}` : r)))].join('; ');
   const posted = typeof node.datePosted === 'string' ? new Date(node.datePosted) : undefined;
   const description = typeof node.description === 'string' ? stripHtml(node.description) : undefined;
 
@@ -72,7 +72,7 @@ function toPosting(node: Node): LdJobPosting {
     url: text(node.url),
     descriptionText: description || undefined,
     location: location || undefined,
-    remote,
+    remote: isRemote ? 'remote' : 'unknown',
     postedAt: posted && !Number.isNaN(posted.getTime()) ? posted : undefined,
     companyName: text(node.hiringOrganization),
   };

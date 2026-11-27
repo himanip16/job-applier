@@ -1,12 +1,23 @@
 import type { Page } from 'playwright';
-import { fileHint } from '../types.js';
-import type { AtsAdapter, JobMeta } from '../types.js';
+import { fileHint, type PageOrFrame } from '../types.js';
+import type { AtsAdapter, JobMeta, SubmitResult } from '../types.js';
 import { extractFields } from '../../browser/extract.js';
 
 
 const NEXT = '[data-automation-id="pageFooterNextButton"]';
 const DECLINE_COOKIES = '[data-automation-id="legalNoticeDeclineButton"]';
+const BEECATCHER = '[data-automation-id="beecatcher"]';
+const HEADER = '[data-automation-id="header"]';
+const AUTOFILL_WITH_RESUME = '[data-automation-id="autofillWithResume"]';
+const APPLY_MANUALLY = '[data-automation-id="applyManually"]';
+const CANDIDATE_HOME_PAGE = '[data-automation-id="CandidateHomePage"]';
+const APPLY_FLOW_PAGE = '[data-automation-id="applyFlowPage"]';
+const JOB_POSTING_HEADER = '[data-automation-id="jobPostingHeader"]';
+const JOB_TITLE_HEADING = '[data-automation-id="jobTitleHeading"]';
+const LOCATIONS = '[data-automation-id="locations"]';
+const JOB_POSTING_DESCRIPTION = '[data-automation-id="jobPostingDescription"]';
 const SETTLE_MS = 30_000;
+const RELOAD_TIMEOUT_MS = 45_000;
 
 /**
  * `<posting>/apply` and its steps: "apply" after the `/job/` part. A bare
@@ -16,9 +27,20 @@ const SETTLE_MS = 30_000;
  */
 const APPLY_PATH = /\/job\/.+\/apply(\/|$)/;
 
-async function declineCookies(page: Page): Promise<void> {
+async function declineCookies(page: PageOrFrame): Promise<void> {
   const decline = page.locator(DECLINE_COOKIES).first();
-  if (await decline.isVisible().catch(() => false)) await decline.click().catch(() => {});
+  const isVisible = await decline.isVisible().catch(() => false);
+  if (!isVisible) return;
+  try {
+    await decline.click();
+  } catch (err) {
+    // Log but don't fail - cookie banner is non-essential
+    // Errors could be: element detached, page closed, navigation, etc.
+    // In most cases this is fine to ignore
+    if (err && typeof err === 'object' && 'message' in err) {
+      // Silently ignore for now; could log in future if diagnostics are needed
+    }
+  }
 }
 
 /** Reloads tried on Workday's "Something went wrong" screen before giving up. */
@@ -36,35 +58,86 @@ function errorScreenShown(): boolean {
   ) && /refresh the page/i.test(document.body?.innerText ?? '');
 }
 
+type SettleResult = 'READY' | 'ERROR_SCREEN' | 'TIMEOUT';
+
 /**
  * Wait until the step has drawn and is not busy.
  *
  * Bounded: when the step never settles the wizard reads it anyway, and
  * reports what it finds, rather than hanging the run.
+ *
+ * @param allowReload - Whether to reload on error screens. Set to false after
+ *   submit clicks to avoid duplicate submissions.
+ * @throws Error if the error screen persists after ERROR_RELOADS attempts.
  */
-async function settle(page: Page): Promise<void> {
+async function settlePage(page: PageOrFrame, allowReload = true): Promise<SettleResult> {
   for (let reloads = 0; ; reloads++) {
-    await settleOnce(page);
-    if (reloads >= ERROR_RELOADS) return;
-    if (!(await page.evaluate(errorScreenShown).catch(() => false))) return;
+    let result: SettleResult = 'READY';
+    try {
+      await settleOnce(page);
+    } catch (err) {
+      // Check if it's a Playwright timeout error
+      if (err && typeof err === 'object' && 'name' in err && err.name === 'TimeoutError') {
+        result = 'TIMEOUT';
+      } else {
+        // Re-throw non-timeout errors (navigation failures, page closed, etc.)
+        throw err;
+      }
+    }
+
+    // Check for error screen after settling attempt
+    const hasErrorScreen = await page.evaluate(errorScreenShown).catch(() => false);
+    if (hasErrorScreen) {
+      result = 'ERROR_SCREEN';
+    }
+
+    if (reloads >= ERROR_RELOADS) {
+      if (hasErrorScreen) {
+        throw new Error('Workday error screen shown after multiple reload attempts');
+      }
+      return result;
+    }
+
+    if (!hasErrorScreen) return result;
+
+    if (!allowReload) {
+      throw new Error('Workday error screen shown, but reload not allowed (likely after submit)');
+    }
+
     // Read as a step, the error screen has no controls and no button, and the
     // run ended there as a form with nothing on it.
-    await page.reload({ waitUntil: 'domcontentloaded', timeout: 45_000 }).catch(() => {});
+    if ('reload' in page) {
+      try {
+        await page.reload({ waitUntil: 'domcontentloaded', timeout: RELOAD_TIMEOUT_MS });
+        // After reload, verify we're still on the intended application
+        // and not redirected to login or Candidate Home
+        const stillInFlow = await inApplyFlow(page);
+        if (!stillInFlow) {
+          throw new Error('After reload, page is no longer in apply flow (may have been redirected to login or Candidate Home)');
+        }
+      } catch (reloadErr) {
+        // If reload fails, we can't continue - throw the error
+        throw new Error(`Failed to reload page after Workday error: ${reloadErr}`);
+      }
+    } else {
+      throw new Error('Cannot reload a frame; error screen shown in embedded context');
+    }
   }
 }
 
-async function settleOnce(page: Page): Promise<void> {
+async function settleOnce(page: PageOrFrame): Promise<void> {
   await declineCookies(page);
   await page
     .waitForFunction(
-      (next) => {
+      ({ next, beecatcher, header, autofillWithResume, applyManually }) => {
         const shown = (el: Element | null) => !!el && (el as HTMLElement).checkVisibility();
         // Workday's error screen (see errorScreenShown): nothing more will
         // draw, so stop waiting and let `settle` reload.
-        const failed = Array.from(document.querySelectorAll('h1')).some(
+        const heading = Array.from(document.querySelectorAll('h1'));
+        const isErrorScreen = heading.some(
           (h) => shown(h) && /^something went wrong\b/i.test((h.textContent ?? '').trim()),
-        );
-        if (failed) return true;
+        ) && /refresh the page/i.test(document.body?.innerText ?? '');
+        if (isErrorScreen) return true;
         const button = document.querySelector<HTMLButtonElement>(next);
         // Saving, loading or uploading.
         if (button?.disabled) return false;
@@ -75,36 +148,37 @@ async function settleOnce(page: Page): Promise<void> {
         // footer button on a step with no controls (Review).
         const control = Array.from(
           document.querySelectorAll<HTMLElement>(
-            'input:not([type="hidden"]):not([data-automation-id="beecatcher"]), select, textarea, [role="combobox"], button[aria-haspopup="listbox"]',
+            `input:not([type="hidden"]):not(${beecatcher}), select, textarea, [role="combobox"], button[aria-haspopup="listbox"]`,
           ),
         )
           // The header's language picker is on every page.
-          .filter((el) => !el.closest('[data-automation-id="header"]'))
+          .filter((el) => !el.closest(header))
           .some((el) =>
             (el as HTMLInputElement).type === 'file' ? shown(el) || shown(el.parentElement) : shown(el),
           );
-        const startPage = shown(document.querySelector('[data-automation-id="autofillWithResume"], [data-automation-id="applyManually"]'));
+        const startPage = shown(document.querySelector(`${autofillWithResume}, ${applyManually}`));
         return control || startPage || shown(button);
       },
-      NEXT,
+      { next: NEXT, beecatcher: BEECATCHER, header: HEADER, autofillWithResume: AUTOFILL_WITH_RESUME, applyManually: APPLY_MANUALLY },
       { timeout: SETTLE_MS, polling: 250 },
-    )
-    .catch(() => {});
+    );
   await declineCookies(page);
 }
 
 /** On the start page or a step of the apply wizard, not elsewhere on the site. */
-async function inApplyFlow(page: Page): Promise<boolean> {
+async function inApplyFlow(page: PageOrFrame): Promise<boolean> {
   return page
-    .evaluate((applyPath) => {
+    .evaluate(({ applyPath, candidateHomePage, applyFlowPage, autofillWithResume, applyManually, next }) => {
       const shown = (sel: string) => !!(document.querySelector(sel) as HTMLElement | null)?.checkVisibility();
-      if (shown('[data-automation-id="CandidateHomePage"]')) return false;
-      return (
-        new RegExp(applyPath).test(location.pathname) ||
-        shown('[data-automation-id="applyFlowPage"]') ||
-        shown('[data-automation-id="autofillWithResume"], [data-automation-id="applyManually"]')
-      );
-    }, APPLY_PATH.source)
+      if (shown(candidateHomePage)) return false;
+      // Verify URL matches apply pattern AND at least one control is present
+      const urlMatches = new RegExp(applyPath).test(location.pathname);
+      const hasApplyFlowPage = shown(applyFlowPage);
+      const hasStartPage = shown(`${autofillWithResume}, ${applyManually}`);
+      const hasNextButton = shown(next);
+      // Require both URL evidence AND UI evidence to avoid false positives on error pages
+      return (urlMatches || hasApplyFlowPage) && (hasStartPage || hasNextButton);
+    }, { applyPath: APPLY_PATH.source, candidateHomePage: CANDIDATE_HOME_PAGE, applyFlowPage: APPLY_FLOW_PAGE, autofillWithResume: AUTOFILL_WITH_RESUME, applyManually: APPLY_MANUALLY, next: NEXT })
     .catch(() => false);
 }
 
@@ -123,65 +197,110 @@ export const workdayAdapter: AtsAdapter = {
   id: 'workday',
 
   matches(url) {
-    return /\.myworkdayjobs\.com|\.myworkdaysite\.com/i.test(url);
+    try {
+      const hostname = new URL(url).hostname.toLowerCase();
+      return hostname.endsWith('.myworkdayjobs.com') || hostname.endsWith('.myworkdaysite.com');
+    } catch {
+      return false;
+    }
   },
 
   async openApplicationForm(page, url) {
-    await page.goto(applyUrl(url), { waitUntil: 'domcontentloaded', timeout: 45_000 });
-    await settle(page);
+    await page.goto(applyUrl(url), { waitUntil: 'domcontentloaded', timeout: RELOAD_TIMEOUT_MS });
+    await settlePage(page);
+    // Return value ignored; ready state is sufficient for proceeding
   },
 
-  async readJobMeta(page): Promise<JobMeta> {
-    return page.evaluate(() => {
+  async readJobMeta(scope): Promise<JobMeta> {
+    return scope.evaluate(({ jobPostingHeader, jobTitleHeading, locations, jobPostingDescription }) => {
       const clean = (s: string | null | undefined) => (s ?? '').replace(/\s+/g, ' ').trim();
       const text = (sel: string) => clean(document.querySelector(sel)?.textContent);
+      const headerTitle = text(jobPostingHeader);
+      const headingTitle = text(jobTitleHeading);
+      const locationText = text(locations);
+      const descriptionText = text(jobPostingDescription).slice(0, 30000);
       return {
-        title:
-          text('[data-automation-id="jobPostingHeader"]') ||
-          text('[data-automation-id="jobTitleHeading"]') ||
-          clean(document.title),
-        company: location.hostname.split('.')[0] ?? 'Unknown',
-        location: text('[data-automation-id="locations"]') || undefined,
+        title: headerTitle || headingTitle || '',
+        company: '',
+        location: locationText || undefined,
         // The apply pages do not carry the description; empty keeps the one
         // stored when the job was found.
-        descriptionText: text('[data-automation-id="jobPostingDescription"]').slice(0, 30000),
+        descriptionText,
       };
-    });
+    }, { jobPostingHeader: JOB_POSTING_HEADER, jobTitleHeading: JOB_TITLE_HEADING, locations: LOCATIONS, jobPostingDescription: JOB_POSTING_DESCRIPTION });
   },
 
-  async settle(page) {
-    await settle(page);
+  async settle(scope) {
+    await settlePage(scope, true);
+    // Return value ignored; ready state is sufficient for proceeding
   },
 
   async afterWall(page, url) {
-    await settle(page);
+    await settlePage(page);
     if (await inApplyFlow(page)) return;
-    await page.goto(applyUrl(url), { waitUntil: 'domcontentloaded', timeout: 45_000 });
-    await settle(page);
+    await page.goto(applyUrl(url), { waitUntil: 'domcontentloaded', timeout: RELOAD_TIMEOUT_MS });
+    await settlePage(page);
+    // Return value ignored; ready state is sufficient for proceeding
+    if (!(await inApplyFlow(page))) {
+      throw new Error('Did not arrive at Workday apply flow after wall redirect');
+    }
   },
 
-  async extractForm(page) {
-    return extractFields(page, { harvestComboboxOptions: true });
+  async extractForm(scope) {
+    return extractFields(scope as Page, { harvestComboboxOptions: true });
   },
 
   fileInputs(fields) {
     const files = fields.filter((f) => f.kind === 'FILE');
+    const resumeMatch = files.find((f) => /\bresume\b/i.test(fileHint(f)));
+    const cvMatch = files.find((f) => /\bcv\b/i.test(fileHint(f)));
+    const coverMatch = files.find((f) => /\bcover\b/i.test(fileHint(f)));
+    // Use fallback only when there's exactly one input and it's not a cover letter
+    const resume = resumeMatch || cvMatch || (files.length === 1 && !coverMatch ? files[0] : undefined);
     return {
-      resume: files.find((f) => /resume|cv/i.test(fileHint(f))) ?? files[0],
-      coverLetter: files.find((f) => /cover/i.test(fileHint(f))),
+      resume,
+      coverLetter: coverMatch,
     };
   },
 
-  async submit(page) {
-    await settle(page);
+  async submit(page): Promise<SubmitResult> {
+    await settlePage(page);
     const button = page.locator(NEXT).first();
+    // Verify button is visible and enabled before proceeding
+    const isVisible = await button.isVisible().catch(() => false);
+    const isEnabled = await button.isEnabled().catch(() => false);
+    if (!isVisible || !isEnabled) {
+      return {
+        outcome: 'REJECTED',
+        detail: `Submit button is not ${isVisible ? 'visible' : 'enabled'}. Not on final Review step.`,
+      };
+    }
     const label = ((await button.textContent().catch(() => '')) ?? '').trim();
     if (!/submit/i.test(label)) {
-      throw new Error(
-        `Not on Workday's Review step: the footer button says "${label || 'nothing'}", not Submit.`,
-      );
+      return {
+        outcome: 'REJECTED',
+        detail: `Not on Workday's Review step: the footer button says "${label || 'nothing'}", not Submit.`,
+      };
     }
     await button.click();
+    // Don't allow reload after submit to avoid duplicate submissions
+    const settleResult = await settlePage(page, false);
+    // Check for confirmation or error state
+    const hasError = await page.evaluate(errorScreenShown).catch(() => false);
+    if (hasError) {
+      return {
+        outcome: 'REJECTED',
+        detail: 'Workday error screen shown after submit',
+      };
+    }
+    // If settling timed out, the submission may have succeeded but we couldn't confirm
+    // Return UNKNOWN to indicate ambiguous outcome - caller should not retry
+    if (settleResult === 'TIMEOUT') {
+      return { outcome: 'UNKNOWN', detail: 'Submit clicked, but page did not settle within timeout. Submission may have succeeded.' };
+    }
+    // Workday shows a confirmation screen; we return UNKNOWN since the actual
+    // confirmation is detected by the caller's detectSubmissionOutcome.
+    return { outcome: 'UNKNOWN', detail: 'Submit clicked, awaiting confirmation' };
   },
 
   alwaysReview: true,

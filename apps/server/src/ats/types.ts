@@ -1,4 +1,4 @@
-import type { Page } from 'playwright';
+import type { Page, Frame } from 'playwright';
 import type { FormField } from '@ja/shared';
 
 export interface JobMeta {
@@ -8,26 +8,39 @@ export interface JobMeta {
   descriptionText: string;
 }
 
+/**
+ * Common scope type for all adapter methods. Playwright's locator API is
+ * shared between Page and Frame, so this unifies the interface for both
+ * top-level and embedded forms.
+ */
+export type PageOrFrame = Page | Frame;
+
 export interface AtsAdapter {
   /** Stable identifier stored on the Job row. */
   id: string;
   /** Cheap URL test, run before any network access. */
   matches(url: string): boolean;
   /**
+   * Confirm the adapter's application form is actually present on the page.
+   * Called after navigation to distinguish "matched but not ready" from a
+   * real form. Optional; without it, a generic field presence check is used.
+   */
+  detectForm?(scope: PageOrFrame): Promise<boolean>;
+  /**
    * Navigate to the page that actually contains the application form.
    * Lever splits posting and form across two URLs; Greenhouse does not.
    */
   openApplicationForm(page: Page, url: string): Promise<void>;
   /** Read title/company/JD text for the cover letter. */
-  readJobMeta(page: Page): Promise<JobMeta>;
+  readJobMeta(scope: PageOrFrame): Promise<JobMeta>;
   /**
    * Wait until the current step has finished drawing, before anything reads
    * it. For client-rendered wizards (Workday) whose steps load after the URL
    * changes. Optional; must be bounded.
    */
-  settle?(page: Page): Promise<void>;
+  settle?(scope: PageOrFrame): Promise<void>;
   /** Describe every control on the form. */
-  extractForm(page: Page): Promise<FormField[]>;
+  extractForm(scope: PageOrFrame): Promise<FormField[]>;
   /** Point at the resume and (optional) cover-letter file inputs. */
   fileInputs(fields: FormField[]): { resume?: FormField; coverLetter?: FormField };
   /**
@@ -35,7 +48,7 @@ export interface AtsAdapter {
    * forms that need something pressed inside the step first, such as
    * SmartRecruiters' per-entry Save. Optional.
    */
-  beforeAdvance?(page: Page): Promise<void>;
+  beforeAdvance?(scope: PageOrFrame): Promise<void>;
   /**
    * Run after a sign-in or other wall is cleared, with the form's URL. For
    * sites that land somewhere else afterwards, such as Workday's Candidate
@@ -47,11 +60,15 @@ export interface AtsAdapter {
    * reads like a final submit. For sites whose earlier steps say "Submit" too,
    * such as Apple's "Add Resume". Optional; without it, "Submit" ends the walk.
    */
-  isFinalStep?(page: Page): Promise<boolean>;
-  /** Click the real submit control. */
-  submit(page: Page): Promise<void>;
+  isFinalStep?(scope: PageOrFrame): Promise<boolean>;
+  /**
+   * Click the real submit control and report the outcome.
+   * Returning a result prevents recording false successes when captchas,
+   * validation errors, or silent failures intervene.
+   */
+  submit(scope: PageOrFrame): Promise<SubmitResult>;
   /** Optional custom file attachment logic for sites with non-standard upload flows. */
-  attachFile?(page: Page, field: FormField, filePath: string): Promise<void>;
+  attachFile?(scope: PageOrFrame, field: FormField, filePath: string): Promise<void>;
   /** Human-readable notes shown in the UI: known quirks, captcha, etc. */
   notes: string[];
   /**
@@ -59,12 +76,28 @@ export interface AtsAdapter {
    * sites whose final step has not been seen in a real run yet.
    */
   alwaysReview?: boolean;
+  /**
+   * How long to wait for a step to change after pressing Next/Continue.
+   * Defaults to 20s. Longer values for sites with slow transitions.
+   */
+  stepChangeTimeoutMs?: number;
 }
 
-export async function textOf(page: Page, selector: string): Promise<string> {
-  const el = page.locator(selector).first();
-  if (!(await el.count())) return '';
-  return (await el.innerText().catch(() => '')).replace(/\s+/g, ' ').trim();
+/**
+ * Result of a submit operation. This distinguishes "the click happened"
+ * from "the application went through", which is critical for reliable
+ * status tracking.
+ */
+export type SubmitResult =
+  | { outcome: 'CONFIRMED'; detail?: string }
+  | { outcome: 'REJECTED'; detail: string }
+  | { outcome: 'UNKNOWN'; detail: string };
+
+export async function textOf(scope: PageOrFrame, selector: string): Promise<string> {
+  const el = scope.locator(selector).first();
+  const TIMEOUT_MS = 2000;
+  if (!(await el.count().catch(() => 0))) return '';
+  return (await el.innerText({ timeout: TIMEOUT_MS }).catch(() => '')).replace(/\s+/g, ' ').trim();
 }
 
 /**

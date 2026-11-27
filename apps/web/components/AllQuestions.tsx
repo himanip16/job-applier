@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api } from '../lib/api';
 import {
   QuestionField,
@@ -48,6 +48,11 @@ export function AllQuestions({
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  const [failedJobs, setFailedJobs] = useState<Array<{ job: string; error: string; applicationId: string }>>([]);
+  const [showCloseConfirm, setShowCloseConfirm] = useState(false);
+  const [initialValues, setInitialValues] = useState<Record<string, AnswerValue>>({});
+  const modalRef = useRef<HTMLDivElement>(null);
+  const previousActiveElement = useRef<HTMLElement | null>(null);
   /** The job whose questions are showing; null shows every job as a card. */
   const [openId, setOpenId] = useState<string | null>(null);
 
@@ -83,6 +88,7 @@ export function AllQuestions({
     setRemember((r) => ({ ...Object.fromEntries(all.map((q) => [q.id, initialRemember(q)])), ...r }));
     setGroups(next);
     setOpenId((id) => (id && next.some((g) => g.applicationId === id) ? id : null));
+    setInitialValues((v) => ({ ...Object.fromEntries(all.map((q) => [q.id, initialValue(q)])), ...v }));
     return next.length;
   }
 
@@ -101,6 +107,35 @@ export function AllQuestions({
 
   const requiredLeft = (g: Group) => g.questions.filter((q) => q.required && !isAnswered(values[q.id])).length;
 
+  /** Retry a single failed job */
+  async function retryFailedJob(applicationId: string) {
+    const job = groups?.find((g) => g.applicationId === applicationId);
+    if (!job) return;
+    setFailedJobs((prev) => prev.filter((f) => f.applicationId !== applicationId));
+    await send([job]);
+  }
+
+  /** Check if there are unsaved answers */
+  function hasUnsavedChanges(): boolean {
+    if (!groups) return false;
+    for (const g of groups) {
+      for (const q of g.questions) {
+        if (JSON.stringify(values[q.id]) !== JSON.stringify(initialValues[q.id])) return true;
+      }
+    }
+    return false;
+  }
+
+  /** Handle close with confirmation if there are unsaved changes */
+  function handleClose() {
+    if (busy) return; // Prevent closing during submission
+    if (hasUnsavedChanges()) {
+      setShowCloseConfirm(true);
+    } else {
+      onClose();
+    }
+  }
+
   /** Sends every ready job in `pool`: all of them from the card grid, or just the open one. */
   async function send(pool: Group[]) {
     const ready = pool.filter(complete);
@@ -113,7 +148,8 @@ export function AllQuestions({
     setBusy(true);
     setErr(null);
     setNote(null);
-    const failed: string[] = [];
+    setFailedJobs([]);
+    const failed: Array<{ job: string; error: string; applicationId: string }> = [];
     let requeued = 0;
     await Promise.all(
       ready.map((g) =>
@@ -129,12 +165,17 @@ export function AllQuestions({
           }),
         })
           .then((r) => { if (r.resumed === 'restarted') requeued++; })
-          .catch(() => failed.push(`${g.title} — ${g.company}`)),
+          .catch((e) => failed.push({ job: `${g.title} — ${g.company}`, error: (e as Error).message, applicationId: g.applicationId })),
       ),
     );
-    const sentOk = ready.filter((g) => !failed.includes(`${g.title} — ${g.company}`));
+    const sentOk = ready.filter((g) => !failed.find((f) => f.job === `${g.title} — ${g.company}`));
     const resumed = sentOk.length - requeued;
-    const left = groups!.length - ready.length;
+    if (failed.length) {
+      setFailedJobs(failed);
+      setErr(`Could not send: ${failed.map((f) => f.job).join(', ')}.`);
+    }
+    const remaining = await load().catch(() => -1);
+    const left = remaining === -1 ? groups!.length - ready.length : remaining;
     setNote(
       [
         resumed && `${resumed} job${resumed === 1 ? '' : 's'} carrying on with your answers.`,
@@ -142,8 +183,8 @@ export function AllQuestions({
         left && `${left} still need${left === 1 ? 's' : ''} answers.`,
       ].filter(Boolean).join(' '),
     );
-    if (failed.length) setErr(`Could not send: ${failed.join(', ')}.`);
-    const remaining = await load().catch(() => -1);
+    // Update initial values after successful send to avoid unsaved changes prompt
+    setInitialValues(values);
     setBusy(false);
     // Everything answered: show what happened for a moment, then get out of the way.
     if (remaining === 0 && !failed.length) setTimeout(onClose, 2500);
@@ -159,8 +200,62 @@ export function AllQuestions({
   const open = groups?.find((g) => g.applicationId === openId) ?? null;
   const readyCount = groups?.filter(complete).length ?? 0;
 
+  // Handle escape key and focus management
+  useEffect(() => {
+    // Save the previously focused element
+    previousActiveElement.current = document.activeElement as HTMLElement;
+
+    // Focus the modal when it opens
+    if (modalRef.current) {
+      modalRef.current.focus();
+    }
+
+    const handleEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !busy) {
+        handleClose();
+      }
+    };
+
+    // Focus trap within the modal
+    const handleTab = (e: KeyboardEvent) => {
+      if (e.key !== 'Tab') return;
+
+      if (!modalRef.current) return;
+
+      const focusableElements = modalRef.current.querySelectorAll(
+        'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
+      );
+      const firstElement = focusableElements[0] as HTMLElement;
+      const lastElement = focusableElements[focusableElements.length - 1] as HTMLElement;
+
+      if (e.shiftKey) {
+        if (document.activeElement === firstElement) {
+          e.preventDefault();
+          lastElement.focus();
+        }
+      } else {
+        if (document.activeElement === lastElement) {
+          e.preventDefault();
+          firstElement.focus();
+        }
+      }
+    };
+
+    window.addEventListener('keydown', handleEscape);
+    window.addEventListener('keydown', handleTab);
+
+    return () => {
+      window.removeEventListener('keydown', handleEscape);
+      window.removeEventListener('keydown', handleTab);
+      // Restore focus when modal closes
+      if (previousActiveElement.current) {
+        previousActiveElement.current.focus();
+      }
+    };
+  }, [values, initialValues, groups, busy]);
+
   return (
-    <div className="modal-backdrop" onClick={onClose}>
+    <div className="modal-backdrop" onClick={handleClose}>
       <form className={`modal ${open ? '' : 'modal-wide'}`} onSubmit={submit} onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
         <h2 style={{ margin: '0 0 .2rem' }}>
           {groups === null
@@ -177,6 +272,36 @@ export function AllQuestions({
         </p>}
 
         {note && <div className="notice good" style={{ margin: '.6rem 0' }}>{note}</div>}
+
+        {failedJobs.length > 0 && (
+          <div className="notice bad" style={{ margin: '.6rem 0' }}>
+            <div style={{ marginBottom: '.4rem' }}>
+              <strong>Failed to send answers for:</strong>
+            </div>
+            {failedJobs.map((f, i) => (
+              <div key={i} style={{ marginBottom: '.4rem', padding: '.4rem', background: 'rgba(255,255,255,0.1)', borderRadius: '4px' }}>
+                <div>{f.job}</div>
+                <div className="small muted" style={{ marginTop: '.2rem' }}>{f.error}</div>
+                <button
+                  type="button"
+                  className="ghost small"
+                  onClick={() => retryFailedJob(f.applicationId)}
+                  style={{ marginTop: '.2rem' }}
+                >
+                  Retry
+                </button>
+              </div>
+            ))}
+            <button
+              type="button"
+              className="ghost small"
+              onClick={() => { setFailedJobs([]); setErr(null); }}
+              style={{ marginTop: '.4rem' }}
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
 
         {open ? (
           <section>
@@ -229,7 +354,7 @@ export function AllQuestions({
                     </span>
                     <span className="qcard-foot">
                       {g.questions.length} question{g.questions.length === 1 ? '' : 's'}
-                      {!g.live && <span title="This run has ended. Answering puts it back in the queue."> · run ended</span>}
+                      {!g.live && <span title="This run has ended. Answering puts it back in the queue."> · Paused – will restart</span>}
                     </span>
                   </button>
                 );
@@ -238,7 +363,7 @@ export function AllQuestions({
           )
         )}
 
-        {err && <div className="notice bad" style={{ margin: '.8rem 0' }}>{err}</div>}
+        {err && failedJobs.length === 0 && <div className="notice bad" style={{ margin: '.8rem 0' }}>{err}</div>}
         <div className="row" style={{ marginTop: '1rem' }}>
           {open ? (
             <>
@@ -256,21 +381,37 @@ export function AllQuestions({
                   {busy ? 'Sending…' : `Send answers for ${readyCount} ready job${readyCount === 1 ? '' : 's'}`}
                 </button>
               )}
-              <button type="button" className="ghost" disabled={busy} onClick={onClose}>
+              <button type="button" className="ghost" disabled={busy} onClick={handleClose}>
                 {total ? 'Later' : 'Close'}
               </button>
             </>
           )}
         </div>
       </form>
+
+      {showCloseConfirm && (
+        <div className="modal-backdrop" onClick={() => setShowCloseConfirm(false)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
+            <h3>Unsaved answers</h3>
+            <p>You have unsaved answers. Are you sure you want to close?</p>
+            <div className="row" style={{ marginTop: '1rem' }}>
+              <button className="primary" onClick={() => { setShowCloseConfirm(false); onClose(); }}>
+                Close anyway
+              </button>
+              <button type="button" className="ghost" onClick={() => setShowCloseConfirm(false)}>
+                Keep editing
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
 
 function StatusChip({ g, left }: { g: Group; left: number }) {
-  return left === 0 ? (
-    <span className="qchip good">ready</span>
-  ) : (
-    <span className="qchip">{left} required left</span>
-  );
+  if (left === 0) {
+    return <span className="qchip good">Ready to submit</span>;
+  }
+  return <span className="qchip">{left} answer{left === 1 ? '' : 's'} needed</span>;
 }

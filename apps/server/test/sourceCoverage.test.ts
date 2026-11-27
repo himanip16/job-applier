@@ -14,11 +14,11 @@ describe('partial source coverage', () => {
         seen.push(q);
         return { items: Array.from({ length: 20 }, (_, i) => `${q}-${offset + i}`), total: 100 };
       }, 0);
-    expect(new Set(seen)).toEqual(new Set(['a', 'b', 'c']));
-    expect(jobs).toHaveLength(180);
+    expect(new Set(seen)).toEqual(new Set(['a', 'b', 'c', 'd']));
+    expect(jobs).toHaveLength(240);
     expect(warnings).toHaveLength(4);
-    expect(warnings[0]).toContain('3 of 4');
-    expect(warnings.slice(1).every((m) => m.includes('60 results'))).toBe(true);
+    expect(warnings.every((m) => m.includes('60 results'))).toBe(true);
+    expect(jobs.slice(0, 4)).toEqual(['a-0', 'b-0', 'c-0', 'd-0']);
   });
 
   it('does not report partial coverage when a full final page reaches the total', async () => {
@@ -31,15 +31,15 @@ describe('partial source coverage', () => {
   it('reports omitted details and failed pages without losing successful postings', async () => {
     vi.useFakeTimers();
     const warnings: string[] = [];
-    const work = hydrate(Array.from({ length: 35 }, (_, i) => i), async (i) => {
+    const work = hydrate(Array.from({ length: 65 }, (_, i) => i), async (i) => {
       if (i === 2) throw new Error('unavailable');
-      return { title: 'Engineer', url: `https://example.com/${i}`, ats: 'test', companyName: 'Test', remote: false, descriptionText: 'Build services.' };
+      return { title: 'Engineer', url: `https://example.com/${i}`, ats: 'test', companyName: 'Test', remote: 'onsite' as const, descriptionText: 'Build services.' };
     }, { onWarning: (m) => warnings.push(m) });
     await vi.runAllTimersAsync();
     const jobs = await work;
-    expect(jobs).toHaveLength(29);
+    expect(jobs).toHaveLength(59);
     expect(warnings).toEqual([
-      'Reading details for 30 of 35 discovered postings; coverage is partial.',
+      'Reading details for 60 of 65 discovered postings; coverage is partial.',
       '1 posting detail page(s) could not be read.',
     ]);
   });

@@ -1,6 +1,6 @@
 import { getBrowserPage, postForm } from '../http.js';
 import { jobPostingsFromLd } from '../jobPostingLd.js';
-import { looksRemote, stripHtml } from '../text.js';
+import { remoteFrom, stripHtml } from '../text.js';
 import type { DiscoveredJob, FetchHints, Source } from '../types.js';
 import { hydrate, queriesFrom, queryOverlap, uniqueBy } from './shared.js';
 
@@ -97,7 +97,7 @@ async function readPosting(l: Listing): Promise<DiscoveredJob> {
     title: l.title.trim(),
     companyName: 'Meta',
     location: location || undefined,
-    remote: ld?.remote || looksRemote(location ?? ''),
+    remote: remoteFrom(ld?.remote ?? 'unknown', location ?? ''),
     descriptionText: fullDescription(blocks) || ld?.descriptionText || '',
     postedAt: ld?.postedAt,
   };

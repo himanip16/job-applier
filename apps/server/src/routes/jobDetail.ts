@@ -55,7 +55,7 @@ export function registerJobDetailRoutes(app: FastifyInstance, requireProfile: Re
       title: lead?.title ?? job?.title ?? 'Untitled role',
       company: lead?.companyName ?? job?.company ?? '',
       location: lead?.location ?? job?.location ?? null,
-      remote: lead?.remote ?? false,
+      remote: lead?.remote ?? 'unknown',
       url: lead?.url ?? job?.url ?? '',
       ats: lead?.ats ?? job?.ats ?? 'generic',
       postedAt: lead?.postedAt ?? null,

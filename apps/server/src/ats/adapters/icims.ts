@@ -1,5 +1,5 @@
 import type { Page } from 'playwright';
-import type { AtsAdapter, JobMeta } from '../types.js';
+import type { AtsAdapter, JobMeta, PageOrFrame, SubmitResult } from '../types.js';
 import { fileHint } from '../types.js';
 import { extractFields } from '../../browser/extract.js';
 
@@ -75,9 +75,9 @@ async function stopFrameBounce(page: Page): Promise<void> {
 }
 
 /** Wait for the iCIMS step to draw. Bounded. */
-async function settle(page: Page): Promise<void> {
-  await page.waitForLoadState('domcontentloaded', { timeout: SETTLE_MS }).catch(() => {});
-  await page
+async function settle(scope: PageOrFrame): Promise<void> {
+  await scope.waitForLoadState('domcontentloaded', { timeout: SETTLE_MS }).catch(() => {});
+  await scope
     .locator('.iCIMS_MainWrapper, #enterEmailForm, form')
     .first()
     .waitFor({ state: 'visible', timeout: SETTLE_MS })
@@ -85,8 +85,8 @@ async function settle(page: Page): Promise<void> {
 }
 
 /** Answer the privacy step that keeps Next disabled. */
-async function answerPrivacy(page: Page): Promise<void> {
-  const select = page.locator('#gdpr_consent_type').first();
+async function answerPrivacy(scope: PageOrFrame): Promise<void> {
+  const select = scope.locator('#gdpr_consent_type').first();
   if (await select.isVisible().catch(() => false)) {
     const value = await select.evaluate((el) => (el as HTMLSelectElement).value);
     if (!value) {
@@ -99,7 +99,7 @@ async function answerPrivacy(page: Page): Promise<void> {
       if (pick) await select.selectOption(pick.value);
     }
   }
-  const box = page.locator('#accept_gdpr').first();
+  const box = scope.locator('#accept_gdpr').first();
   if ((await box.isVisible().catch(() => false)) && !(await box.isChecked().catch(() => true))) {
     await box.check().catch(() => box.click());
   }
@@ -127,10 +127,10 @@ export const icimsAdapter: AtsAdapter = {
     await settle(page);
   },
 
-  async readJobMeta(page): Promise<JobMeta> {
-    const fromPosting = postingMeta.get(page);
+  async readJobMeta(scope: PageOrFrame): Promise<JobMeta> {
+    const fromPosting = postingMeta.get(scope as Page);
     if (fromPosting) return fromPosting;
-    return page.evaluate(() => {
+    return scope.evaluate(() => {
       const clean = (s: string | null | undefined) => (s ?? '').replace(/\s+/g, ' ').trim();
       // The job page: "Senior Platform Engineer I in Bangalore, Karnataka |
       // Careers at Bangalore BH". The login page says only "Login | ...", and
@@ -146,16 +146,16 @@ export const icimsAdapter: AtsAdapter = {
     });
   },
 
-  async settle(page) {
-    await settle(page);
+  async settle(scope: PageOrFrame) {
+    await settle(scope);
   },
 
   async afterWall(page) {
     await settle(page);
   },
 
-  async extractForm(page) {
-    const fields = await extractFields(page);
+  async extractForm(scope: PageOrFrame) {
+    const fields = await extractFields(scope);
     // Answered by beforeAdvance; the person is not asked.
     return fields.filter((f) => !/gdpr_consent_type|accept_gdpr/.test(`${f.name ?? ''} ${f.selector}`));
   },
@@ -168,24 +168,27 @@ export const icimsAdapter: AtsAdapter = {
     };
   },
 
-  async beforeAdvance(page) {
-    await answerPrivacy(page);
+  async beforeAdvance(scope: PageOrFrame) {
+    await answerPrivacy(scope);
   },
 
-  async submit(page) {
-    const target = page
+  async submit(scope: PageOrFrame): Promise<SubmitResult> {
+    const target = scope
       .locator('input[type="submit"], button[type="submit"]')
-      .filter({ hasNot: page.locator('[disabled]') })
+      .filter({ hasNot: scope.locator('[disabled]') })
       .last();
     const button = (await target.count())
       ? target
-      : page.getByRole('button', { name: /submit|apply/i }).first();
+      : scope.getByRole('button', { name: /submit|apply/i }).first();
     if (!(await button.isVisible().catch(() => false))) {
       throw new Error('No submit button on the iCIMS step.');
     }
     await button.scrollIntoViewIfNeeded().catch(() => {});
     await button.click();
-    await page.waitForLoadState('domcontentloaded', { timeout: 20_000 }).catch(() => {});
+    if (scope instanceof Page) {
+      await scope.waitForLoadState('domcontentloaded', { timeout: 20_000 }).catch(() => {});
+    }
+    return { outcome: 'UNKNOWN', detail: 'Submit clicked, awaiting confirmation' };
   },
 
   notes: [

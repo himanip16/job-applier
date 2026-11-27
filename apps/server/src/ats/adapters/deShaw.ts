@@ -1,6 +1,6 @@
 import type { Page } from 'playwright';
 import { fileHint } from '../types.js';
-import type { AtsAdapter, JobMeta } from '../types.js';
+import type { AtsAdapter, JobMeta, PageOrFrame, SubmitResult } from '../types.js';
 import { extractFields } from '../../browser/extract.js';
 import { stripHtml } from '../../discovery/sources/text.js';
 
@@ -94,8 +94,8 @@ function metaFrom(job: PostingData, site: Site): JobMeta {
 }
 
 /** Wait until the React app has drawn the step's fields. Bounded. */
-async function settle(page: Page): Promise<void> {
-  await page
+async function settle(scope: PageOrFrame): Promise<void> {
+  await scope
     .locator('form input:not([type="hidden"]), form select, form textarea, .form-field input')
     .first()
     .waitFor({ state: 'visible', timeout: SETTLE_MS })
@@ -149,19 +149,19 @@ export const deShawAdapter: AtsAdapter = {
     }
   },
 
-  async readJobMeta(page): Promise<JobMeta> {
-    const known = postings.get(page);
+  async readJobMeta(scope: PageOrFrame): Promise<JobMeta> {
+    const known = postings.get(scope as Page);
     if (known) return known;
     // Opened straight on the application site: it names no posting.
     return { title: '', company: 'D. E. Shaw', descriptionText: '' };
   },
 
-  async settle(page) {
-    await settle(page);
+  async settle(scope: PageOrFrame) {
+    await settle(scope);
   },
 
-  async extractForm(page) {
-    return extractFields(page, { harvestComboboxOptions: true });
+  async extractForm(scope: PageOrFrame) {
+    return extractFields(scope, { harvestComboboxOptions: true });
   },
 
   fileInputs(fields) {
@@ -172,17 +172,20 @@ export const deShawAdapter: AtsAdapter = {
     };
   },
 
-  async submit(page) {
-    const button = page.getByRole('button', { name: /submit|send application|apply/i }).first();
+  async submit(scope: PageOrFrame): Promise<SubmitResult> {
+    const button = scope.getByRole('button', { name: /submit|send application|apply/i }).first();
     const target = (await button.count())
       ? button
-      : page.locator('form button[type="submit"], form input[type="submit"]').first();
+      : scope.locator('form button[type="submit"], form input[type="submit"]').first();
     if (!(await target.isVisible().catch(() => false))) {
       throw new Error('No submit button on the D. E. Shaw application page.');
     }
     await target.scrollIntoViewIfNeeded().catch(() => {});
     await target.click();
-    await page.waitForURL(/application-success\.html/i, { timeout: 30_000 }).catch(() => {});
+    if (scope instanceof Page) {
+      await scope.waitForURL(/application-success\.html/i, { timeout: 30_000 }).catch(() => {});
+    }
+    return { outcome: 'UNKNOWN', detail: 'Submit clicked, awaiting confirmation' };
   },
 
   notes: [

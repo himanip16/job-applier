@@ -6,8 +6,8 @@ import { enqueue } from '../engine/queue.js';
 import { adapterFor } from '../ats/registry.js';
 import { learnFromDecision } from '../discovery/signalLearning.js';
 import { API_SOURCES } from '../discovery/sources/index.js';
-import { claimLeadForApplication, markExpiredLeads } from '../engine/applicationReliability.js';
-import { validateApplicationEligibility } from '../engine/applicationValidation.js';
+import { claimLeadForApplication, markExpiredLeads, hasScheduledInterview } from '../engine/applicationReliability.js';
+import { validateApplicationEligibility } from '../engine/validation/index.js';
 import { writeOutboxEvent } from '../engine/outbox.js';
 import { bestEffort, BestEffortError, RecoverableError, CriticalError } from './errorHandler.js';
 import { withSchedulerLock, isLockHeld } from './distributedLock.js';
@@ -261,6 +261,16 @@ async function autoApplyToHighScoringJobs(profileId: string, email: string): Pro
         },
         update: { descriptionText: lead.descriptionText ?? undefined },
       });
+
+      // Check for scheduled interviews at the same company
+      const interviewCheck = await hasScheduledInterview(profileId, job.company);
+      if (interviewCheck.hasInterview) {
+        appLogger.info(
+          { title: lead.title, company: job.company, existingApplicationId: interviewCheck.applicationId },
+          '[scheduler] Skipping lead - already has scheduled interview at this company',
+        );
+        continue;
+      }
 
       // Create application with requiresReview=false for auto-apply
       const application = await prisma.application.upsert({

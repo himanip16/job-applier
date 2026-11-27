@@ -98,6 +98,7 @@ export function CountryDialog({
           </div>
         )}
         <p className="sub">{copy.sub}</p>
+        {action === 'find' && <p className="small muted">Also searches for more companies when a Firecrawl key is configured. This uses search credits, roughly two per query.</p>}
         {asksCompany && (
           <label className="field">
             <span className="cap">Company name or careers link</span>

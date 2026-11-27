@@ -13,6 +13,7 @@ import { NOT_YOURS, ownedApplication } from '../auth/ownership.js';
 import { config } from '../lib/config.js';
 import { tabLeftOpen } from '../browser/session.js';
 import type { RequireProfile } from './types.js';
+import { hasScheduledInterview } from '../engine/applicationReliability.js';
 
 export function registerApplicationRoutes(app: FastifyInstance, requireProfile: RequireProfile) {
   app.post<{ Body: unknown }>('/api/applications', async (req, reply) => {
@@ -54,6 +55,16 @@ export function registerApplicationRoutes(app: FastifyInstance, requireProfile: 
         error: 'This application is currently being processed. Please wait for it to complete.',
         applicationId: existing.id,
         status: existing.status,
+      });
+    }
+
+    // Check for scheduled interviews at the same company
+    const interviewCheck = await hasScheduledInterview(profile.id, job.company);
+    if (interviewCheck.hasInterview) {
+      return reply.code(409).send({
+        error: 'You already have a scheduled interview at this company.',
+        existingApplicationId: interviewCheck.applicationId,
+        scheduledAt: interviewCheck.scheduledAt,
       });
     }
 

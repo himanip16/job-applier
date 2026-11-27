@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { api } from './api';
+import { api, ApiError } from './api';
 
 /**
  * One poller for /api/overview, however many components want it.
@@ -62,10 +62,10 @@ export interface Overview {
   }[];
 }
 
-type Listener = (state: { data: Overview | null; error: string | null }) => void;
+type Listener = (state: { data: Overview | null; error: ApiError | null }) => void;
 
 const listeners = new Set<Listener>();
-let latest: { data: Overview | null; error: string | null } = { data: null, error: null };
+let latest: { data: Overview | null; error: ApiError | null } = { data: null, error: null };
 let timer: ReturnType<typeof setTimeout> | null = null;
 let inFlight: Promise<void> | null = null;
 
@@ -93,7 +93,7 @@ function nextDelay(): number {
 
 const hidden = () => typeof document !== 'undefined' && document.visibilityState === 'hidden';
 
-function publish(next: { data: Overview | null; error: string | null }) {
+function publish(next: { data: Overview | null; error: ApiError | null }) {
   latest = next;
   for (const l of listeners) l(next);
 }
@@ -102,7 +102,7 @@ function refresh(): Promise<void> {
   // Never two at once: a slow response must not stack up behind itself.
   inFlight ??= api<Overview>('/api/overview')
     .then((data) => publish({ data, error: null }))
-    .catch((e: unknown) => publish({ data: latest.data, error: (e as Error).message }))
+    .catch((e: unknown) => publish({ data: latest.data, error: e instanceof ApiError ? e : new ApiError((e as Error).message || 'Unknown error', undefined, undefined, 'network') }))
     .finally(() => {
       inFlight = null;
     });
@@ -129,8 +129,8 @@ function onVisibilityChange(): void {
   schedule();
 }
 
-export function useOverview(enabled: boolean = true): { data: Overview | null; error: string | null; refresh: () => void } {
-  const [state, setState] = useState(latest);
+export function useOverview(enabled: boolean = true): { data: Overview | null; error: ApiError | null; refresh: () => void } {
+  const [state, setState] = useState<{ data: Overview | null; error: ApiError | null }>(latest);
 
   useEffect(() => {
     if (!enabled) {

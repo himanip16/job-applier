@@ -80,6 +80,63 @@ describe('multi-step workflow detection', () => {
     expect(action).not.toBeNull();
     expect(action?.type).toBe('NEXT');
     expect(action?.label).toMatch(/save.*continue|continue/i);
+    expect(action?.disabled).toBe(false);
+    expect(action?.confidence).toBe('high'); // Inside a form
+
+    await page.close();
+  }, 30_000);
+
+  it('detects disabled buttons and reports them', async () => {
+    const page = await browser.newPage();
+    await page.setContent(`
+      <form>
+        <button type="button" disabled>Save & Continue</button>
+        <button type="submit">Submit application</button>
+      </form>
+    `);
+
+    const action = await detectNextAction(page);
+    expect(action).not.toBeNull();
+    // Submit is enabled, so it should be preferred over disabled Next
+    expect(action?.type).toBe('SUBMIT');
+    expect(action?.disabled).toBe(false);
+
+    await page.close();
+  }, 30_000);
+
+  it('excludes cookie banners and consent overlays', async () => {
+    const page = await browser.newPage();
+    await page.setContent(`
+      <div class="cookie-banner">
+        <button>Accept and continue</button>
+      </div>
+      <form>
+        <button type="button">Save & Continue</button>
+        <button type="submit">Submit application</button>
+      </form>
+    `);
+
+    const action = await detectNextAction(page);
+    expect(action).not.toBeNull();
+    expect(action?.label).not.toMatch(/accept/i);
+    expect(action?.type).toBe('NEXT');
+
+    await page.close();
+  }, 30_000);
+
+  it('does not classify "Apply" as SUBMIT', async () => {
+    const page = await browser.newPage();
+    await page.setContent(`
+      <form>
+        <button type="button">Apply</button>
+        <button type="button">Continue</button>
+      </form>
+    `);
+
+    const action = await detectNextAction(page);
+    expect(action).not.toBeNull();
+    expect(action?.type).toBe('NEXT');
+    expect(action?.label).toMatch(/continue/i);
 
     await page.close();
   }, 30_000);

@@ -11,7 +11,12 @@ export function setRateLimitModalHandler(handler: (provider: 'anthropic' | 'gemi
 
 /** An error from our API, carrying its machine-readable `code` when it has one. */
 export class ApiError extends Error {
-  constructor(message: string, readonly code?: string, readonly status?: number) {
+  constructor(
+    message: string,
+    readonly code?: string,
+    readonly status?: number,
+    readonly kind: 'network' | 'http' | 'auth' = 'http'
+  ) {
     super(message);
   }
 }
@@ -48,8 +53,14 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
    * making cookies work naturally with SameSite=Lax.
    */
   const url = API ? `${API}${path}` : path;
-  const res = await fetch(url, { ...init, headers, credentials: 'include', signal: init?.signal });
-  
+  let res: Response;
+  try {
+    res = await fetch(url, { ...init, headers, credentials: 'include', signal: init?.signal });
+  } catch (e) {
+    // Network error: failed to fetch, ECONNREFUSED, etc.
+    throw new ApiError((e as Error).message || 'Failed to fetch', undefined, undefined, 'network');
+  }
+
   const raw = await res.json().catch(() => null);
 
   const body =
@@ -93,10 +104,16 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
       showRateLimitModal(provider, errorMessage);
     }
 
+    // Determine error kind
+    let kind: 'network' | 'http' | 'auth' = 'http';
+    if (res.status === 401 || res.status === 403) {
+      kind = 'auth';
+    }
+
     // `error` is ours; `message` is what the framework produces for things
     // like a malformed body. Falling back to the status alone loses the only
     // sentence that says what went wrong.
-    throw new ApiError(body.error ?? body.message ?? `${res.status} ${res.statusText}`, body.code, res.status);
+    throw new ApiError(body.error ?? body.message ?? `${res.status} ${res.statusText}`, body.code, res.status, kind);
   }
   return raw as T;
 }

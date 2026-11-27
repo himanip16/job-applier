@@ -3,6 +3,8 @@ import { prisma, type Prisma } from '../lib/db.js';
 import { artifactsDir } from '../lib/config.js';
 import { bus } from '../lib/events.js';
 
+const TERMINAL_STATUSES = new Set(['SUBMITTED', 'CANCELLED', 'FAILED']);
+
 /**
  * Recording what a run did, as it does it.
  *
@@ -17,6 +19,19 @@ export async function setStatus(
   message: string,
   data?: unknown,
 ): Promise<void> {
+  // If transitioning to a terminal state, make it idempotent by checking current state first
+  if (typeof status === 'string' && TERMINAL_STATUSES.has(status)) {
+    const current = await prisma.application.findUnique({
+      where: { id: applicationId },
+      select: { status: true },
+    });
+    if (current && TERMINAL_STATUSES.has(current.status)) {
+      // Already in a terminal state, skip the update but still emit the event
+      await bus.emitEvent(applicationId, 'STATUS', message, { status, ...(data ?? {}) });
+      return;
+    }
+  }
+
   await prisma.application.update({
     where: { id: applicationId },
     data: { status, blockedReason: message },

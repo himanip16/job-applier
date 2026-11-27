@@ -1,6 +1,7 @@
 'use client';
 
 import type { ReactNode } from 'react';
+import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useOverview } from '../lib/overview';
 import { useAuth } from '../lib/auth';
@@ -11,14 +12,22 @@ import { useAuth } from '../lib/auth';
  * A bare list of seven words tells a first-time user nothing about what this
  * app can do, so each item carries an icon, a one-line description on hover,
  * and a live count when something there needs attention. The counts are the
- * important half: a badge on "Runs" is how you find out a job application is
+ * important half: a badge on "Applications" is how you find out a job application is
  * sitting waiting for an answer.
  */
-const ITEMS: { href: string; label: string; hint: string; icon: ReactNode }[] = [
+type NavItem = {
+  href: string;
+  label: string;
+  hint: string;
+  icon: ReactNode;
+  badgeKey?: 'runs' | 'discover';
+};
+
+const MAIN_ITEMS: NavItem[] = [
   {
     href: '/',
-    label: 'Overview',
-    hint: 'What this does, and what still needs setting up',
+    label: 'Home',
+    hint: 'Your next actions and progress overview',
     icon: (
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
         <path d="M3 10.5 12 3l9 7.5" />
@@ -28,8 +37,9 @@ const ITEMS: { href: string; label: string; hint: string; icon: ReactNode }[] = 
   },
   {
     href: '/discover',
-    label: 'Find work',
+    label: 'Discover Jobs',
     hint: 'Search for openings that match you, then triage them',
+    badgeKey: 'discover',
     icon: (
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
         <circle cx="11" cy="11" r="7" />
@@ -39,7 +49,7 @@ const ITEMS: { href: string; label: string; hint: string; icon: ReactNode }[] = 
   },
   {
     href: '/watchlist',
-    label: 'Watch list',
+    label: 'Company Watchlist',
     hint: 'The companies it keeps checking for new jobs',
     icon: (
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -50,8 +60,9 @@ const ITEMS: { href: string; label: string; hint: string; icon: ReactNode }[] = 
   },
   {
     href: '/runs',
-    label: 'Runs',
+    label: 'Applications',
     hint: 'Applications being filled in, live',
+    badgeKey: 'runs',
     icon: (
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
         <path d="M13 3 5 13.5h6L11 21l8-10.5h-6z" />
@@ -60,61 +71,7 @@ const ITEMS: { href: string; label: string; hint: string; icon: ReactNode }[] = 
   },
   {
     href: '/outreach',
-    label: 'Outreach',
-    hint: 'Messages to people at the companies you are applying to',
-    icon: (
-      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <path d="m3 6 9 6 9-6" />
-        <rect x="3" y="5" width="18" height="14" rx="2" />
-      </svg>
-    ),
-  },
-  {
-    href: '/resume',
-    label: 'Resume',
-    hint: 'Tailor your CV for one job, ATS-safe',
-    icon: (
-      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M8 3h6l4 4v13a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z" />
-        <path d="M14 3v4h4" />
-        <path d="M9 13h6M9 17h6" />
-      </svg>
-    ),
-  },
-  {
-    href: '/tracker',
-    label: 'Tracker',
-    hint: 'Outcomes, interview rounds, questions asked',
-    icon: (
-      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <path d="m4 6 2 2 4-4" /><path d="M4 14l2 2 4-4" />
-        <path d="M12 6h8M12 16h8" />
-      </svg>
-    ),
-  },
-  {
-    href: '/retro',
-    label: 'Retrospective',
-    hint: 'Recurring questions and recurring mistakes',
-    icon: (
-      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M3 12a9 9 0 1 0 3-6.7" /><path d="M3 4v5h5" /><path d="M12 8v4l3 2" />
-      </svg>
-    ),
-  },
-  {
-    href: '/profile',
-    label: 'Profile',
-    hint: 'You, your resume, your standing answers',
-    icon: (
-      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <circle cx="12" cy="8" r="4" /><path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7" />
-      </svg>
-    ),
-  },
-  {
-    href: '/outreach',
-    label: 'Outreach',
+    label: 'Networking',
     hint: 'LinkedIn messages, connection requests, and follow-ups',
     icon: (
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -125,12 +82,58 @@ const ITEMS: { href: string; label: string; hint: string; icon: ReactNode }[] = 
     ),
   },
   {
+    href: '/tracker',
+    label: 'Interview Tracker',
+    hint: 'Outcomes, interview rounds, questions asked',
+    icon: (
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <path d="m4 6 2 2 4-4" /><path d="M4 14l2 2 4-4" />
+        <path d="M12 6h8M12 16h8" />
+      </svg>
+    ),
+  },
+];
+
+const TOOLS_ITEMS: NavItem[] = [
+  {
+    href: '/resume',
+    label: 'Resume Studio',
+    hint: 'Tailor your CV for one job, ATS-safe',
+    icon: (
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M8 3h6l4 4v13a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z" />
+        <path d="M14 3v4h4" />
+        <path d="M9 13h6M9 17h6" />
+      </svg>
+    ),
+  },
+  {
     href: '/answers',
-    label: 'Answers',
+    label: 'Answer Library',
     hint: 'Everything it has learned to answer for you',
     icon: (
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
         <path d="M21 15a2 2 0 0 1-2 2H8l-5 4V6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+      </svg>
+    ),
+  },
+  {
+    href: '/retro',
+    label: 'Insights',
+    hint: 'Recurring questions and recurring mistakes',
+    icon: (
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M3 12a9 9 0 1 0 3-6.7" /><path d="M3 4v5h5" /><path d="M12 8v4l3 2" />
+      </svg>
+    ),
+  },
+  {
+    href: '/profile',
+    label: 'Profile & Settings',
+    hint: 'You, your resume, your standing answers',
+    icon: (
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <circle cx="12" cy="8" r="4" /><path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7" />
       </svg>
     ),
   },
@@ -143,7 +146,7 @@ export function Nav() {
   // rather than running a second interval against the same endpoint.
   // Only fetch overview if authenticated and has a profile.
   const { data } = useOverview(auth.authenticated && !!auth.profile);
-  // Only questions earn a badge; walls and set-asides wait on the Runs page.
+  // Only questions earn a badge; walls and set-asides wait on the Applications page.
   const badges = { runs: data?.needsYou.needsInput ?? 0, discover: data?.counts.leadsNew ?? 0 };
 
   // Nothing here works signed out - every link bounces straight back to
@@ -151,26 +154,53 @@ export function Nav() {
   // above the form.
   if (pathname?.startsWith('/signin')) return null;
 
+  const isActive = (href: string) => {
+    if (href === '/') {
+      return pathname === '/';
+    }
+    return pathname?.startsWith(href);
+  };
+
+  const renderBadge = (item: NavItem) => {
+    if (!item.badgeKey) return null;
+    const count = badges[item.badgeKey];
+    if (count === 0) return null;
+
+    const label = item.badgeKey === 'runs' ? `${count} need your input` : `${count} new`;
+    return (
+      <span className="nav-badge" title={label}>
+        {count}
+      </span>
+    );
+  };
+
+  const renderNavItem = (item: NavItem) => {
+    const active = isActive(item.href);
+    return (
+      <Link
+        key={item.href}
+        href={item.href}
+        title={item.hint}
+        aria-current={active ? 'page' : undefined}
+        className={active ? 'active' : undefined}
+      >
+        {item.icon}
+        {item.label}
+        {renderBadge(item)}
+      </Link>
+    );
+  };
+
   return (
     <nav>
-      {ITEMS.map((item) => {
-        const active = pathname === item.href;
-        const badge =
-          item.href === '/runs' ? badges.runs : item.href === '/discover' ? badges.discover : 0;
-        return (
-          <a
-            key={item.href}
-            href={item.href}
-            title={item.hint}
-            aria-current={active ? 'page' : undefined}
-            className={active ? 'active' : undefined}
-          >
-            {item.icon}
-            {item.label}
-            {badge > 0 && <span className="nav-badge">{badge}</span>}
-          </a>
-        );
-      })}
+      <div className="nav-section">
+        <div className="nav-section-label">MAIN</div>
+        {MAIN_ITEMS.map(renderNavItem)}
+      </div>
+      <div className="nav-section">
+        <div className="nav-section-label">TOOLS</div>
+        {TOOLS_ITEMS.map(renderNavItem)}
+      </div>
     </nav>
   );
 }

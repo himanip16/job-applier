@@ -1,5 +1,5 @@
 import { fileHint } from '../types.js';
-import type { AtsAdapter, JobMeta } from '../types.js';
+import type { AtsAdapter, JobMeta, PageOrFrame, SubmitResult } from '../types.js';
 import { extractFields } from '../../browser/extract.js';
 import { openApplicationForm } from '../../browser/openForm.js';
 
@@ -35,10 +35,10 @@ export const leverAdapter: AtsAdapter = {
     await openApplicationForm(page, applyUrl, { formSelectors: ['#application-form'] });
   },
 
-  async readJobMeta(page): Promise<JobMeta> {
+  async readJobMeta(scope: PageOrFrame): Promise<JobMeta> {
     // The description lives on the posting page, one level up from /apply.
-    const postingUrl = page.url().replace(/\/apply\/?$/, '');
-    const meta = await page.evaluate(() => {
+    const postingUrl = scope.url().replace(/\/apply\/?$/, '');
+    const meta = await scope.evaluate(() => {
       const clean = (s: string | null | undefined) => (s ?? '').replace(/\s+/g, ' ').trim();
       const og = document.querySelector('meta[property="og:title"]')?.getAttribute('content') ?? '';
       const m = /^(.*?)\s+-\s+(.*)$/.exec(og); // "Company - Title"
@@ -50,7 +50,7 @@ export const leverAdapter: AtsAdapter = {
     });
 
     let descriptionText = '';
-    const detail = await page.context().newPage();
+    const detail = await (scope as Page).context().newPage();
     try {
       await detail.goto(postingUrl, { waitUntil: 'domcontentloaded', timeout: 30_000 });
       descriptionText = await detail.evaluate(() =>

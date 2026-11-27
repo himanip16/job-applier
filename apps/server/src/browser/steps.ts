@@ -34,8 +34,13 @@ import type { Page } from 'playwright';
  */
 export function isNavigationRace(err: unknown): boolean {
   const message = err instanceof Error ? err.message : String(err);
-  return /Execution context was destroyed|frame was detached|Target closed|Most likely the page has been closed|navigating and changing the content/i.test(
-    message,
+  const name = err instanceof Error ? err.name : '';
+  // Check both message text and error name for navigation-related errors
+  return (
+    /Execution context was destroyed|frame was detached|Target closed|Most likely the page has been closed|navigating and changing the content/i.test(
+      message,
+    ) ||
+    /ProtocolError|TargetClosedError/i.test(name)
   );
 }
 

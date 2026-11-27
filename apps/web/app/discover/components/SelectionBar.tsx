@@ -18,6 +18,7 @@ export function SelectionBar({
   onRescore,
   applying,
   onAutoApply,
+  currentStatus,
 }: {
   picked: string[];
   max: number;
@@ -30,8 +31,11 @@ export function SelectionBar({
   /** "applied 3 of 8", while a batch is being queued; null otherwise. */
   applying: string | null;
   onAutoApply: () => void;
+  /** Current tab status - auto-apply only works on NEW and SHORTLISTED */
+  currentStatus: string;
 }) {
   const over = picked.length > max;
+  const eligibleStatus = currentStatus === 'NEW' || currentStatus === 'SHORTLISTED';
   if (pageCount === 0 && picked.length === 0) return null;
   return (
     <div
@@ -48,7 +52,7 @@ export function SelectionBar({
         <input
           type="checkbox"
           checked={allPicked}
-          disabled={pageCount === 0}
+          disabled={pageCount === 0 || !eligibleStatus}
           onChange={onToggleAll}
         />
         select this page
@@ -65,7 +69,7 @@ export function SelectionBar({
           : `Rescore selected${picked.length ? ` (${Math.min(picked.length, max)})` : ''}`}
       </button>}
 
-      {picked.length > 0 && (
+      {picked.length > 0 && eligibleStatus && (
         <button
           className="primary"
           disabled={busy || applying !== null}

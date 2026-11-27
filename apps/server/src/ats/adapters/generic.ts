@@ -1,5 +1,5 @@
-import { fileHint } from '../types.js';
-import type { AtsAdapter, JobMeta } from '../types.js';
+import { fileHint, type PageOrFrame } from '../types.js';
+import type { AtsAdapter, JobMeta, SubmitResult } from '../types.js';
 import { extractFields } from '../../browser/extract.js';
 import { openApplicationForm } from '../../browser/openForm.js';
 
@@ -23,8 +23,8 @@ export const genericAdapter: AtsAdapter = {
     await openApplicationForm(page, url);
   },
 
-  async readJobMeta(page): Promise<JobMeta> {
-    return page.evaluate(() => {
+  async readJobMeta(scope): Promise<JobMeta> {
+    return scope.evaluate(() => {
       const clean = (s: string | null | undefined) => (s ?? '').replace(/\s+/g, ' ').trim();
       const host = location.hostname.replace(/^(www|jobs|careers|apply)\./, '').split('.')[0] ?? 'Unknown';
       return {
@@ -38,8 +38,8 @@ export const genericAdapter: AtsAdapter = {
     });
   },
 
-  async extractForm(page) {
-    return extractFields(page, { harvestComboboxOptions: true });
+  async extractForm(scope) {
+    return extractFields(scope, { harvestComboboxOptions: true });
   },
 
   fileInputs(fields) {
@@ -50,13 +50,14 @@ export const genericAdapter: AtsAdapter = {
     };
   },
 
-  async submit(page) {
-    const byRole = page.getByRole('button', { name: /submit|send application|apply now/i });
+  async submit(scope): Promise<SubmitResult> {
+    const byRole = scope.getByRole('button', { name: /submit|send application|apply now/i });
     if (await byRole.count()) {
       await byRole.first().click();
-      return;
+      return { outcome: 'UNKNOWN', detail: 'Submit clicked, awaiting confirmation' };
     }
-    await page.locator('form button[type="submit"], form input[type="submit"]').first().click();
+    await scope.locator('form button[type="submit"], form input[type="submit"]').first().click();
+    return { outcome: 'UNKNOWN', detail: 'Submit clicked, awaiting confirmation' };
   },
 
   notes: [

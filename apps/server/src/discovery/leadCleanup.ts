@@ -27,11 +27,13 @@ export interface CleanupVerdict {
   rule: string;
 }
 
+import type { WorkMode } from './sources/text.js';
+
 export interface CleanableLead {
   title: string;
   location: string | null;
   descriptionText: string | null;
-  remote: boolean;
+  remote: WorkMode;
 }
 
 // ------------------------------------------------------------- wrong domain ---
@@ -300,15 +302,15 @@ const INDIA_COUNTRY = countryByCode('IN')!;
  * only these. Bare "Remote" and no location at all are kept, as they are
  * everywhere else: they cannot be ruled out from the location line.
  */
-export function openToIndia(location: string | null | undefined, remote: boolean, body: string): boolean {
+export function openToIndia(location: string | null | undefined, remote: WorkMode, body: string): boolean {
   const where = location ?? '';
   const head = body.slice(0, 4000);
   if (INDIA.test(where) || INDIA.test(head)) return true;
   if (OFFERS_RELOCATION.test(where) || OFFERS_RELOCATION.test(body)) return true;
-  if (OPEN_REGION.test(where) && (remote || /\bremote\b/i.test(where) || !FOREIGN_PLACE.test(where.replace(OPEN_REGION, '')))) return true;
+  if (OPEN_REGION.test(where) && (remote === 'remote' || /\bremote\b/i.test(where) || !FOREIGN_PLACE.test(where.replace(OPEN_REGION, '')))) return true;
   if (REMOTE_ANYWHERE.test(head)) return true;
   if (FOREIGN_PLACE.test(where) || US_STATE.test(where)) return false;
-  return locatedIn(where, remote, INDIA_COUNTRY);
+  return locatedIn(where, remote === 'remote' || remote === 'hybrid', INDIA_COUNTRY);
 }
 
 function locationIsWrong(where: string, body: string): boolean {

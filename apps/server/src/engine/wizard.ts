@@ -107,6 +107,12 @@ export interface WalkState {
   rowsDeferredOn: string | null;
   // The screen read again for dependent picklists' choices.
   cascadeRereadOn: string | null;
+  // Total iterations of the walk loop, including re-reads. Used to bound loops.
+  iterationCount: number;
+  // Wall-clock time when the walk started. Used to enforce a time budget.
+  walkStartTime: number;
+  // Real step count for logging and screenshots. Increments only on actual advances.
+  realStep: number;
 }
 
 export async function walkApplication(args: WalkArgs): Promise<WalkOutcome> {
@@ -117,12 +123,28 @@ export async function walkApplication(args: WalkArgs): Promise<WalkOutcome> {
     step: 0, stuckSignature: null, afterHumanPause: false,
     navigationRetries: 0, handledPrompts: new Set(), rowsDeferredOn: null,
     cascadeRereadOn: null,
+    iterationCount: 0,
+    walkStartTime: Date.now(),
+    realStep: 0,
   };
 
   context.edits.attach({ answers: state.answers, sessionAnswers: context.ctx.sessionAnswers, plan: state.plan });
 
   for (;;) {
-    startStep(state);
+    // Check iteration and time bounds before each step
+    state.iterationCount++;
+    if (state.iterationCount > config.maxWalkIterations) {
+      throw new Error(
+        `Gave up after ${config.maxWalkIterations} total iterations. The walk is going in circles.`,
+      );
+    }
+    const elapsed = Date.now() - state.walkStartTime;
+    if (elapsed > config.maxWalkTimeMs) {
+      throw new Error(
+        `Gave up after ${Math.floor(elapsed / 1000)} seconds. The walk exceeded the time budget.`,
+      );
+    }
+
     // Redirect chains must settle before reading, outside the recovery boundary.
     await settle(args.page);
     try {
@@ -135,6 +157,11 @@ export async function walkApplication(args: WalkArgs): Promise<WalkOutcome> {
           companyKey: context.ctx.companyKey, edits: context.edits,
         };
       }
+      // REREAD means continue without incrementing the step counter
+      if (outcome === 'REREAD') continue;
+      // Otherwise (CONTINUE), increment step counter and continue
+      startStep(state);
+      state.realStep++;
     } catch (err) {
       await recoverNavigation(context, state, err);
     }
@@ -164,6 +191,7 @@ async function createWalkContext(args: WalkArgs): Promise<WalkContext> {
     jobDescription: meta.descriptionText,
     coverLetter: app.coverLetter ?? undefined,
     sessionAnswers,
+    jobLocation: meta.location ?? null,
   };
   const edits =
     args.edits ??
@@ -173,6 +201,8 @@ async function createWalkContext(args: WalkArgs): Promise<WalkContext> {
 
 function startStep(state: WalkState): void {
   state.step++;
+  // This bounds the number of actual new steps (advances), not re-reads.
+  // Re-reads are bounded by maxWalkIterations in the main loop.
   if (state.step > config.maxApplicationSteps) {
     throw new Error(
       `Gave up after ${config.maxApplicationSteps} steps. Either this application is longer ` +
@@ -184,7 +214,15 @@ function startStep(state: WalkState): void {
 /** One screen: clear walls and prompts before reading any form controls. */
 async function walkStep(context: WalkContext, state: WalkState): Promise<StepOutcome> {
   const { applicationId, page, adapter } = context;
-  await adapter.settle?.(page);
+  try {
+    await adapter.settle?.(page);
+  } catch (err) {
+    await bus.emitEvent(
+      applicationId,
+      'WARNING',
+      `Adapter settle failed: ${(err as Error).message}. Reading the page as-is.`,
+    );
+  }
   const signature = await pageSignature(page);
   const wall = (await detectBlockers(page)).find(
     (b) =>
@@ -220,7 +258,7 @@ async function walkStep(context: WalkContext, state: WalkState): Promise<StepOut
   }
   const autofillResult = await handleAutofillPrompt({ applicationId, page, resume: context.resume }, state, signature);
   if (autofillResult.shouldContinue) {
-    if (autofillResult.shouldDecrementStep) state.step--;
+    if (autofillResult.shouldDecrementStep) return 'REREAD';
     return 'CONTINUE';
   }
 
@@ -234,14 +272,20 @@ async function walkStep(context: WalkContext, state: WalkState): Promise<StepOut
   // the step again so the profile's answers go in over it.
   if (await attachStepFiles(context, state, fileInputs)) {
     await page.waitForLoadState('networkidle', { timeout: 10_000 }).catch(() => {});
-    await adapter.settle?.(page);
-    state.step--;
-    return 'CONTINUE';
+    try {
+      await adapter.settle?.(page);
+    } catch (err) {
+      await bus.emitEvent(
+        applicationId,
+        'WARNING',
+        `Adapter settle after file attach failed: ${(err as Error).message}. Continuing.`,
+      );
+    }
+    return 'REREAD';
   }
   // Nothing to attach after all; read the step again, this time adding rows.
   if (rowsDeferred) {
-    state.step--;
-    return 'CONTINUE';
+    return 'REREAD';
   }
   const fillable = fields.filter((f) => f.kind !== 'FILE');
   const gaps = await resolveStepAnswers(context, state, fillable);
@@ -265,8 +309,7 @@ async function walkStep(context: WalkContext, state: WalkState): Promise<StepOut
   if (state.cascadeRereadOn !== signature && (await awaitingParentPick(page, fillable))) {
     state.cascadeRereadOn = signature;
     await bus.emitEvent(applicationId, 'LOG', 'Some dropdowns depend on earlier answers; reading the page again for their choices.');
-    state.step--;
-    return 'CONTINUE';
+    return 'REREAD';
   }
   if (gaps.length) {
     const asked = await askAboutGaps(context, state, fillable, gaps);
@@ -283,7 +326,15 @@ async function walkStep(context: WalkContext, state: WalkState): Promise<StepOut
     data: { fieldPlan: state.plan as unknown as Prisma.InputJsonValue },
   });
   if (adapter.beforeAdvance) {
-    await adapter.beforeAdvance(page);
+    try {
+      await adapter.beforeAdvance(page);
+    } catch (err) {
+      await bus.emitEvent(
+        applicationId,
+        'WARNING',
+        `Adapter beforeAdvance failed: ${(err as Error).message}. Continuing.`,
+      );
+    }
     // It changed the page itself; "did Next move us" is measured from here.
     return advanceStep(context, state, await pageSignature(page));
   }

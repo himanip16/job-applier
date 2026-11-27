@@ -60,7 +60,7 @@ ${args.rejectionHistory || 'No rejection history yet.'}
 <posting>
 title: ${args.job.title}
 company: ${args.job.companyName}
-location: ${args.job.location ?? 'not stated'}${args.job.remote ? ' (remote)' : ''}
+location: ${args.job.location ?? 'not stated'}${args.job.remote === 'remote' ? ' (remote)' : ''}
 
 ${args.job.descriptionText.slice(0, 12000)}
 </posting>
@@ -118,7 +118,7 @@ export async function assessFitBatch(args: {
       `<job_${idx}>
 title: ${job.title}
 company: ${job.companyName}
-location: ${job.location ?? 'not stated'}${job.remote ? ' (remote)' : ''}
+location: ${job.location ?? 'not stated'}${job.remote === 'remote' ? ' (remote)' : ''}
 
 ${job.descriptionText.slice(0, 8000)}
 </job_${idx}>`

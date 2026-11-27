@@ -106,7 +106,7 @@ export async function openSearch(
   result.boards = [...found.values()].slice(0, opts.maxBoards);
   if (found.size > result.boards.length) {
     result.notes.push(
-      `Open search found ${found.size} companies not on the list; read the first ${result.boards.length}. Run it again to pick up the rest.`,
+      `Open search found ${found.size} companies not on the list; selected the first ${result.boards.length}. Coverage is partial.`,
     );
   }
   return result;

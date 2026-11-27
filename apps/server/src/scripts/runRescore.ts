@@ -1,6 +1,6 @@
 import 'dotenv/config';
 import { prisma } from '../lib/db.js';
-import { rescoreLexically } from '../discovery/rescoreLeads.js';
+import { rescoreLexically } from '../discovery/rescoring/lexicalRescoring.js';
 
 async function main() {
   const profile = await prisma.profile.findFirst();

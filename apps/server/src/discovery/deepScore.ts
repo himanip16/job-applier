@@ -106,7 +106,7 @@ export async function deepScoreLeads(
       title: lead.title,
       companyName: lead.companyName,
       location: lead.location ?? undefined,
-      remote: lead.remote,
+      remote: lead.remote ? 'remote' : 'unknown',
       descriptionText: lead.descriptionText,
       postedAt: lead.postedAt ?? undefined,
     };

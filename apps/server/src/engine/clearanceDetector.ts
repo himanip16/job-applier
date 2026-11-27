@@ -17,10 +17,12 @@ export function watchForClearance(
   applicationId: string,
   page: Page,
   blocker: Blocker,
+  signal?: AbortSignal,
 ): Promise<{ carryOn: boolean; note?: string }> {
   return new Promise((resolve) => {
     let clearReads = 0;
     let announced = false;
+    let timeoutId: NodeJS.Timeout | null = null;
 
     // "Could not fill these fields" is not something detectBlockers can see,
     // so it always read as cleared and the run looped: fail every dropdown,
@@ -33,8 +35,24 @@ export function watchForClearance(
     // finished pages sitting there.
     if (blocker.autoClears === false && !blocker.clearedWhen) return;
 
+    const abortHandler = () => {
+      if (timeoutId) clearTimeout(timeoutId);
+      resolve({ carryOn: false });
+    };
+
+    if (signal) {
+      if (signal.aborted) {
+        abortHandler();
+        return;
+      }
+      signal.addEventListener('abort', abortHandler, { once: true });
+    }
+
     const tick = async () => {
-      if (page.isClosed()) return;
+      if (page.isClosed() || (signal && signal.aborted)) {
+        if (timeoutId) clearTimeout(timeoutId);
+        return;
+      }
       try {
         const stillThere = blocker.clearedWhen
           ? !(await blocker.clearedWhen())
@@ -53,9 +71,11 @@ export function watchForClearance(
       } catch {
         // Navigating, or the page went away. Try again on the next tick.
       }
-      if (!announced) setTimeout(() => void tick(), 2000);
+      if (!announced && !(signal && signal.aborted)) {
+        timeoutId = setTimeout(() => void tick(), 2000);
+      }
     };
 
-    setTimeout(() => void tick(), 2000);
+    timeoutId = setTimeout(() => void tick(), 2000);
   });
 }

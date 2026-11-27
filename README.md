@@ -31,14 +31,16 @@ required for very much is.
 ## Finding work
 
 Press **Find jobs for me** and choose a country. The app derives role titles
-from your resume, preferences and decisions, then reads the 100 companies in
+from your resume, preferences and decisions, then reads the companies in
 `companies_50lpa.json`, ordered by their listed compensation ceiling. Companies
 without a configured careers source are listed separately and are not crawled.
 
 Sources include public ATS board APIs, company careers backends (including
 Amazon, Workday, Google and Eightfold), and a browser crawler for configured
-careers-page URLs. Find Work uses these sources directly and does not require
-Firecrawl search credits. Coverage depends on each source's query, paging and
+careers-page URLs. When a Firecrawl key is configured, Find Work also searches
+for additional company boards, using search credits (roughly two per query),
+and reads up to 20 additional boards. Without a key it searches the curated
+list only. Coverage depends on each source's query, paging and
 detail limits; a successful request does not guarantee a complete company list.
 
 The report shows postings fetched before filtering, postings that passed,

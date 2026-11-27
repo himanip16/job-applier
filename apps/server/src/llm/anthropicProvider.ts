@@ -35,13 +35,18 @@ export class AnthropicProvider implements LlmProvider {
           format: zodOutputFormat(args.schema),
         },
         messages: [{ role: 'user', content: args.prompt }],
+        signal: args.signal,
       });
       // A refusal is a legitimate outcome, not a crash: the caller falls back
       // to asking the human, same as any other null.
       if (res.stop_reason === 'refusal') return null;
       return (res.parsed_output as T | null) ?? null;
     } catch (err) {
-      throw new LlmUnavailableError(this.describeError(err), isRetryable(err));
+      if (args.signal?.aborted) {
+        throw new LlmUnavailableError('Request was cancelled', false);
+      }
+      const { retryable, isDailyCap } = isRetryable(err);
+      throw new LlmUnavailableError(this.describeError(err), retryable, undefined, isDailyCap);
     }
   }
 
@@ -69,9 +74,19 @@ export class AnthropicProvider implements LlmProvider {
   }
 }
 
-function isRetryable(err: unknown): boolean {
-  if (err instanceof Anthropic.RateLimitError) return true;
-  if (err instanceof Anthropic.APIConnectionError) return true;
-  if (err instanceof Anthropic.APIError) return (err.status ?? 0) >= 500;
-  return false;
+function isRetryable(err: unknown): { retryable: boolean; isDailyCap?: boolean } {
+  const msg = err instanceof Error ? err.message : String(err);
+
+  if (err instanceof Anthropic.RateLimitError) {
+    // Detect daily cap from rate limit error messages
+    const isDailyCap = /per[-\s]?day|daily.*quota|quota.*day/i.test(msg);
+    return { retryable: true, isDailyCap };
+  }
+
+  if (err instanceof Anthropic.APIConnectionError) return { retryable: true };
+  if (err instanceof Anthropic.APIError) {
+    return { retryable: (err.status ?? 0) >= 500 };
+  }
+
+  return { retryable: false };
 }

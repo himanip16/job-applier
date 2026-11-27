@@ -5,7 +5,7 @@ import { crawlCareersPage, sourceById, type DiscoveredJob, type FetchHints } fro
 import { admit, emptyTally, openIntake } from './leadIntake.js';
 import { screen } from './screening.js';
 import { buildSearchPlan, jobMatchesPlan, type SearchPlan } from './searchQueries.js';
-import { rescoreLexically } from './rescoreLeads.js';
+import { rescoreLexically } from './rescoring/lexicalRescoring.js';
 import { loadScoringContext } from './scoring.js';
 import { DEFAULT_DEEP_SCORE_TOP, deepScoreLeads } from './deepScore.js';
 import { registerCompany } from './companyRegistration.js';
@@ -14,6 +14,7 @@ import { isFirecrawlConfigured } from './firecrawl.js';
 import { canonicalUrl } from './jobSearchUtils.js';
 import { MAX_POSTING_AGE_DAYS } from './jobFilters.js';
 import { ago, crawlKey, markCrawled, recentCrawls, RECRAWL_AFTER_MS } from './crawlTracker.js';
+import { openSearch } from './openSearch.js';
 
 /**
  * Finding openings at the companies worth working for.
@@ -32,9 +33,8 @@ import { ago, crawlKey, markCrawled, recentCrawls, RECRAWL_AFTER_MS } from './cr
  *     big sites search server-side instead of handing back thousands of roles.
  *  3. Keep what matches the plan, in the chosen country, not too senior.
  *
- * No search credits are spent: every one of these endpoints is free to read.
- * Everything then joins the existing pipeline - same scoring, same triage,
- * same learning.
+ * Optional open search uses Firecrawl credits to find additional boards.
+ * Everything joins the same scoring, triage and learning pipeline.
  */
 
 export interface BoardOutcome {
@@ -47,6 +47,7 @@ export interface BoardOutcome {
   kept: number;
   error?: string;
   warnings?: string[];
+  via?: 'list' | 'search';
 }
 
 export interface JobSearchReport {
@@ -54,8 +55,9 @@ export interface JobSearchReport {
   roleTitles: string[];
   /** One entry per role title searched for, with how many relevant postings matched it. */
   queries: { query: string; hits: number }[];
-  /** Always 0 now; kept so older clients still render. */
+  /** Search credits used to discover additional company boards. */
   creditsUsed: number;
+  openSearch?: { ran: boolean; queries: { query: string; hits: number }[]; companiesFound: number };
   boards: BoardOutcome[];
   jobsSeen: number;
   /** All postings returned by sources, before intake filters. */
@@ -132,6 +134,8 @@ export interface FindJobsOptions {
   mode?: 'incremental' | 'full';
   /** @deprecated Use mode: 'full' instead. Read every site, even ones read within the last RECRAWL_AFTER_MS. */
   force?: boolean;
+  /** Search the web for additional company boards, using Firecrawl credits. */
+  broaderSearch?: boolean;
   deps?: Partial<FindJobsDeps>;
 }
 
@@ -230,6 +234,23 @@ async function runSearch(
   report.queries = plan.roleTitles.map((query) => ({ query, hits: 0 }));
 
   const listed = deps.companies(maxCompanies);
+  const extraKeys = new Set<string>();
+  let broad: Awaited<ReturnType<typeof openSearch>> | undefined;
+  if (opts.broaderSearch && !opts.dryRun && plan.roleTitles.length) {
+    broad = await openSearch(plan.queries, {
+      country: target?.code,
+      skip: new Set(listed.map((c) => `${c.source}:${c.handle.toLowerCase()}`)),
+      maxBoards: 20,
+    });
+    report.creditsUsed = broad.creditsUsed;
+    report.notes.push(...broad.notes);
+    report.errors.push(...broad.errors);
+    report.openSearch = { ran: broad.ran, queries: broad.queries, companiesFound: broad.boards.length };
+    for (const { ref, name } of broad.boards) {
+      extraKeys.add(crawlKey(ref.ats, ref.slug));
+      listed.push({ company: name, domain: '', source: ref.ats, handle: ref.slug, tier: '', sde2_ctc_lpa: '' });
+    }
+  }
   const withSource = listed.filter(hasSource);
   report.noSource = listed.filter((c) => !hasSource(c)).map((c) => c.company);
 
@@ -324,7 +345,7 @@ async function runSearch(
     return source.fetchJobs(company.handle, hints);
   };
 
-  const searchDeps: FindJobsDeps = { ...deps, fetchCompany };
+  const readCompany = opts.deps?.fetchCompany ?? fetchCompany;
 
   let next = 0;
   let nextFullRefreshStart = 0;
@@ -343,7 +364,7 @@ async function runSearch(
   const worker = async () => {
     while (next < companies.length) {
       const company = companies[next++]!;
-      const outcome: BoardOutcome = { ats: company.source, slug: company.handle, company: company.company, openings: 0, kept: 0 };
+      const outcome: BoardOutcome = { ats: company.source, slug: company.handle, company: company.company, openings: 0, kept: 0, via: extraKeys.has(crawlKey(company.source, company.handle)) ? 'search' : 'list' };
       report.boards.push(outcome);
       progress.reading.push(company.company);
       try {
@@ -356,7 +377,7 @@ async function runSearch(
           },
         };
         if (forceFullRefresh) await paceFullRefresh();
-        const jobs = await searchDeps.fetchCompany(company, hints);
+        const jobs = await readCompany(company, hints);
         outcome.openings = jobs.length;
         const missingDescriptions = jobs.filter((j) => !j.descriptionText.trim()).length;
         if (missingDescriptions) hints.onWarning?.(`${missingDescriptions} posting(s) have no description; matching and scoring have less evidence.`);

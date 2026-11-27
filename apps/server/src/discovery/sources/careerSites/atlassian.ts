@@ -31,7 +31,7 @@ export const atlassianSource: Source = {
           title: l.title,
           companyName: 'Atlassian',
           location: location || undefined,
-          remote: /remote/i.test(location),
+          remote: /remote/i.test(location) ? 'remote' : 'unknown',
           descriptionText: [l.overview, l.responsibilities, l.qualifications]
             .map((h) => stripHtml(h ?? ''))
             .filter(Boolean)

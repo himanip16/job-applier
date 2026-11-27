@@ -1,5 +1,5 @@
 import { getJson } from '../http.js';
-import { looksRemote, stripHtml } from '../text.js';
+import { looksRemote, remoteFrom, stripHtml } from '../text.js';
 import type { Source } from '../types.js';
 
 interface GhJob {
@@ -38,7 +38,7 @@ export const greenhouseSource: Source = {
         // ("mercury"), and a triage queue full of slugs reads like a bug.
         companyName: j.company_name || handle,
         location: loc || undefined,
-        remote: looksRemote(`${loc} ${j.title}`) || looksRemote(description.slice(0, 1200)),
+        remote: remoteFrom(looksRemote(`${loc} ${j.title}`), description.slice(0, 1200)),
         descriptionText: description,
         postedAt: j.first_published ? new Date(j.first_published) : undefined,
       };

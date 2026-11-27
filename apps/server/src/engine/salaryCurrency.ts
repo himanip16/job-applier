@@ -32,9 +32,40 @@ const CURRENCIES: [RegExp, string][] = [
   [/\bgbp\b|£|\bpounds? sterling\b/gi, 'GBP'],
   [/\baed\b|\bdirhams?\b/gi, 'AED'],
   [/\bjpy\b|¥|\byen\b/gi, 'JPY'],
+  [/\bcny\b|rmb|\brenminbi\b/gi, 'CNY'],
+  [/\bbrl\b|r\$/gi, 'BRL'],
+  [/\bzar\b|r\b/gi, 'ZAR'],
+  [/\bkrw\b|₩|\bwon\b/gi, 'KRW'],
+  [/\bmxn\b|\$\s*mex\b|mexican\s*peso/gi, 'MXN'],
   [/\bchf\b/gi, 'CHF'],
   [/\bpln\b|zł/gi, 'PLN'],
   [/\bsek\b/gi, 'SEK'],
+  [/\bnok\b/gi, 'NOK'],
+  [/\bdkk\b/gi, 'DKK'],
+  [/\bczk\b/gi, 'CZK'],
+  [/\bhuf\b/gi, 'HUF'],
+  [/\bron\b/gi, 'RON'],
+  [/\brub\b|₽|\bruble/gi, 'RUB'],
+  [/\btry\b|₺|\bturkish\s*lira/gi, 'TRY'],
+  [/\bils\b|₪|\bshekel/gi, 'ILS'],
+  [/\bsar\b/gi, 'SAR'],
+  [/\begp\b|\begyptian\s*pound/gi, 'EGP'],
+  [/\bngn\b|₦|\bnaira/gi, 'NGN'],
+  [/\bkes\b|\bkenyan\s*shilling/gi, 'KES'],
+  [/\bpkr\b|\bpakistani\s*rupee/gi, 'PKR'],
+  [/\bbdt\b|\bbangladeshi\s*taka/gi, 'BDT'],
+  [/\blkr\b|\bsri\s*lankan\s*rupee/gi, 'LKR'],
+  [/\bnpr\b|\bnepalese\s*rupee/gi, 'NPR'],
+  [/\bmyr\b|rm/gi, 'MYR'],
+  [/\bthb\b|฿|\bbaht/gi, 'THB'],
+  [/\bidr\b|rp/gi, 'IDR'],
+  [/\bphp\b|₱|\bpeso/gi, 'PHP'],
+  [/\bvnd\b|₫/gi, 'VND'],
+  [/\bclp\b|\bchilean\s*peso/gi, 'CLP'],
+  [/\bcop\b|\bcolombian\s*peso/gi, 'COP'],
+  [/\bpen\b|\bperuvian\s*sol/gi, 'PEN'],
+  [/\bars\b|\bargentine\s*peso/gi, 'ARS'],
+  [/\bves\b|\bvenezuelan\s*bolivar/gi, 'VES'],
   [/\$/g, 'USD'],
 ];
 
@@ -105,6 +136,15 @@ const COUNTRY_CURRENCY: Record<string, string> = {
   singapore: 'SGD', sg: 'SGD', canada: 'CAD', ca: 'CAD', australia: 'AUD', au: 'AUD', 'united arab emirates': 'AED',
   uae: 'AED', ae: 'AED', germany: 'EUR', de: 'EUR', ireland: 'EUR', ie: 'EUR', netherlands: 'EUR', nl: 'EUR',
   france: 'EUR', fr: 'EUR', spain: 'EUR', es: 'EUR', japan: 'JPY', jp: 'JPY', switzerland: 'CHF', ch: 'CHF',
+  china: 'CNY', cn: 'CNY', brazil: 'BRL', br: 'BRL', 'south africa': 'ZAR', za: 'ZAR', 'south korea': 'KRW', kr: 'KRW',
+  mexico: 'MXN', mx: 'MXN', argentina: 'ARS', ar: 'ARS', chile: 'CLP', cl: 'CLP', colombia: 'COP', co: 'COP',
+  peru: 'PEN', pe: 'PEN', venezuela: 'VES', ve: 'VES', 'new zealand': 'NZD', nz: 'NZD', 'hong kong': 'HKD', hk: 'HKD',
+  malaysia: 'MYR', my: 'MYR', thailand: 'THB', th: 'THB', indonesia: 'IDR', id: 'IDR', philippines: 'PHP', ph: 'PHP',
+  vietnam: 'VND', vn: 'VND', poland: 'PLN', pl: 'PLN', sweden: 'SEK', se: 'SEK', norway: 'NOK', no: 'NOK',
+  denmark: 'DKK', dk: 'DKK', czech: 'CZK', cz: 'CZK', hungary: 'HUF', hu: 'HUF', romania: 'RON', ro: 'RON',
+  russia: 'RUB', ru: 'RUB', turkey: 'TRY', tr: 'TRY', israel: 'ILS', il: 'ILS', 'saudi arabia': 'SAR', sa: 'SAR',
+  egypt: 'EGP', eg: 'EGP', nigeria: 'NGN', ng: 'NGN', kenya: 'KES', ke: 'KES', pakistan: 'PKR', pk: 'PKR',
+  bangladesh: 'BDT', bd: 'BDT', 'sri lanka': 'LKR', lk: 'LKR', nepal: 'NPR', np: 'NPR',
 };
 
 export function currencyOfCountry(country?: string | null): string | null {
@@ -152,6 +192,7 @@ function targetFor(
   fields: FormField[],
   out: Map<string, Resolution>,
   jobDescription: string,
+  jobLocation: string | null | undefined,
 ): Target {
   const text = `${field.label} ${field.helpText ?? ''}`;
   const scale = /\blpa\b|lakhs?|lacs?/i.test(text) ? 1e5 : /in\s*thousands|\(\s*k\s*\)|'000s?/i.test(text) ? 1e3 : 1;
@@ -178,6 +219,10 @@ function targetFor(
     .filter((s) => /salary|compensation|pay\s*range|base\s*pay|\bctc\b|per\s*(year|annum)|annual/i.test(s) && /\d/.test(s));
   const quoted = soleCurrency(payLines.join(' '));
   if (quoted) return { currency: quoted, why: 'the posting quotes its pay in it', scale, period };
+
+  // 4. The job's location implies a currency.
+  const locationCurrency = jobLocation ? currencyOfCountry(jobLocation) : null;
+  if (locationCurrency) return { currency: locationCurrency, why: 'the job is located in a country that uses it', scale, period };
 
   return { currency: null, why: '', scale, period };
 }
@@ -206,7 +251,7 @@ const TRUSTS_PLAIN_NUMBER = new Set(['PROFILE', 'RULE']);
 export async function convertSalaries(
   fields: FormField[],
   out: Map<string, Resolution>,
-  opts: { jobDescription: string; profileCountry?: string | null },
+  opts: { jobDescription: string; profileCountry?: string | null; jobLocation?: string | null },
 ): Promise<void> {
   for (const field of fields) {
     const res = out.get(field.id);
@@ -223,7 +268,7 @@ export async function convertSalaries(
     const parsed = parseMoney(answer.value, home);
     if (!parsed) continue;
 
-    const target = targetFor(field, fields, out, opts.jobDescription);
+    const target = targetFor(field, fields, out, opts.jobDescription, opts.jobLocation);
     // "50" saved for "Current CTC (LPA)" is already in lakhs. Read as rupees
     // it became 0.0005 lakhs, typed as "0" (Oolka, October 2026). No annual
     // salary is under a thousand units, so a bare figure that small is lakhs.
@@ -236,6 +281,25 @@ export async function convertSalaries(
     const wantsNumber = field.kind === 'NUMBER';
     if (sameCurrency && !wantsNumber && target.scale === 1 && period === money.period) continue;
     if (!money.currency && !sameCurrency) continue;
+
+    // When no currency can be established and the job's country differs from the candidate's,
+    // return a gap rather than guessing "same currency".
+    if (!to && !money.currency && opts.jobLocation && opts.profileCountry) {
+      const jobCountry = currencyOfCountry(opts.jobLocation);
+      const profileCountry = currencyOfCountry(opts.profileCountry);
+      if (jobCountry && profileCountry && jobCountry !== profileCountry) {
+        out.set(field.id, {
+          kind: 'gap',
+          gap: {
+            fieldId: field.id,
+            reason: 'NO_MATCH',
+            suggestion: answer.value,
+            suggestionRationale: `This form does not specify a currency, and the job is in ${opts.jobLocation} while your profile is in ${opts.profileCountry}. The currency cannot be determined.`,
+          },
+        });
+        continue;
+      }
+    }
 
     let rate = 1;
     let rateNote = '';

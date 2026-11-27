@@ -6,6 +6,44 @@ import { LlmUnavailableError, type GenerateArgs, type LlmProvider } from './prov
 let cached: LlmProvider | null = null;
 
 /**
+ * Concurrency control for LLM calls, separate from company reads.
+ * Lower to avoid hitting rate limits on free tiers.
+ *
+ * Uses a semaphore pattern to avoid race conditions: waiters are queued
+ * and capacity is reserved before they resume, preventing new callers from
+ * stealing slots intended for waiting calls.
+ */
+const parsed = Number(process.env.LLM_CONCURRENCY);
+const LLM_CONCURRENCY = Number.isSafeInteger(parsed) && parsed > 0 ? parsed : 2;
+let availableSlots = LLM_CONCURRENCY;
+const waitingLlmCalls: Array<{ go: () => void }> = [];
+
+async function withLlmSlot<T>(fn: () => Promise<T>): Promise<T> {
+  // Wait until a slot is available, reserving it for this call
+  if (availableSlots <= 0) {
+    await new Promise<void>((resolve) => {
+      waitingLlmCalls.push({ go: resolve });
+    });
+  }
+
+  // Slot is now reserved for this call
+  availableSlots--;
+
+  const promise = fn();
+
+  // Release the slot when the call completes, regardless of success/failure
+  const release = () => {
+    availableSlots++;
+    const next = waitingLlmCalls.shift();
+    if (next) next.go();
+  };
+
+  void promise.then(release, release);
+
+  return promise;
+}
+
+/**
  * Pick the backend.
  *
  * Explicit LLM_PROVIDER wins. Otherwise it is inferred from whichever key is
@@ -13,12 +51,15 @@ let cached: LlmProvider | null = null;
  * go. Gemini is preferred when both are set, on the grounds that someone who
  * configured a free key probably meant to use it.
  */
+function chooseProvider(): 'gemini' | 'anthropic' | null {
+  const explicit = config.llmProvider;
+  return explicit ?? (config.geminiApiKey ? 'gemini' : config.anthropicApiKey ? 'anthropic' : null);
+}
+
 export function provider(): LlmProvider {
   if (cached) return cached;
 
-  const explicit = config.llmProvider;
-  const chosen =
-    explicit ?? (config.geminiApiKey ? 'gemini' : config.anthropicApiKey ? 'anthropic' : null);
+  const chosen = chooseProvider();
 
   if (!chosen) {
     throw new LlmUnavailableError(
@@ -39,7 +80,8 @@ export function resetProvider(): void {
 
 /** True when a key is present, without constructing anything. */
 export function isConfigured(): boolean {
-  const chosen = config.llmProvider ?? (config.geminiApiKey ? 'gemini' : 'anthropic');
+  const chosen = chooseProvider();
+  if (!chosen) return false;
   return chosen === 'gemini' ? Boolean(config.geminiApiKey) : Boolean(config.anthropicApiKey);
 }
 
@@ -64,28 +106,47 @@ export function isConfigured(): boolean {
  *    only twenty seconds to find out.
  */
 export async function generate<T>(args: GenerateArgs<T>): Promise<T | null> {
-  let lastError: unknown;
+  return withLlmSlot(async () => {
+    let lastError: unknown;
 
-  const delays = config.llmRetryDelaysMs;
-  for (let attempt = 0; attempt < delays.length + 1; attempt++) {
-    try {
-      return await provider().generate(args);
-    } catch (err) {
-      lastError = err;
-      const retryable = err instanceof LlmUnavailableError && err.retryable;
-      const delay = delays[attempt];
-      if (!retryable || delay === undefined) break;
+    const delays = config.llmRetryDelaysMs;
+    for (let attempt = 0; attempt < delays.length + 1; attempt++) {
+      try {
+        return await provider().generate(args);
+      } catch (err) {
+        lastError = err;
+        const retryable = err instanceof LlmUnavailableError && err.retryable;
+        const isDailyCap = err instanceof LlmUnavailableError && err.isDailyCap;
 
-      // Jitter, so a burst of calls does not come back in lockstep and
-      // reproduce the same spike that caused the limit.
-      const wait = delay + Math.floor(Math.random() * 400);
-      process.stdout.write(
-        `[llm] ${args.task}: ${describeLlmError(err)} Retrying in ${Math.round(wait / 1000)}s.\n`,
-      );
-      await sleep(wait);
+        // Stop retrying if it's a daily cap - will be resumed later
+        if (isDailyCap) {
+          process.stdout.write(
+            `[llm] ${args.task}: ${describeLlmError(err)} Daily quota exceeded. Stopping for now - will resume later.\n`,
+          );
+          break;
+        }
+
+        // Use the delay from the error if available, otherwise fall back to config
+        // Use !== undefined to respect 0 delays from the provider
+        const MAX_RETRY_DELAY_MS = 60_000; // 1 minute cap
+        const delay =
+          err instanceof LlmUnavailableError && err.retryDelayMs !== undefined
+            ? Math.min(err.retryDelayMs, MAX_RETRY_DELAY_MS)
+            : delays[attempt];
+
+        if (!retryable || delay === undefined) break;
+
+        // Jitter, so a burst of calls does not come back in lockstep and
+        // reproduce the same spike that caused the limit.
+        const wait = delay + Math.floor(Math.random() * 400);
+        process.stdout.write(
+          `[llm] ${args.task}: ${describeLlmError(err)} Retrying in ${Math.round(wait / 1000)}s.\n`,
+        );
+        await sleep(wait);
+      }
     }
-  }
-  throw lastError;
+    throw lastError;
+  });
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));

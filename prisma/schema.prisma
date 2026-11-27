@@ -147,6 +147,7 @@ model Profile {
   applicationBudgets ApplicationBudget[]
   validationResults ValidationResult[]
   autoApplyDecisions AutoApplyDecision[]
+  interviewPrepBanks InterviewPrepBank[]
 
   @@map("profiles")
 }
@@ -457,9 +458,33 @@ model Company {
   createdAt     DateTime  @default(now())
 
   leads JobLead[]
+  applicationLimits CompanyApplicationLimit[]
 
   @@unique([source, handle])
   @@map("companies")
+}
+
+/// Company-specific application limits.
+///
+/// Limits the number of applications a profile can submit to a company within a time window.
+/// These are global limits that apply to all profiles equally.
+model CompanyApplicationLimit {
+  id        String   @id @default(cuid())
+  companyId String
+  company   Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  /// Maximum number of applications allowed (null = no limit)
+  maxApplications Int?
+  /// Time window in days (e.g., 180 for "5 times in 180 days")
+  windowDays      Int      @default(180)
+  /// When this limit was last updated
+  updatedAt       DateTime @updatedAt
+  /// When this limit was created
+  createdAt       DateTime @default(now())
+
+  @@unique([companyId])
+  @@index([companyId])
+  @@map("company_application_limits")
 }
 
 /// A discovered posting, before you have decided anything about it.
@@ -612,6 +637,8 @@ model InterviewRound {
 
   questions InterviewQuestion[]
   lessons   Lesson[]
+  prepBanks InterviewRoundPrep[]
+  todos     PrepToDo[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -652,6 +679,131 @@ model Lesson {
 
   @@index([applicationId])
   @@map("lessons")
+}
+
+// ---------------------------------------------------------------------------
+// Interview preparation system
+// ---------------------------------------------------------------------------
+
+/// Global interview preparation banks keyed by company, role, and round type.
+///
+/// These are shareable question banks that can be reused across applications.
+/// Users can opt-in to share their prep banks with the community.
+model InterviewPrepBank {
+  id          String   @id @default(cuid())
+  profileId   String?
+  profile     Profile? @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  /// Normalized company name (for matching)
+  companyKey  String
+  /// Original company name as provided
+  companyName String
+  /// Role type (e.g., "Backend", "Frontend", "Full Stack", "Data Engineer")
+  role        String
+  /// Round type (e.g., "DSA", "System Design", "Behavioral", "Technical", "Take-home")
+  roundType   String
+
+  /// Description of what this prep bank covers
+  description String? @db.Text
+
+  /// Study resources (links, docs, etc.)
+  resources   Json? // Array of { title, url, type }
+
+  /// Whether this prep bank is shared with the community
+  isPublic    Boolean @default(false)
+
+  /// Usage statistics
+  timesUsed   Int     @default(0)
+
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  questions   PrepQuestion[]
+  roundPreps  InterviewRoundPrep[]
+
+  @@unique([profileId, companyKey, role, roundType])
+  @@index([companyKey, role, roundType])
+  @@index([isPublic])
+  @@map("interview_prep_banks")
+}
+
+/// Questions/topics to study for a specific interview round.
+///
+/// These can be global (in a shared prep bank) or per-application (overridden).
+model PrepQuestion {
+  id       String          @id @default(cuid())
+  bankId   String
+  bank     InterviewPrepBank @relation(fields: [bankId], references: [id], onDelete: Cascade)
+
+  /// The question or topic (e.g., "Binary Search Trees", "Two Pointers")
+  question  String          @db.Text
+  /// Category (e.g., "Arrays", "Trees", "DP", "System Design")
+  category  String?
+  /// Difficulty level (Easy, Medium, Hard)
+  difficulty String?
+  /// Practice link (LeetCode, etc.)
+  practiceUrl String?
+  /// Notes about this question (patterns, edge cases, etc.)
+  notes     String?         @db.Text
+  /// Whether this question has been mastered
+  mastered  Boolean        @default(false)
+
+  /// Order in the list
+  sequence  Int             @default(0)
+
+  createdAt DateTime        @default(now())
+  updatedAt DateTime        @updatedAt
+
+  @@index([bankId])
+  @@map("prep_questions")
+}
+
+/// Links an interview round to a prep bank.
+///
+/// Allows per-application overrides of global prep banks.
+model InterviewRoundPrep {
+  id           String            @id @default(cuid())
+  roundId      String
+  round        InterviewRound    @relation(fields: [roundId], references: [id], onDelete: Cascade)
+
+  bankId       String
+  bank         InterviewPrepBank @relation(fields: [bankId], references: [id], onDelete: Cascade)
+
+  /// Whether this overrides the global prep bank
+  isOverride   Boolean           @default(false)
+
+  createdAt    DateTime          @default(now())
+
+  @@unique([roundId, bankId])
+  @@index([roundId])
+  @@map("interview_round_preps")
+}
+
+/// Study to-dos for an interview round.
+///
+/// Action items that need to be completed before the interview.
+model PrepToDo {
+  id        String         @id @default(cuid())
+  roundId   String
+  round     InterviewRound @relation(fields: [roundId], references: [id], onDelete: Cascade)
+
+  /// The task description (e.g., "Practice 10 tree problems", "Read system design guide")
+  task      String         @db.Text
+  /// Priority (low, medium, high)
+  priority  String         @default("medium")
+  /// Due date for this task
+  dueAt     DateTime?
+  /// Whether the task is completed
+  completed Boolean        @default(false)
+
+  /// Order in the list
+  sequence  Int            @default(0)
+
+  createdAt DateTime       @default(now())
+  updatedAt DateTime       @updatedAt
+
+  @@index([roundId])
+  @@map("prep_todos")
 }
 
 /// Settings you can change from the UI instead of editing .env and restarting.
@@ -1145,7 +1297,7 @@ model ValidationResult {
   applicationId String?
   application   Application? @relation(fields: [applicationId], references: [id], onDelete: SetNull)
 
-  /// The validation category: LOCATION | SALARY | EXPERIENCE | BUDGET | DUPLICATE | COMPANY_BLACKLIST
+  /// The validation category.
   category      ValidationCategory
   /// Whether this validation passed
   passed        Boolean
@@ -1165,13 +1317,17 @@ model ValidationResult {
 
 enum ValidationCategory {
   LOCATION
+  WORK_MODE
   SALARY
   EXPERIENCE
   BUDGET
   DUPLICATE
   COMPANY_BLACKLIST
+  COMPANY_LIMIT
   JOB_EXPIRY
   PROFILE_COMPLETENESS
+  EMERGENCY_KILL_SWITCH
+  PROFILE_NOT_FOUND
 }
 
 /// Auto-apply decision audit log.

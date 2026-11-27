@@ -116,7 +116,7 @@ export function countryFromText(text: string | null | undefined): Country | unde
  * Remote postings and postings with no location are kept: neither can be
  * ruled out, and dropping a remote role you could take is the worse mistake.
  */
-export function locatedIn(location: string | null | undefined, remote: boolean, country: Country): boolean {
+export function locatedIn(location: string | null | undefined, remote: boolean | 'remote' | 'hybrid' | 'onsite' | 'unknown', country: Country): boolean {
   const loc = (location ?? '').toLowerCase();
   if (!loc.trim()) return true;
 
@@ -134,7 +134,8 @@ export function locatedIn(location: string | null | undefined, remote: boolean, 
 
   if (mentionsWord(loc, country.code.toLowerCase())) return true;
   // "Remote" with no other country named is open to this one too.
-  return remote || /\bremote\b|\banywhere\b/.test(loc);
+  const isRemote = typeof remote === 'boolean' ? remote : remote === 'remote';
+  return isRemote || /\bremote\b|\banywhere\b/.test(loc);
 }
 
 const mentionsWord = (text: string, word: string): boolean =>

@@ -14,13 +14,13 @@ import type { DiscoveredJob, FetchHints } from '../types.js';
 /** Most postings any one site contributes to a single run. */
 export const MAX_PER_SITE = 60;
 /** Most detail pages fetched per site, for sources whose list has no description. */
-export const MAX_DETAILS = 30;
+export const MAX_DETAILS = 60;
 
 // ------------------------------------------------------------------- queries ---
 
 /** The searches to run: each role title, or one empty search for "everything". */
 export function queriesFrom(hints?: FetchHints): string[] {
-  const qs = (hints?.queries ?? []).map((q) => q.trim()).filter(Boolean).slice(0, 3);
+  const qs = (hints?.queries ?? []).map((q) => q.trim()).filter(Boolean);
   return qs.length ? qs : [''];
 }
 
@@ -42,9 +42,17 @@ export async function searchPaged<T>(
   pauseMs = 200,
 ): Promise<T[]> {
   const all: T[] = [];
-  const requested = (hints?.queries ?? []).map((q) => q.trim()).filter(Boolean);
-  if (requested.length > 3) hints?.onWarning?.(`Searched 3 of ${requested.length} planned roles on this source.`);
+  const groups: T[][] = [];
+  const interleave = () => {
+    const combined: T[] = [];
+    for (let i = 0; groups.some((g) => i < g.length); i++) {
+      for (const group of groups) if (i < group.length) combined.push(group[i]!);
+    }
+    return combined;
+  };
   for (const query of queriesFrom(hints)) {
+    const group: T[] = [];
+    groups.push(group);
     for (let offset = 0; offset < MAX_PER_SITE; offset += pageSize) {
       if (offset > 0 || all.length > 0) await sleep(pauseMs);
       let page: { items: T[]; total?: number };
@@ -53,17 +61,18 @@ export async function searchPaged<T>(
       } catch (err) {
         if (!all.length) throw err;
         hints?.onWarning?.(`Stopped early (${(err as Error).message}); keeping the ${all.length} results already read.`);
-        return all;
+        return interleave();
       }
       const { items, total } = page;
       all.push(...items);
+      group.push(...items);
       if (items.length < pageSize || (total !== undefined && offset + pageSize >= total)) break;
       if (offset + pageSize >= MAX_PER_SITE) {
         hints?.onWarning?.(`Stopped after ${offset + items.length} results for "${query || 'all roles'}"; more postings may exist.`);
       }
     }
   }
-  return all;
+  return interleave();
 }
 
 // ------------------------------------------------------------------- results ---

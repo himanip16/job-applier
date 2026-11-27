@@ -80,7 +80,7 @@ export function fallbackJobsFromHits(
       ats: ref.ats,
       title: cleanHitTitle(hit.title) || hit.url,
       companyName: companyName ?? ref.slug,
-      remote: /\bremote\b/i.test(`${hit.title} ${hit.description}`),
+      remote: /\bremote\b/i.test(`${hit.title} ${hit.description}`) ? 'remote' : 'unknown',
       // Search descriptions are a couple of sentences, so this lead gets a
       // weaker score than a hydrated one. Better than losing it.
       descriptionText: hit.description,

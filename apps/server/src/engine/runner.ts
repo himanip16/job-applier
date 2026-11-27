@@ -25,7 +25,7 @@ import { watchLeftOpenTab } from './manualSubmit.js';
 import { BrowserEdits } from './browserEdits.js';
 import { PostingGoneError, postingGone, removeDeadPosting } from './deadPosting.js';
 
-export { SubmissionBudgetError } from './submission.js';
+export { SubmissionBudgetError } from './submissionBudget.js';
 
 /**
  * Drive one application end to end.
