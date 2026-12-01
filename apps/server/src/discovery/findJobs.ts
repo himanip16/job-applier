@@ -15,6 +15,7 @@ import { canonicalUrl } from './jobSearchUtils.js';
 import { MAX_POSTING_AGE_DAYS } from './jobFilters.js';
 import { ago, crawlKey, markCrawled, recentCrawls, RECRAWL_AFTER_MS } from './crawlTracker.js';
 import { openSearch } from './openSearch.js';
+import { boardSearchTitles } from './titleMatch.js';
 
 /**
  * Finding openings at the companies worth working for.
@@ -302,7 +303,7 @@ async function runSearch(
   // answers and show up in the queue while the rest are still being read.
   const intake = await openIntake(
     profileId,
-    { country: target, openToIndia: !target && opts.openToIndia, roleTitles: plan.roleTitles },
+    { country: target, openToIndia: !target && opts.openToIndia, roleTitles: plan.roleTitles, targetSkills: plan.targetSkills },
     await loadScoringContext(profileId),
   );
   const tally = emptyTally();
@@ -369,7 +370,7 @@ async function runSearch(
       progress.reading.push(company.company);
       try {
         const hints: FetchHints = {
-          queries: plan.roleTitles,
+          queries: boardSearchTitles(plan.roleTitles),
           country: target,
           onWarning: (message) => {
             outcome.warnings ??= [];
@@ -420,7 +421,7 @@ async function runSearch(
   for (const { jobs } of fetched) {
     for (const job of jobs) {
       if (screen(job, intake.rules)) continue;
-      for (const q of report.queries) if (jobMatchesPlan(job, [q.query])) q.hits++;
+      for (const q of report.queries) if (jobMatchesPlan(job, [q.query], plan.targetSkills)) q.hits++;
     }
   }
   report.jobsSeen = tally.relevant;

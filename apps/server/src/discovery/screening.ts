@@ -22,6 +22,7 @@ export interface IntakeRules {
   openToIndia?: boolean;
   /** Only postings whose title matches one of these. Omit to keep every title. */
   roleTitles?: string[];
+  targetSkills?: string[];
 }
 
 /** The first rule a posting breaks, or null if it may be saved. */
@@ -32,7 +33,7 @@ export function screen(job: DiscoveredJob, rules: IntakeRules): Exclude<Rejectio
   if (isSeniorLevel(job.title) || requiresMoreThan5YearsExperience(job.descriptionText)) return 'tooSenior';
   // Internships and graduate schemes: years past them.
   if (isJuniorRole(job.title)) return 'tooJunior';
-  if (rules.roleTitles && !jobMatchesPlan(job, rules.roleTitles)) return 'offPlan';
+  if (rules.roleTitles && !jobMatchesPlan(job, rules.roleTitles, rules.targetSkills)) return 'offPlan';
   // A board lists every office. You asked for one country.
   if (rules.country && !locatedIn(job.location, job.remote === 'remote', rules.country)) return 'otherCountry';
   if (!rules.country && rules.openToIndia && !openToIndia(job.location, job.remote, job.descriptionText)) return 'otherCountry';

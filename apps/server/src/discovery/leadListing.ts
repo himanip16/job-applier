@@ -64,8 +64,10 @@ export async function listLeads(profileId: string, query: LeadListQuery) {
   // Sort according to the requested order
   const sorted = sortLeads(kept, query.sort as LeadSort, reports);
 
-  // Spread by company unless a specific company is selected
-  const listed = query.company ? sorted : spreadByCompany(sorted);
+  // Company variety is useful for the recommendation queue, but it must not
+  // override a literal posting-date order. Otherwise an older role from a
+  // different company can appear ahead of a newer one.
+  const listed = query.company || query.sort === 'posted' ? sorted : spreadByCompany(sorted);
 
   // Clamp rather than 404: deciding on the last lead of the last page would
   // otherwise land you on an empty one, which reads as "everything is gone".

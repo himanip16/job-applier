@@ -26,6 +26,7 @@ export const ATS_SEARCH_DOMAINS = [
   'jobs.ashbyhq.com',
   'apply.workable.com',
   'myworkdayjobs.com',
+  'myworkdaysite.com',
 ] as const;
 
 /**
@@ -45,6 +46,22 @@ export function parseBoardUrl(rawUrl: string): BoardRef | null {
 
   const host = url.hostname.toLowerCase().replace(/^www\./, '');
   const parts = url.pathname.split('/').filter(Boolean).map(decodeSafely);
+
+  const workdayHost = host.match(/^([a-z0-9-]+)\.(wd\d+)\.myworkdayjobs\.com$/i);
+  if (workdayHost) {
+    const site = parts[/^[a-z]{2}-[a-z]{2}$/i.test(parts[0] ?? '') ? 1 : 0];
+    return usable(site) && /^[a-z0-9_-]+$/i.test(site!)
+      ? { ats: 'workday', slug: `${workdayHost[1]}.${workdayHost[2]}/${site}` }
+      : null;
+  }
+  const workdaySiteHost = host.match(/^(wd\d+)\.myworkdaysite\.com$/i);
+  if (workdaySiteHost && parts[0]?.toLowerCase() === 'recruiting') {
+    const tenant = parts[1];
+    const site = parts[2];
+    if (tenant && site && /^[a-z0-9-]+$/i.test(tenant) && /^[a-z0-9_-]+$/i.test(site)) {
+      return { ats: 'workday', slug: `${tenant}.${workdaySiteHost[1]}/${site}` };
+    }
+  }
 
   if (host === 'job-boards.greenhouse.io' || host === 'boards.greenhouse.io') {
     // The embed form carries the board in a query parameter instead of the

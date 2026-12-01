@@ -175,6 +175,15 @@
 .field input:hover, .field textarea:hover { border-color: var(--border-strong) !important; }
 .field input:focus, .field textarea:focus { outline: none; border-color: var(--accent) !important; box-shadow: 0 0 0 3px var(--accent-soft) !important; }
 .field.fresh input { animation: glow 1.4s var(--ease); }
+.field small { color: var(--muted); font-size: var(--fs-xs); line-height: 1.35; }
+
+/* ---- job-search focus ---- */
+.focusFields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .8rem; }
+.focusStatus { display: flex; align-items: center; gap: .35rem; margin-top: .85rem; color: var(--good); font-size: var(--fs-sm); }
+
+@media (max-width: 760px) {
+  .focusFields { grid-template-columns: 1fr; }
+}
 
 /* ---- standing answers ---- */
 .answers { display: grid; gap: 0; }

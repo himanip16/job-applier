@@ -11,6 +11,7 @@ import { isSeniorLevel } from '../src/discovery/jobFilters.js';
 // searchQueries imports the Prisma client; under vitest that refuses anything
 // but a _test database, and building it runs no query.
 const { titleMatchesPlan, normalizeTitle, jobMatchesPlan } = await import('../src/discovery/searchQueries.js');
+const { boardSearchTitles } = await import('../src/discovery/titleMatch.js');
 
 describe('one vocabulary for titles', () => {
   it('reads SDE, MTS and Developer as the engineer titles they are', () => {
@@ -54,6 +55,18 @@ describe('one vocabulary for titles', () => {
     for (const title of ['Frontend Engineer', 'Technical Recruiter', 'Sales Engineer', 'Counsel, Payments']) {
       expect(jobMatchesPlan({ title, descriptionText: 'Work alongside backend software engineers.' }, ['Backend Engineer'])).toBe(false);
     }
+  });
+
+  it('uses two stated skills to find generic software jobs without admitting different roles', () => {
+    const skills = ['Go', 'Kafka'];
+    expect(jobMatchesPlan({ title: 'Software Engineer II', descriptionText: 'Build services using Go and Kafka.' }, ['Backend Engineer'], skills)).toBe(true);
+    expect(jobMatchesPlan({ title: 'Software Engineer II', descriptionText: 'Build services using Go.' }, ['Backend Engineer'], skills)).toBe(false);
+    expect(jobMatchesPlan({ title: 'Frontend Engineer', descriptionText: 'Uses Go and Kafka.' }, ['Backend Engineer'], skills)).toBe(false);
+  });
+
+  it('adds generic board searches for specializations without broadening the role gate', () => {
+    expect(boardSearchTitles(['Backend Engineer'])).toContain('Software Development Engineer');
+    expect(boardSearchTitles(['Product Designer'])).toEqual(['Product Designer']);
   });
 });
 

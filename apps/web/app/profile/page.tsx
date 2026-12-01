@@ -5,6 +5,7 @@ import { API, api } from '../../lib/api';
 import { Icon, type IconName } from '../../components/Icon';
 import s from './profile.module.css';
 import { History } from './History';
+import { JobSearchFocus } from './JobSearchFocus';
 
 interface Fact { id: string; key: string; label: string; value: string }
 interface Resume { id: string; label: string; filename: string; bytes: number; isDefault: boolean }
@@ -374,6 +375,13 @@ export default function ProfilePage() {
           </div>
         </div>
       </section>
+
+      {profile.id && (
+        <JobSearchFocus
+          facts={profile.facts ?? []}
+          onError={(text) => setNotice({ ok: false, text })}
+        />
+      )}
 
       {profile.id && (
         <History

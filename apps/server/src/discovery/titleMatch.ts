@@ -75,13 +75,37 @@ export const withoutLevel = (title: string) => title
   .replace(/\b(senior|junior|staff|principal|lead|associate|mid|level|i|ii|iii|iv|[1-5])\b/g, ' ')
   .replace(/\s+/g, ' ').trim();
 
+/** Additional board searches, while the original roles remain the intake gate. */
+export function boardSearchTitles(roles: string[]): string[] {
+  const extra: string[] = [];
+  if (roles.some((role) => /\b(?:backend|back[ -]end|frontend|front[ -]end|full[ -]?stack|platform)\b/i.test(role))) {
+    extra.push('Software Engineer', 'Software Development Engineer', 'Member of Technical Staff');
+  }
+  const seen = new Set<string>();
+  return [...roles, ...extra].filter((role) => {
+    const key = role.trim().toLowerCase();
+    if (!key || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 /** Generic software titles can describe a speciality in the actual job text. */
-export function jobMatchesPlan(job: { title: string; descriptionText?: string | null }, roles: string[]): boolean {
+export function jobMatchesPlan(job: { title: string; descriptionText?: string | null }, roles: string[], targetSkills: string[] = []): boolean {
   if (titleMatchesPlan(job.title, roles)) return true;
   // A sales role mentioning backend teams, or an explicitly frontend title,
   // must not pass just because the description contains a matching keyword.
   if (withoutLevel(normalizeTitle(job.title)) !== 'software engineer') return false;
   const description = normalizeTitle((job.descriptionText ?? '').slice(0, 12000));
+  // A generic software title may name the work by its technologies instead
+  // of the role family. Require two distinct stated skills to avoid admitting
+  // every generic posting that happens to mention one common technology.
+  const skillMatches = new Set(targetSkills.map(normalizeLabel).filter((skill) => {
+    if (skill.length < 2) return false;
+    const escaped = skill.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return new RegExp(`(?:^|[^a-z0-9])${escaped}(?=$|[^a-z0-9])`).test(description);
+  }));
+  if (skillMatches.size >= 2 && roles.some((role) => /\b(?:software|backend|frontend|fullstack|platform) engineer\b/.test(normalizeTitle(role)))) return true;
   return roles.some((role) => {
     const normalized = normalizeTitle(role);
     if (!/\b(?:software|backend|frontend|fullstack|platform) engineer\b/.test(normalized)) return false;

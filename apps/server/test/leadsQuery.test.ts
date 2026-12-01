@@ -159,6 +159,33 @@ describe('sorting', () => {
     const oldest = await leads('?sort=discovered&dir=asc');
     expect(oldest.leads[0]!.title).toBe('Staff Backend Engineer');
   });
+
+  it('keeps the newest posting first across companies', async () => {
+    const rows = await prisma.jobLead.findMany({ where: { profileId }, select: { id: true, title: true } });
+    await Promise.all(rows.map((row) => {
+      const index = SEED.findIndex((lead) => lead.title === row.title);
+      return prisma.jobLead.update({
+        where: { id: row.id },
+        // Use a non-waiting tab so this test isolates ordering from the
+        // waiting-queue eligibility screen.
+        data: { status: 'SHORTLISTED', postedAt: new Date(2026, 0, index + 1) },
+      });
+    }));
+
+    const page = await leads('?status=SHORTLISTED&sort=posted');
+
+    expect(page.leads.map((l) => l.title)).toEqual([
+      'Sales Engineer',
+      'Support Engineer',
+      'Site Reliability Engineer',
+      'Frontend Engineer',
+      'Data Engineer',
+      'Software Engineer II',
+      'Backend Engineer, Payments',
+      'Senior Platform Engineer',
+      'Staff Backend Engineer',
+    ]);
+  });
 });
 
 describe('filtering', () => {

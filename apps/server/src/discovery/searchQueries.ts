@@ -38,6 +38,20 @@ export interface SearchPlan {
   source: 'model' | 'profile';
   /** Anything the user should know about the plan's quality. */
   notes: string[];
+  /** Candidate-stated skills for assessing otherwise generic software titles. */
+  targetSkills?: string[];
+}
+
+/** Put a stated preferred role first without narrowing the other roles. */
+export function prioritizeRole(plan: { roleTitles: string[]; queries: string[] }, preferred: string | undefined, maxQueries: number, secondary?: string) {
+  const role = preferred?.trim();
+  if (!role) return plan;
+  const priorities = [role, secondary?.trim()].filter((r): r is string => Boolean(r));
+  const queries = priorities.map((r) => `${r} jobs`);
+  return {
+    roleTitles: [...priorities, ...plan.roleTitles.filter((t) => !priorities.some((r) => t.toLowerCase() === r.toLowerCase()))],
+    queries: [...queries, ...plan.queries.filter((q) => !queries.some((r) => q.toLowerCase() === r.toLowerCase()))].slice(0, maxQueries),
+  };
 }
 
 const PlanSchema = z.object({
@@ -95,6 +109,8 @@ export async function buildSearchPlan(
   ]);
 
   const notes: string[] = [];
+  const preferredRole = profile.facts.find((fact) => fact.key === 'preference.primary_role')?.value;
+  const secondaryRole = profile.facts.find((fact) => fact.key === 'preference.secondary_role')?.value;
   const resume = (profile.resumeText ?? '').trim();
   const summary = (profile.summary ?? '').trim();
 
@@ -115,6 +131,14 @@ export async function buildSearchPlan(
   const resumeKeywords = profile.resumeKeywords as ResumeKeyword[] | null;
   const primaryRole = resumeKeywords ? getPrimaryRole(resumeKeywords) : null;
   const topSkills = resumeKeywords ? getTopSkills(resumeKeywords, 10) : [];
+  // These are deliberately candidate-stated rather than inferred from the
+  // resume: someone may be capable in React but now be looking for Go or
+  // payments work. They keep the no-model fallback useful on a first search.
+  const targetSkills = profile.facts
+    .filter((fact) => fact.key === 'preference.target_skills')
+    .flatMap((fact) => fact.value.split(/[,;\n|]/))
+    .map((skill) => skill.trim())
+    .filter(Boolean);
   const domains = resumeKeywords ? getDomains(resumeKeywords) : [];
 
   if (isConfigured()) {
@@ -132,7 +156,7 @@ export async function buildSearchPlan(
         roleTitles.push(primaryRole);
       }
       if (queries.length && roleTitles.length) {
-        return { roleTitles, queries, country, source: 'model', notes };
+        return { ...prioritizeRole({ roleTitles, queries }, preferredRole, maxQueries, secondaryRole), country, source: 'model', notes, targetSkills };
       }
       notes.push('The model returned no usable queries, so these were derived from your profile.');
     } catch (err) {
@@ -149,15 +173,21 @@ export async function buildSearchPlan(
   if (primaryRole && !fallback.roleTitles.some((r) => r.toLowerCase().includes(primaryRole.toLowerCase()))) {
     fallback.roleTitles.push(primaryRole);
   }
-  if (topSkills.length > 0) {
-    const skillQueries = topSkills.slice(0, 3).map((skill) => `${primaryRole || 'engineer'} ${skill}`);
-    fallback.queries = [...fallback.queries, ...skillQueries].slice(0, maxQueries);
+  const querySkills = [...targetSkills, ...topSkills].filter(
+    (skill, index, all) => all.findIndex((other) => other.toLowerCase() === skill.toLowerCase()) === index,
+  );
+  if (querySkills.length > 0) {
+    const skillQueries = querySkills.slice(0, 3).map((skill) => `${preferredRole || primaryRole || 'engineer'} ${skill}`);
+    // Put stated goals ahead of resume-derived variants. Without this, a
+    // normal six-query fallback can fill every slot before "Go" or payments
+    // gets a chance to influence a candidate's very first search.
+    fallback.queries = [...skillQueries, ...fallback.queries].slice(0, maxQueries);
   }
   const place = opts.country?.name;
   const queries = place
     ? fallback.queries.map((q) => (q.toLowerCase().includes(place.toLowerCase()) ? q : `${q} ${place}`))
     : fallback.queries;
-  return { ...fallback, queries, country, source: 'profile', notes };
+  return { ...prioritizeRole({ roleTitles: fallback.roleTitles, queries }, preferredRole, maxQueries, secondaryRole), country, source: 'profile', notes, targetSkills };
 }
 
 function renderPlanPrompt(args: {
