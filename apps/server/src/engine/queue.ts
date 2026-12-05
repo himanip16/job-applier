@@ -1,7 +1,7 @@
 import { prisma } from '../lib/db.js';
 import { runApplication } from './runner.js';
 import { syncLead } from './leadSync.js';
-import { give, tryTake, CONCURRENCY } from './slots.js';
+import { give, tryTake, runningIds, CONCURRENCY } from './slots.js';
 import { tailorForApplication } from './tailorForApplication.js';
 import { scheduleRetry } from './applicationReliability.js';
 import { logger } from '../lib/logger.js';
@@ -10,42 +10,53 @@ import { retryableFailure } from '../automation/policy.js';
 
 // Postgres owns the queue. Memory only tracks browser work in the leased worker.
 const active = new Set<string>();
-const profiles = new Set<string>();
 let pumping = false;
+const queuedListeners = new Set<() => void>();
+
+/** Wake the local worker; polling still covers jobs enqueued by other processes. */
+export function onApplicationQueued(listener: () => void): () => void {
+  queuedListeners.add(listener);
+  return () => { queuedListeners.delete(listener); };
+}
 
 export async function enqueue(applicationId: string, opts: { tailor?: boolean } = {}): Promise<void> {
-  await prisma.application.updateMany({
+  const requested = await prisma.application.updateMany({
     where: { id: applicationId, status: 'QUEUED', reconciliationRequired: false, submittedAt: null, executionOwner: null },
     data: { executionRequested: true, tailorRequested: opts.tailor ?? false },
   });
+  if (requested.count) for (const listener of queuedListeners) listener();
 }
 
 export function queuedRuns(): string[] { return []; }
 export function activeRuns(): string[] { return [...active]; }
 
-/** Called only by the dedicated worker. One active application per person. */
+/** Called only by the elected worker. Capacity counts working tabs, not human waits. */
 export async function pumpQueue(): Promise<void> {
-  if (pumping || active.size >= CONCURRENCY) return;
+  if (pumping || runningIds().length >= CONCURRENCY) return;
   pumping = true;
   try {
     await assertWorker();
     const candidates = await prisma.application.findMany({
       where: { status: 'QUEUED', executionRequested: true, executionOwner: null,
         reconciliationRequired: false, submittedAt: null, deadLettered: false,
-        profileId: { notIn: [...profiles] },
         OR: [{ nextRetryAt: null }, { nextRetryAt: { lte: new Date() } }],
       }, orderBy: { updatedAt: 'asc' }, take: 100,
     });
     for (const app of candidates) {
-      if (active.size >= CONCURRENCY) break;
-      if (profiles.has(app.profileId) || !tryTake(app.id)) continue;
-      const claim = await prisma.application.updateMany({
-        where: { id: app.id, status: 'QUEUED', executionOwner: null, executionRequested: true },
-        data: { executionOwner: workerId, nextRetryAt: null },
-      });
-      if (!claim.count) { give(app.id); continue; }
+      if (active.has(app.id)) continue;
+      if (!tryTake(app.id)) break;
+      try {
+        const claim = await prisma.application.updateMany({
+          where: { id: app.id, status: 'QUEUED', executionOwner: null, executionRequested: true },
+          data: { executionOwner: workerId, nextRetryAt: null },
+        });
+        if (!claim.count) { give(app.id, false); continue; }
+      } catch (error) {
+        // A failed claim must not consume a browser slot on every poll.
+        give(app.id, false);
+        throw error;
+      }
       active.add(app.id);
-      profiles.add(app.profileId);
       void execute(app).catch(error => logger.error({ error, applicationId: app.id }, 'Application execution failed'));
     }
   } finally { pumping = false; }
@@ -74,12 +85,16 @@ async function execute(app: { id: string; profileId: string; tailorRequested: bo
     }
     logger.error({ error, applicationId: app.id }, 'Application failed');
   } finally {
-    const result = await prisma.application.findUnique({ where: { id: app.id } });
-    await prisma.application.updateMany({ where: { id: app.id, executionOwner: workerId },
-      data: { executionOwner: null, executionRequested: result?.status === 'QUEUED' && !!result.nextRetryAt } });
-    active.delete(app.id);
-    profiles.delete(app.profileId);
-    give(app.id);
+    try {
+      const result = await prisma.application.findUnique({ where: { id: app.id } });
+      await prisma.application.updateMany({ where: { id: app.id, executionOwner: workerId },
+        data: { executionOwner: null, executionRequested: result?.status === 'QUEUED' && !!result.nextRetryAt } });
+    } finally {
+      // Database cleanup can fail independently of browser execution. Always
+      // free local capacity so later applications can still be processed.
+      active.delete(app.id);
+      give(app.id);
+    }
     await syncLead(app.id).catch(error => logger.error({ error }, 'Lead reconciliation failed'));
   }
 }

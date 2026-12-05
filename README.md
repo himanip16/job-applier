@@ -263,6 +263,11 @@ pnpm dev:server   # API + run engine on :8787
 pnpm dev:web      # UI on :3000
 ```
 
+The API also starts the application worker: queued applications and automation
+runs are picked up every five seconds. No separate worker command is needed for
+local use. A database lease allows only one process to execute applications;
+after a restart, recovery can wait up to a minute for the previous lease to expire.
+
 Then open <http://localhost:3000>. The front page lists what is left to set
 up; **Settings** takes the API keys directly, checks each one against the real
 API before saving it, and applies it without a restart. Fill in your profile,

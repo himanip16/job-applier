@@ -56,7 +56,7 @@ async function runManualDiscovery() {
     console.log('\n=== Board Outcomes ===\n');
     for (const board of report.boards.slice(0, 10)) {
       const status = board.error ? `FAILED: ${board.error}` : `${board.openings} openings, ${board.kept} kept`;
-      console.log(`${board.company} (${board.source}): ${status}`);
+      console.log(`${board.company} (${board.ats}): ${status}`);
     }
 
   } catch (err) {

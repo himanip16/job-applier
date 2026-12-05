@@ -19,8 +19,9 @@ const resuming: Array<{ id: string; go: () => void }> = [];
 let onFree: () => void = () => {};
 
 /** The queue's hook for starting the next job when a slot opens. */
-export function whenSlotFrees(fn: () => void): void {
+export function whenSlotFrees(fn: () => void): () => void {
   onFree = fn;
+  return () => { if (onFree === fn) onFree = () => {}; };
 }
 
 /** Take a slot for a new run if one is free. */
@@ -31,7 +32,7 @@ export function tryTake(applicationId: string): boolean {
 }
 
 /** Give a slot back. Safe to call for a run that is not holding one. */
-export function give(applicationId: string): void {
+export function give(applicationId: string, notify = true): void {
   if (!holding.delete(applicationId)) return;
   const next = resuming.shift();
   if (next) {
@@ -39,7 +40,8 @@ export function give(applicationId: string): void {
     next.go();
     return;
   }
-  onFree();
+  // Failed queue claims release reservations without creating a retry loop.
+  if (notify) onFree();
 }
 
 function reclaim(applicationId: string): Promise<void> {

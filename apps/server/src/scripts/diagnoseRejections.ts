@@ -2,31 +2,29 @@ import { prisma } from '../lib/db.js';
 import { fromCatalog } from '../discovery/catalog.js';
 import { screen, type IntakeRules } from '../discovery/screening.js';
 import { isStale, MAX_POSTING_AGE_DAYS } from '../discovery/jobFilters.js';
-import { jobMatchesPlan } from '../discovery/searchQueries.js';
-import { entryLevelVerdict, isEntryLevelTitle } from '../discovery/hardRules.js';
+import { countryByCode } from '@ja/shared';
+import { candidateConstraints, entryLevelVerdict, isEntryLevelTitle } from '../discovery/hardRules.js';
 
 async function diagnoseRejections() {
   console.log('=== Rejection Diagnosis ===\n');
 
   // Get the profile
-  const profiles = await prisma.profile.findMany({ take: 1 });
-  if (profiles.length === 0) {
+  const profile = await prisma.profile.findFirst({ include: { facts: true } });
+  if (!profile) {
     console.log('No profiles found!');
     await prisma.$disconnect();
     return;
   }
 
-  const profile = profiles[0];
-
   // Build intake rules (same as findJobs would use)
-  const target = profile?.discoveryCountry ? await import('@ja/shared').then(m => m.countryByCode(profile.discoveryCountry!)) : undefined;
-  const rules: IntakeRules = {
+  const target = countryByCode(profile.discoveryCountry);
+  const rules = {
     country: target,
-    openToIndia: !target && (profile?.discoveryOpenToIndia ?? true),
+    openToIndia: !target && (profile.discoveryOpenToIndia ?? true),
     roleTitles: ['Backend Engineer', 'Frontend Engineer', 'Full Stack Engineer', 'Software Engineer', 'Software Development Engineer', 'Member of Technical Staff'],
     targetSkills: [],
-    candidateYears: null,
-  };
+    candidateYears: candidateConstraints(profile).candidateYears,
+  } satisfies IntakeRules;
 
   console.log('Role plan:');
   console.log(`  Role titles: ${rules.roleTitles.join(', ')}\n`);
@@ -91,7 +89,7 @@ async function diagnoseRejections() {
         url: job.url,
         location: job.location,
         isEntryLevel: isEntryLevelTitle(job.title),
-        entryLevelVerdict: entryLevelVerdict(job.title, job.descriptionText),
+        entryLevelVerdict: entryLevelVerdict(rules.candidateYears, job.title),
       });
     }
 

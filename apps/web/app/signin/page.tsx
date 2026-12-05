@@ -3,6 +3,7 @@
 import { Suspense, useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { api } from '../../lib/api';
+import { useAuth } from '../../lib/auth';
 
 /**
  * Sign in, or make the first account.
@@ -23,6 +24,7 @@ export default function SignInPage() {
 function SignInForm() {
   const router = useRouter();
   const params = useSearchParams();
+  const auth = useAuth();
   
   // Validate next parameter to prevent open redirect attacks
   const nextParam = params.get('next');
@@ -56,25 +58,20 @@ function SignInForm() {
   const isPasswordValid = Object.values(passwordRequirements).every(Boolean);
 
   useEffect(() => {
-    api<{ user: { email: string } | null; hasAccounts: boolean }>('/api/auth/me')
-      .then((d) => {
-        if (d.user) {
-          router.replace(next);
-          return;
-        }
-        if (!d.hasAccounts) {
-          setMode('register');
-          setNote(
-            'No account exists yet. Create one — everything already set up on this ' +
-              'machine will be attached to it.',
-          );
-        }
-        setDecided(true);
-      })
-      .catch(() => setDecided(true));
-    // Only on mount: re-running this on every `next` change would fight the redirect.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    if (auth.loading) return;
+    if (auth.user) {
+      router.replace(next);
+      return;
+    }
+    if (!decided && !auth.error && !auth.hasAccounts) {
+      setMode('register');
+      setNote(
+        'No account exists yet. Create one — everything already set up on this ' +
+          'machine will be attached to it.',
+      );
+    }
+    setDecided(true);
+  }, [auth, decided, next, router]);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();

@@ -202,7 +202,7 @@ async function analyzeCompanyRejections() {
         companyJobDetails.push({
           title: job.title,
           score: 0,
-          location: job.location,
+          location: job.location ?? null,
           status: 'dropped',
           dropReason: rejection,
         });
@@ -215,7 +215,7 @@ async function analyzeCompanyRejections() {
         companyJobDetails.push({
           title: job.title,
           score: 0,
-          location: job.location,
+          location: job.location ?? null,
           status: 'already_seen',
         });
         continue;
@@ -236,7 +236,7 @@ async function analyzeCompanyRejections() {
         companyJobDetails.push({
           title: job.title,
           score: adjustedScore,
-          location: job.location,
+          location: job.location ?? null,
           status: 'dropped',
           dropReason: 'scoreBelow40',
           scoreBreakdown: lexScore,
@@ -246,7 +246,7 @@ async function analyzeCompanyRejections() {
           lowScoreJobs.push({
             title: job.title,
             score: adjustedScore,
-            location: job.location,
+            location: job.location ?? null,
             status: 'dropped',
             dropReason: 'scoreBelow40',
             scoreBreakdown: lexScore,
@@ -265,14 +265,14 @@ async function analyzeCompanyRejections() {
         companyJobDetails.push({
           title: job.title,
           score: adjustedScore,
-          location: job.location,
+          location: job.location ?? null,
           status: 'queue_full',
         });
       } else {
         companyJobDetails.push({
           title: job.title,
           score: adjustedScore,
-          location: job.location,
+          location: job.location ?? null,
           status: 'new',
         });
 
@@ -281,7 +281,7 @@ async function analyzeCompanyRejections() {
           openaiLocationSamples.push({
             title: job.title,
             score: adjustedScore,
-            location: job.location,
+            location: job.location ?? null,
             status: 'new',
           });
         }

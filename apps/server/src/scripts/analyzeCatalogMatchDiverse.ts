@@ -1,7 +1,8 @@
+import { countryByCode } from '@ja/shared';
 import { prisma } from '../lib/db.js';
 import { buildSearchPlan } from '../discovery/searchQueries.js';
-import { screen } from '../discovery/screening.js';
-import { jobMatchesPlan } from '../discovery/titleMatch.js';
+import { screen, type IntakeRules } from '../discovery/screening.js';
+import { fromCatalog } from '../discovery/catalog.js';
 import { scoreLexically } from '../discovery/scoring.js';
 import { loadScoringContext } from '../discovery/scoring.js';
 
@@ -20,7 +21,6 @@ async function analyzeCatalogMatchDiverse() {
   // Build search plan
   const plan = await buildSearchPlan(profile.id, {
     maxQueries: 6,
-    country: profile.discoveryCountry ? undefined : undefined,
     openToIndia: profile.discoveryOpenToIndia,
   });
   console.log('Search Plan:');
@@ -33,16 +33,17 @@ async function analyzeCatalogMatchDiverse() {
   const scoring = await loadScoringContext(profile.id);
 
   // Build intake rules
-  const rules = {
-    country: plan.country,
-    openToIndia: !plan.country && profile.discoveryOpenToIndia,
+  const target = countryByCode(plan.country);
+  const rules: IntakeRules = {
+    country: target,
+    openToIndia: !target && profile.discoveryOpenToIndia,
     roleTitles: plan.roleTitles,
     targetSkills: plan.targetSkills,
     candidateYears: scoring.candidateYears,
   };
 
   console.log('Intake Rules:');
-  console.log(`  Country: ${rules.country || 'Not set'}`);
+  console.log(`  Country: ${rules.country?.name ?? 'Not set'}`);
   console.log(`  Open to India: ${rules.openToIndia}`);
   console.log(`  Role Titles: ${rules.roleTitles?.join(', ') || 'None'}`);
   console.log(`  Target Skills: ${rules.targetSkills?.join(', ') || 'None'}`);
@@ -75,18 +76,7 @@ async function analyzeCatalogMatchDiverse() {
   let failedByReason: Record<string, number> = {};
 
   for (const posting of diversePostings) {
-    const job = {
-      catalogId: posting.id,
-      url: posting.url,
-      applyUrl: posting.applyUrl,
-      ats: posting.company.source,
-      companyName: posting.company.name,
-      title: posting.title,
-      location: posting.location || undefined,
-      remote: posting.workMode as any,
-      descriptionText: posting.descriptionText,
-      postedAt: posting.postedAt || undefined,
-    };
+    const job = fromCatalog(posting, posting.company);
 
     const rejection = screen(job, rules);
     if (rejection) {

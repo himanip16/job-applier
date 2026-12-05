@@ -10,8 +10,7 @@ async function listCompanies() {
 
   const bySource: Record<string, string[]> = {};
   for (const c of companies) {
-    if (!bySource[c.source]) bySource[c.source] = [];
-    bySource[c.source].push(`${c.name} (${c.handle})`);
+    (bySource[c.source] ??= []).push(`${c.name} (${c.handle})`);
   }
 
   console.log('Companies by source:\n');

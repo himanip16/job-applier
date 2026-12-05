@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { usePathname } from 'next/navigation';
 import { api } from '../lib/api';
+import { useAuth } from '../lib/auth';
 
 /**
  * Who you are signed in as, and the way out.
@@ -16,38 +17,16 @@ import { api } from '../lib/api';
  */
 export function AccountMenu() {
   const pathname = usePathname();
-  const [email, setEmail] = useState<string | null>(null);
-  const [fullName, setFullName] = useState<string | null>(null);
+  const auth = useAuth();
+  const email = pathname?.startsWith('/signin') ? null : auth.user?.email ?? null;
+  const fullName = auth.profile?.fullName ?? null;
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (pathname?.startsWith('/signin')) {
-      setEmail(null);
-      setFullName(null);
-      return;
-    }
-
-    const abortController = new AbortController();
-
-    api<{ user: { email: string } | null; profile: { fullName: string } | null }>(
-      '/api/auth/me',
-      { signal: abortController.signal }
-    )
-      .then((d) => {
-        setEmail(d.user?.email ?? null);
-        setFullName(d.profile?.fullName ?? null);
-      })
-      .catch(() => {
-        setEmail(null);
-        setFullName(null);
-      });
-
-    return () => {
-      abortController.abort();
-    };
+    setOpen(false);
   }, [pathname]);
 
   // Close on an outside click or Escape, the two things a person tries.

@@ -69,13 +69,29 @@ export async function destroySession(token: string): Promise<void> {
   await prisma.session.deleteMany({ where: { token } });
 }
 
+// Share the guard's lookup with route handlers. A new request always checks
+// the database, so session revocation still takes effect immediately.
+const requestUsers = new WeakMap<FastifyRequest, Promise<SessionUser | null>>();
+
 /** The signed-in user for this request, or null. Never throws. */
-export async function currentUser(req: FastifyRequest): Promise<SessionUser | null> {
+export function currentUser(req: FastifyRequest): Promise<SessionUser | null> {
+  let user = requestUsers.get(req);
+  if (!user) {
+    user = lookupUser(req);
+    requestUsers.set(req, user);
+  }
+  return user;
+}
+
+async function lookupUser(req: FastifyRequest): Promise<SessionUser | null> {
   const token = readCookie(req.headers.cookie, SESSION_COOKIE);
   if (!token) return null;
 
   const session = await prisma.session
-    .findUnique({ where: { token }, include: { user: true } })
+    .findUnique({
+      where: { token },
+      select: { id: true, expiresAt: true, user: { select: { id: true, email: true } } },
+    })
     .catch(() => null);
   if (!session) return null;
 

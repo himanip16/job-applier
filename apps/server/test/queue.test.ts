@@ -1,0 +1,113 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const mocks = vi.hoisted(() => ({
+  candidates: vi.fn(), update: vi.fn(), result: vi.fn(), run: vi.fn(),
+  assert: vi.fn(), tailor: vi.fn(), retry: vi.fn(), sync: vi.fn(), error: vi.fn(),
+}));
+vi.mock('../src/lib/db.js', () => ({ prisma: { application: {
+  findMany: mocks.candidates, updateMany: mocks.update, findUnique: mocks.result,
+} } }));
+vi.mock('../src/engine/runner.js', () => ({ runApplication: mocks.run }));
+vi.mock('../src/engine/leadSync.js', () => ({ syncLead: mocks.sync }));
+vi.mock('../src/engine/tailorForApplication.js', () => ({ tailorForApplication: mocks.tailor }));
+vi.mock('../src/engine/applicationReliability.js', () => ({ scheduleRetry: mocks.retry }));
+vi.mock('../src/automation/workerLease.js', () => ({ assertWorker: mocks.assert, workerId: 'worker' }));
+vi.mock('../src/lib/logger.js', () => ({ logger: { error: mocks.error } }));
+
+// Use real slot accounting: leaked slots must prevent the next application
+// from starting for these tests to detect the regression.
+const { pumpQueue, activeRuns } = await import('../src/engine/queue.js');
+const { CONCURRENCY, runningIds, whileWaitingOnHuman } = await import('../src/engine/slots.js');
+const application = (id: string) => ({ id, profileId: 'same-person', tailorRequested: false });
+
+beforeEach(() => {
+  for (const mock of Object.values(mocks)) mock.mockReset().mockResolvedValue(undefined);
+  mocks.candidates.mockResolvedValue([application('first')]);
+  mocks.update.mockResolvedValue({ count: 1 });
+  mocks.result.mockResolvedValue({ status: 'NEEDS_HUMAN', nextRetryAt: null });
+});
+
+async function expectNextApplicationToRun() {
+  mocks.candidates.mockResolvedValue([application('next')]);
+  await pumpQueue();
+  await vi.waitFor(() => {
+    expect(mocks.run).toHaveBeenCalledWith('next');
+    expect(activeRuns()).toEqual([]);
+    expect(runningIds()).toEqual([]);
+  });
+}
+
+describe('application queue capacity', () => {
+  it('fills all available slots with applications from the same profile', async () => {
+    let finish!: () => void;
+    const work = new Promise<void>(resolve => { finish = resolve; });
+    mocks.run.mockReturnValue(work);
+    mocks.candidates.mockResolvedValue(Array.from({ length: CONCURRENCY + 2 }, (_, i) => application(`job-${i}`)));
+    try {
+      await pumpQueue();
+      expect(mocks.run).toHaveBeenCalledTimes(CONCURRENCY);
+      expect(runningIds()).toHaveLength(CONCURRENCY);
+      await pumpQueue();
+      expect(mocks.run).toHaveBeenCalledTimes(CONCURRENCY);
+    } finally {
+      finish();
+      await vi.waitFor(() => expect(activeRuns()).toEqual([]));
+    }
+  });
+
+  it('uses a released slot even with a full batch waiting for human input', async () => {
+    let answer!: () => void;
+    const human = new Promise<void>(resolve => { answer = resolve; });
+    mocks.run.mockImplementation((id: string) => whileWaitingOnHuman(id, human));
+    mocks.candidates.mockResolvedValue(Array.from({ length: CONCURRENCY }, (_, i) => application(`waiting-${i}`)));
+    try {
+      await pumpQueue();
+      await vi.waitFor(() => expect(activeRuns()).toHaveLength(CONCURRENCY));
+      expect(runningIds()).toEqual([]);
+      mocks.run.mockResolvedValue(undefined);
+      mocks.candidates.mockResolvedValue([application('next')]);
+      await pumpQueue();
+      await vi.waitFor(() => expect(mocks.run).toHaveBeenCalledWith('next'));
+    } finally {
+      answer();
+      await vi.waitFor(() => expect(activeRuns()).toEqual([]));
+      expect(runningIds()).toEqual([]);
+    }
+  });
+
+  it('returns slots after failed claims and keeps polling after the database recovers', async () => {
+    mocks.update.mockRejectedValue(new Error('database unavailable'));
+    for (let i = 0; i <= CONCURRENCY; i++) {
+      await expect(pumpQueue()).rejects.toThrow('database unavailable');
+      expect(runningIds()).toEqual([]);
+    }
+    expect(mocks.run).not.toHaveBeenCalled();
+    mocks.update.mockResolvedValue({ count: 1 });
+    await expectNextApplicationToRun();
+  });
+
+  it.each(['read', 'write'])('releases the profile and slot when cleanup %s fails', async failure => {
+    if (failure === 'read') {
+      mocks.result.mockResolvedValueOnce({ status: 'NEEDS_HUMAN' })
+        .mockRejectedValueOnce(new Error('cleanup unavailable'));
+    } else {
+      mocks.update.mockResolvedValueOnce({ count: 1 })
+        .mockRejectedValueOnce(new Error('cleanup unavailable'));
+    }
+    await pumpQueue();
+    await vi.waitFor(() => expect(mocks.error).toHaveBeenCalledWith(
+      expect.objectContaining({ applicationId: 'first' }), 'Application execution failed',
+    ));
+    expect(activeRuns()).toEqual([]);
+    expect(runningIds()).toEqual([]);
+    await expectNextApplicationToRun();
+  });
+
+  it('does not execute an application whose claim belongs to another worker', async () => {
+    mocks.update.mockResolvedValueOnce({ count: 0 });
+    await pumpQueue();
+    expect(mocks.run).not.toHaveBeenCalled();
+    expect(runningIds()).toEqual([]);
+    await expectNextApplicationToRun();
+  });
+});

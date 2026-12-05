@@ -10,6 +10,7 @@ import { ErrorProvider, useError } from '../contexts/ErrorContext';
 import { RateLimitModal } from '../components/RateLimitModal';
 import { setRateLimitModalHandler } from '../lib/api';
 import { ToastProvider } from '../components/Toast';
+import { AuthProvider } from '../lib/auth';
 
 function ClientLayout({ children }: { children: ReactNode }) {
   const { rateLimitError, showRateLimitModal, hideRateLimitModal } = useError();
@@ -51,7 +52,9 @@ export function LayoutContent({ children }: { children: ReactNode }) {
   return (
     <ErrorProvider>
       <ToastProvider>
-        <ClientLayout>{children}</ClientLayout>
+        <AuthProvider>
+          <ClientLayout>{children}</ClientLayout>
+        </AuthProvider>
       </ToastProvider>
     </ErrorProvider>
   );
