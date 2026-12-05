@@ -1,0 +1,163 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { prisma, Prisma, type CatalogPosting } from '../lib/db.js';
+import { crawlCompany } from './crawlCompany.js';
+import { wrongDomain } from './leadCleanup.js';
+import { extractEvidence } from './evidence.js';
+import { sourcePostingId } from './postingIdentity.js';
+import { sourceById, type DiscoveredJob, type FetchHints } from './sources/index.js';
+import type { WorkMode } from './sources/text.js';
+
+export interface CatalogCompany { id: string; name: string; source: string; handle: string }
+export const CATALOG_TTL = 4 * 3_600_000;
+const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const date = (value?: Date) => value && Number.isFinite(value.getTime()) ? value : null;
+const json = (value: unknown): Prisma.InputJsonValue => JSON.parse(JSON.stringify(value));
+
+export function collectionScope(complete: boolean, hints: FetchHints) {
+  const scope = complete ? { queries: [] as string[], country: null } : {
+    queries: [...new Set((hints.queries ?? []).map(q => q.trim().replace(/\s+/g, ' ').toLowerCase()))].sort(),
+    country: hints.country?.code ?? null,
+  };
+  return { key: complete ? 'all' : hash(scope), scope };
+}
+
+export function fromCatalog(row: CatalogPosting, company: CatalogCompany): DiscoveredJob {
+  return {
+    catalogId: row.id, sourcePostingId: row.sourcePostingId, url: row.url, applyUrl: row.applyUrl,
+    ats: company.source, companyName: company.name, title: row.title, location: row.location ?? undefined,
+    remote: row.workMode as WorkMode, descriptionText: row.descriptionText,
+    postedAt: row.postedAt ?? undefined, sourceUpdatedAt: row.sourceUpdatedAt ?? undefined,
+    lastPublishedAt: row.lastPublishedAt ?? undefined, firstSeenAt: row.firstSeenAt,
+    lastVerifiedOpenAt: row.lastVerifiedOpenAt ?? undefined,
+  };
+}
+
+export async function readCatalog(company: CatalogCompany, ids?: string[]): Promise<DiscoveredJob[]> {
+  const rows = await prisma.catalogPosting.findMany({ where: {
+    companyId: company.id, availability: { not: 'closed' }, ...(ids ? { id: { in: ids } } : {}),
+  } });
+  return rows.map(row => fromCatalog(row, company));
+}
+
+const pending = new Map<string, Promise<DiscoveredJob[]>>();
+
+/** A cache hit returns postings, never "skip this company" to the next person. */
+export async function collectSource(
+  company: CatalogCompany, hints: FetchHints = {},
+  opts: { force?: boolean; fetchJobs?: () => Promise<DiscoveredJob[]> } = {},
+): Promise<DiscoveredJob[]> {
+  const complete = sourceById(company.source)?.completeCatalog === true;
+  const scope = collectionScope(complete, hints);
+  const key = `${company.id}:${scope.key}`;
+  const running = pending.get(key);
+  if (running) return running;
+  const task = collect(company, hints, opts, complete, scope);
+  pending.set(key, task);
+  try { return await task; } finally { pending.delete(key); }
+}
+
+async function collect(
+  company: CatalogCompany, hints: FetchHints, opts: { force?: boolean; fetchJobs?: () => Promise<DiscoveredJob[]> },
+  fullFeed: boolean, scope: ReturnType<typeof collectionScope>,
+): Promise<DiscoveredJob[]> {
+  const where = { companyId_scopeKey: { companyId: company.id, scopeKey: scope.key } };
+  const started = new Date();
+  await prisma.sourceSnapshot.upsert({ where, create: { companyId: company.id, scopeKey: scope.key, scope: json(scope.scope) }, update: {} });
+  const token = randomUUID();
+  // Database lease coalesces requests from separate server processes as well.
+  for (;;) {
+    const snapshot = await prisma.sourceSnapshot.findUniqueOrThrow({ where });
+    if (snapshot.fetchedAt && ((!opts.force && Date.now() - snapshot.fetchedAt.getTime() < CATALOG_TTL) || snapshot.fetchedAt >= started)) {
+      snapshot.warnings.forEach(w => hints.onWarning?.(w));
+      return readCatalog(company, snapshot.postingIds);
+    }
+    const claim = await prisma.sourceSnapshot.updateMany({
+      where: { id: snapshot.id, OR: [{ leaseUntil: null }, { leaseUntil: { lt: new Date() } }] },
+      data: { leaseToken: token, leaseUntil: new Date(Date.now() + 10 * 60_000), attemptedAt: new Date() },
+    });
+    if (claim.count) break;
+    if (Date.now() - started.getTime() > 60_000) throw new Error('Source is still being refreshed; try again shortly.');
+    await new Promise(resolve => setTimeout(resolve, 500));
+  }
+  try {
+    const warnings: string[] = [];
+    const fetchHints = { ...hints, onWarning: (w: string) => { warnings.push(w); hints.onWarning?.(w); } };
+    let jobs: DiscoveredJob[];
+    if (opts.fetchJobs) jobs = await opts.fetchJobs();
+    else {
+      const source = sourceById(company.source);
+      if (source) jobs = await source.fetchJobs(company.handle, fetchHints);
+      else {
+        const result = await crawlCompany(company, null);
+        try {
+          if (result.error) throw new Error(result.error);
+          jobs = result.jobs;
+        } finally { await result.page?.close().catch(() => {}); }
+      }
+    }
+    // Validate before any write: malformed responses must never close jobs.
+    for (const job of jobs) {
+      if (!job.url || !job.title || typeof job.descriptionText !== 'string') throw new Error('Incomplete source response');
+      if (!/^https?:$/.test(new URL(job.url).protocol)) throw new Error('Invalid posting URL');
+    }
+    const fetchedCount = jobs.length;
+    const allSourceIds = [...new Set(jobs.map(sourcePostingId))];
+    // One shared, conservative product-domain filter. No personal constraints here.
+    jobs = [...new Map(jobs.filter(job => !wrongDomain(job.title)).map(job => [sourcePostingId(job), job])).values()];
+    const now = new Date();
+    const ids = await prisma.$transaction(async tx => {
+      // Lock and fence this snapshot before changing postings; an expired owner cannot commit.
+      const fenced = await tx.sourceSnapshot.updateMany({ where: { ...where.companyId_scopeKey, leaseToken: token }, data: { leaseUntil: new Date(Date.now() + 120_000) } });
+      if (!fenced.count) throw new Error('Source refresh lease was replaced');
+      const previous = await tx.sourceSnapshot.findUniqueOrThrow({ where });
+      const ids: string[] = [];
+      const existing = new Map((await tx.catalogPosting.findMany({ where: { companyId: company.id } })).map(row => [row.sourcePostingId, row]));
+      for (const job of jobs) {
+        const id = sourcePostingId(job);
+        const content = {
+          url: job.url, applyUrl: job.applyUrl ?? job.url, title: job.title, location: job.location ?? null,
+          workMode: job.remote, descriptionText: job.descriptionText,
+          postedAt: date(job.postedAt), sourceUpdatedAt: date(job.sourceUpdatedAt), lastPublishedAt: date(job.lastPublishedAt),
+          compensation: job.compensation ? json(job.compensation) : Prisma.DbNull,
+        };
+        const { postedAt: _posted, sourceUpdatedAt: _updated, lastPublishedAt: _published, ...meaningful } = content;
+        const contentHash = hash(meaningful);
+        const old = existing.get(id);
+        if (old && old.contentHash === contentHash && old.availability === 'open' && !old.needsVerification) {
+          ids.push(old.id);
+          continue;
+        }
+        const row = await tx.catalogPosting.upsert({
+          where: { companyId_sourcePostingId: { companyId: company.id, sourcePostingId: id } },
+          create: { companyId: company.id, sourcePostingId: id, ...content, contentHash, evidence: json(extractEvidence(job.descriptionText, job.url, now)), lastSeenAt: now, availability: 'open', closedAt: null, needsVerification: false },
+          update: { ...content, contentHash, evidence: json(extractEvidence(job.descriptionText, job.url, now)), lastSeenAt: now, availability: 'open', closedAt: null, needsVerification: false },
+        });
+        ids.push(row.id);
+        // Backfill legacy matches once; new matches only reference this row.
+        await tx.jobLead.updateMany({ where: { postingId: null, url: job.url }, data: {
+          postingId: row.id, title: '', companyName: '', ats: '', location: null,
+          descriptionText: null, postedAt: null, remote: false,
+        } });
+        if (old && old.contentHash !== contentHash) {
+          await tx.jobLead.updateMany({ where: { postingId: row.id, status: 'NEW' }, data: { deepScored: false, scoreReasons: Prisma.DbNull } });
+        }
+      }
+      const complete = fullFeed && warnings.length === 0;
+      if (complete) await tx.catalogPosting.updateMany({
+        where: { companyId: company.id, sourcePostingId: { notIn: allSourceIds }, availability: { not: 'closed' } }, data: { availability: 'closed', closedAt: now },
+      });
+      if (!complete) await tx.catalogPosting.updateMany({
+        where: { id: { in: previous.postingIds.filter(id => !ids.includes(id)) }, availability: { not: 'closed' }, needsVerification: false },
+        data: { needsVerification: true },
+      });
+      const snapshotIds = ids;
+      await tx.sourceSnapshot.update({ where, data: { postingIds: snapshotIds, fetchedCount, keptCount: ids.length, fetchedAt: now, complete, warnings, lastError: null, leaseToken: null, leaseUntil: null } });
+      await tx.company.update({ where: { id: company.id }, data: { lastCrawledAt: now, lastCrawlNote: `${jobs.length} postings; ${complete ? 'complete feed' : 'scoped/partial coverage'}` } });
+      return snapshotIds;
+    }, { timeout: 120_000 });
+    return readCatalog(company, ids);
+  } catch (error) {
+    await prisma.sourceSnapshot.updateMany({ where: { ...where.companyId_scopeKey, leaseToken: token }, data: { lastError: String(error), leaseToken: null, leaseUntil: null } });
+    throw error; // Last successful snapshot and posting availability remain intact.
+  }
+}

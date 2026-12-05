@@ -1,3 +1,4 @@
+import { extractEvidence } from './evidence.js';
 /**
  * Bulk triage for a queue that has drifted.
  *
@@ -304,22 +305,18 @@ const INDIA_COUNTRY = countryByCode('IN')!;
  */
 export function openToIndia(location: string | null | undefined, remote: WorkMode, body: string): boolean {
   const where = location ?? '';
-  const head = body.slice(0, 4000);
-  if (INDIA.test(where) || INDIA.test(head)) return true;
-  if (OFFERS_RELOCATION.test(where) || OFFERS_RELOCATION.test(body)) return true;
-  if (OPEN_REGION.test(where) && (remote === 'remote' || /\bremote\b/i.test(where) || !FOREIGN_PLACE.test(where.replace(OPEN_REGION, '')))) return true;
-  if (REMOTE_ANYWHERE.test(head)) return true;
-  if (FOREIGN_PLACE.test(where) || US_STATE.test(where)) return false;
-  return locatedIn(where, remote === 'remote' || remote === 'hybrid', INDIA_COUNTRY);
+  if (INDIA.test(where)) return true;
+  const evidence = extractEvidence(body, '');
+  if (FOREIGN_PLACE.test(where) || US_STATE.test(where)) {
+    if (evidence.requiresExistingAuthorization.state === 'yes' || evidence.sponsorship.state === 'no') return false;
+    // Silence is unconfirmed, not a claim that the employer will sponsor.
+    return true;
+  }
+  return true;
+
 }
 
 function locationIsWrong(where: string, body: string): boolean {
-  if (INDIA.test(where)) return false;
-  // A posting listing several offices including an Indian one is reachable.
-  if (INDIA.test(body.slice(0, 2000))) return false;
-  if (!where.trim()) return false; // Nothing to judge; leave it to the scorer.
-  if (!FOREIGN_PLACE.test(where) && !US_STATE.test(where)) return false;
-  // The exception that makes the rule fair.
-  if (OFFERS_RELOCATION.test(body) || OFFERS_RELOCATION.test(where)) return false;
-  return true;
+  return !openToIndia(where, 'unknown', body);
+
 }

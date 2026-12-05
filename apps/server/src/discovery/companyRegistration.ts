@@ -17,8 +17,10 @@ export async function registerCompany(
     where: { source_handle: { source: ref.ats, handle: ref.slug } },
   });
   if (found) return { id: found.id, created: false };
-  const created = await prisma.company.create({
-    data: { name, source: ref.ats, handle: ref.slug, enabled: true, lastCrawledAt: new Date() },
+  const created = await prisma.company.upsert({
+    where: { source_handle: { source: ref.ats, handle: ref.slug } },
+    update: {},
+    create: { name, source: ref.ats, handle: ref.slug, enabled: true },
   });
   return { id: created.id, created: true };
 }

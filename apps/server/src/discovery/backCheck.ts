@@ -30,13 +30,14 @@ export async function backCheck(
 
   const all = eachLimited(due, CHECKS_AT_ONCE, async (lead) => {
     if ((await postingStatus(lead.url).catch(() => 'unknown' as const)) !== 'closed') return;
-    const { count } = await prisma.jobLead.deleteMany({
-      where: { id: lead.id, profileId, OR: [{ status: 'NEW' }, { status: 'SHORTLISTED', applicationId: null }] },
-    });
-    if (count) {
-      closed.add(lead.id);
-      console.log(`[backCheck] removed ${lead.url}: the posting has closed`);
+    const leadRecord = await prisma.jobLead.findFirst({ where: { id: lead.id, profileId }, select: { postingId: true, status: true } });
+    if (!leadRecord) return;
+    if (leadRecord.postingId) {
+      await prisma.catalogPosting.update({ where: { id: leadRecord.postingId }, data: { availability: 'closed', closedAt: new Date() } });
+    } else if (leadRecord.status === 'NEW') {
+      await prisma.jobLead.update({ where: { id: lead.id }, data: { status: 'EXPIRED' } });
     }
+    closed.add(lead.id);
   }).catch(() => {});
 
   await Promise.race([all, new Promise((r) => setTimeout(r, budgetMs))]);

@@ -1,3 +1,5 @@
+import { extractEvidence } from './evidence.js';
+import { requiredExperience } from './jobFilters.js';
 import { normalizeLabel } from '@ja/shared';
 import type { FitAssessment, ScorableJob } from './scoring.js';
 
@@ -33,29 +35,16 @@ export interface HardRuleVerdict {
  * Returns the annual salary in USD if found, null otherwise.
  */
 export function parseSalary(text: string): number | null {
-  const patterns = [
-    // Range: $100k - $150k or $100,000 - $150,000
-    /\$\s*([0-9,]+)\s*k?\s*[-–]\s*\$?\s*([0-9,]+)\s*k?/i,
-    // Single: $150,000 or $150k
-    /\$\s*([0-9,]+)\s*(?:k\b|per\s+year|annual|yr)?/i,
-    // Range without a currency sign: 130k - 170k
-    /\b([0-9,]+)\s*k?\s*[-–]\s*([0-9,]+)\s*k\b/i,
-    // Single: 150k
-    /\b([0-9]+)\s*k\b/i,
-  ];
+  // Legacy comparisons are USD-only. Never invent a currency from an arbitrary k-value.
+  if (/£|€|₹|\b(?:GBP|EUR|INR|CAD|AUD)\b/i.test(text)) return null;
+  if (!/\bUSD\b|US\$/i.test(text)) return null;
+  const match = text.match(/(?:USD\s*|US\$\s*)([\d,]+)(k)?(?:\s*[-–]\s*(?:USD|US\$|\$)?\s*([\d,]+)(k)?)?/i);
+  if (!match) return null;
+  const raw = match[3] ?? match[1];
+  const scale = (match[4] ?? match[2]) ? 1000 : 1;
+  const amount = Number(raw?.replace(/,/g, '')) * scale;
+  return amount >= 20000 && amount <= 1000000 ? amount : null;
 
-  for (const pattern of patterns) {
-    const match = text.match(pattern);
-    if (match) {
-      const rawVal = match[2] ?? match[1];
-      if (!rawVal) continue;
-      let val = rawVal.replace(/,/g, '').toLowerCase();
-      let num = Number(val);
-      if (val.endsWith('k') || num < 1000) num *= 1000; // Handle k suffix or values like 150
-      if (num >= 20000 && num <= 1000000) return num; // Reasonable annual salary range
-    }
-  }
-  return null;
 }
 
 /**
@@ -115,59 +104,10 @@ export function salaryVerdict(
   currentCTC: number | null,
   job: ScorableJob,
 ): HardRuleVerdict | null {
-  if (!expectations.min && !expectations.max && !currentCTC) return null;
+  // A legacy scalar cannot establish currency, period or base versus total equivalence.
+  // Advertised components now live in CatalogPosting.compensation; unknown is not a blocker.
+  return null;
 
-  const text = `${job.title}\n${job.descriptionText ?? ''}`;
-  const jobSalary = parseSalary(text);
-  
-  if (!jobSalary) return null; // Can't determine job salary
-
-  // First check against current CTC - this is a hard requirement
-  if (currentCTC && jobSalary < currentCTC) {
-    return {
-      dealbreaker: `Job salary (~$${(jobSalary / 1000).toFixed(0)}k) is below your current CTC ($${(currentCTC / 1000).toFixed(0)}k).`,
-      against: `Salary offered is lower than your current compensation.`,
-    };
-  }
-
-  // If we have both min and max expectations
-  if (expectations.min && expectations.max) {
-    if (jobSalary < expectations.min) {
-      return {
-        dealbreaker: `Job salary (~$${(jobSalary / 1000).toFixed(0)}k) is below your minimum expectation ($${(expectations.min / 1000).toFixed(0)}k).`,
-        against: `Salary offered is lower than your minimum requirement.`,
-      };
-    }
-    if (jobSalary > expectations.max) {
-      return {
-        against: `Job salary (~$${(jobSalary / 1000).toFixed(0)}k) is above your maximum expectation ($${(expectations.max / 1000).toFixed(0)}k).`,
-      };
-    }
-    return { for: `Job salary (~$${(jobSalary / 1000).toFixed(0)}k) matches your expectations.` };
-  }
-
-  // If we only have minimum expectation
-  if (expectations.min && jobSalary < expectations.min) {
-    return {
-      dealbreaker: `Job salary (~$${(jobSalary / 1000).toFixed(0)}k) is below your minimum expectation ($${(expectations.min / 1000).toFixed(0)}k).`,
-      against: `Salary offered is lower than your minimum requirement.`,
-    };
-  }
-
-  // If we only have maximum expectation and job exceeds it significantly
-  if (expectations.max && jobSalary > expectations.max * 1.2) {
-    return {
-      against: `Job salary (~$${(jobSalary / 1000).toFixed(0)}k) is significantly above your maximum expectation ($${(expectations.max / 1000).toFixed(0)}k).`,
-    };
-  }
-
-  // If we only have current CTC and job is above it
-  if (currentCTC && jobSalary >= currentCTC) {
-    const premium = ((jobSalary - currentCTC) / currentCTC * 100).toFixed(0);
-    return { for: `Job salary (~$${(jobSalary / 1000).toFixed(0)}k) is ${premium}% above your current CTC ($${(currentCTC / 1000).toFixed(0)}k).` };
-  }
-
-  return { for: `Job salary (~$${(jobSalary / 1000).toFixed(0)}k) aligns with your expectations.` };
 }
 
 /**
@@ -198,19 +138,8 @@ export function parseYears(text: string): number | null {
  * would let the hardest requirement in the list go unnoticed.
  */
 export function parseRequiredYears(jobText: string): number | null {
-  const text = jobText.slice(0, 8000);
-  let most: number | null = null;
-  const pattern = /(\d{1,2}(?:\.\d+)?)\s*\+?\s*(?:-\s*\d{1,2}\s*)?years?\b/gi;
-  for (const match of text.matchAll(pattern)) {
-    const n = Number(match[1]);
-    if (!Number.isFinite(n) || n <= 0 || n > 30) continue;
-    // "5 years ago", "the last 3 years" and "founded 12 years ago" are prose,
-    // not requirements.
-    const after = text.slice(match.index + match[0].length, match.index + match[0].length + 12);
-    if (/^\s*ago\b/i.test(after)) continue;
-    if (most === null || n > most) most = n;
-  }
-  return most;
+  return requiredExperience(jobText)?.min ?? null;
+
 }
 
 /** Does this posting want more experience than the candidate has? */
@@ -335,11 +264,8 @@ export function sponsorshipVerdict(
   if (WILL_SPONSOR.test(body)) {
     return { for: 'US role that says it sponsors visas.' };
   }
-  return {
-    dealbreaker: 'US role that never mentions visa sponsorship.',
-    against:
-      'Nothing in the posting says it sponsors, and a US role that stays silent on it almost never does.',
-  };
+  return { against: 'Visa sponsorship is unconfirmed: the posting does not say.' };
+
 }
 
 // ---------------------------------------------------------------- domain ---
@@ -491,7 +417,9 @@ export function candidateConstraints(profile: {
   const salaryExpectations = parseSalaryExpectation(profile);
   const currentCTC = parseCurrentCTC(profile);
   
-  return { candidateYears, needsSponsorship: !isUSCitizen, salaryExpectations, currentCTC };
+  const need = profile.facts?.find(f => /visa.*sponsorship.*required|needs.*sponsorship|require.*sponsorship/i.test(f.key));
+  const needsSponsorship = need ? /^(yes|true|1)$/i.test(need.value.trim()) : !isUSCitizen && !inUS;
+  return { candidateYears, needsSponsorship, salaryExpectations, currentCTC };
 }
 
 const round1 = (n: number) => Math.round(n * 10) / 10;

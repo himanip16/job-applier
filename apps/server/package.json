@@ -9,6 +9,7 @@
     "worker": "tsx src/worker.ts",
     "seed": "tsx src/scripts/seed.ts",
     "apply": "tsx src/scripts/apply.ts",
+    "extract-resume-info": "tsx src/scripts/extractResumeInfo.ts",
     "typecheck": "tsc --noEmit",
     "build": "tsc --noEmit",
     "test": "DATABASE_URL=\"${TEST_DATABASE_URL:-$DATABASE_URL}\" vitest run",

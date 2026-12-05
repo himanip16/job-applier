@@ -35,9 +35,11 @@ export type Task =
   /** Answer one short employer-specific question. */
   | 'essay'
   /** Write one outreach message to a named person at a company. */
-  | 'outreach';
+  | 'outreach'
+  /** Extract structured experience and education from resume text. */
+  | 'resumeInfoExtraction';
 
-const CHEAP: Task[] = ['answerInference', 'fitScoring', 'searchPlanning'];
+const CHEAP: Task[] = ['answerInference', 'fitScoring', 'searchPlanning', 'resumeInfoExtraction'];
 
 /**
  * Keyword analysis sits on the expensive model deliberately. It is the step

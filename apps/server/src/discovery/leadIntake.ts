@@ -1,7 +1,8 @@
 import { prisma, type Prisma } from '../lib/db.js';
-import { decidedPostings, sameJobKey } from './alreadyDecided.js';
+import { decidedPostings } from './alreadyDecided.js';
 import type { DeepScoreEntry } from './deepScore.js';
 import { canonicalUrl } from './jobSearchUtils.js';
+import { postingUrlKey } from './postingIdentity.js';
 import { type IntakeRules, noteExample, type Rejection, screen } from './screening.js';
 import { type ScoringContext, scoreLexically, serialiseReasons } from './scoring.js';
 import type { DiscoveredJob } from './sources/index.js';
@@ -49,19 +50,20 @@ export interface Intake {
   scoring: ScoringContext;
   /** Canonical URLs already in the queue, decided or not. Grows as leads are saved. */
   known: Set<string>;
+  knownPostings: Set<string>;
   /** sameJobKey of postings dismissed, saved or applied to, under whatever URL. */
   decidedJobs: Set<string>;
 }
 
 export async function openIntake(profileId: string, rules: IntakeRules, scoring: ScoringContext): Promise<Intake> {
   const [rows, decided] = await Promise.all([
-    prisma.jobLead.findMany({ where: { profileId }, select: { url: true } }),
+    prisma.jobLead.findMany({ where: { profileId }, select: { url: true, postingId: true } }),
     decidedPostings(profileId),
   ]);
-  const known = new Set(rows.map((l) => canonicalUrl(l.url)));
+  const known = new Set(rows.map((l) => postingUrlKey(l.url)));
   // Includes runs started from a pasted URL, which never had a lead.
-  for (const url of decided.urls) known.add(url);
-  return { profileId, rules, scoring, known, decidedJobs: decided.jobs };
+  for (const url of decided.urls) known.add(postingUrlKey(url));
+  return { profileId, rules: { ...rules, candidateYears: scoring.candidateYears }, scoring, known, knownPostings: new Set(rows.flatMap(r => r.postingId ? [r.postingId] : [])), decidedJobs: decided.jobs };
 }
 
 /** Rows per insert: 14 columns a row keeps this far under Postgres's 65,535 bind parameters. */
@@ -98,16 +100,22 @@ export async function admit(
     // because it matched. Counted, so the report can say how many.
     if (job.remote !== 'remote' && !job.location?.trim()) tally.unknownLocation++;
 
-    const canonical = canonicalUrl(job.url);
-    if (intake.known.has(canonical)) {
+    const canonical = postingUrlKey(job.url);
+    if (intake.known.has(canonical) || (job.catalogId && intake.knownPostings.has(job.catalogId))) {
+      // Attach legacy URL-only leads without changing their saved decisions.
+      if (job.catalogId) await prisma.jobLead.updateMany({
+        where: { profileId: intake.profileId, url: job.url, postingId: null },
+        data: { postingId: job.catalogId, title: '', companyName: '', ats: '', location: null, descriptionText: null, postedAt: null, remote: false },
+      });
       tally.rejected.alreadySeen++;
       continue;
     }
     intake.known.add(canonical);
+    if (job.catalogId) intake.knownPostings.add(job.catalogId);
 
     const named: DiscoveredJob = { ...job, companyName: company.name || job.companyName };
     // The same role re-listed under a new link, or found on another board.
-    if (intake.decidedJobs.has(sameJobKey(named.companyName, job.title))) {
+    if (intake.decidedJobs.has(postingUrlKey(job.url))) {
       tally.rejected.alreadySeen++;
       continue;
     }
@@ -118,15 +126,16 @@ export async function admit(
       data: {
         profileId: intake.profileId,
         companyId: company.id,
+        postingId: job.catalogId,
         url: job.url,
-        ats: job.ats,
-        title: job.title,
-        companyName: named.companyName,
-        location: job.location ?? null,
-        remote: job.remote === 'remote',
-        descriptionText: job.descriptionText,
+        ats: job.catalogId ? '' : job.ats,
+        title: job.catalogId ? '' : job.title,
+        companyName: job.catalogId ? '' : named.companyName,
+        location: job.catalogId ? null : job.location ?? null,
+        remote: !job.catalogId && job.remote === 'remote',
+        descriptionText: job.catalogId ? null : job.descriptionText,
         // Only the date the source gave; never a guess.
-        postedAt: job.postedAt && !Number.isNaN(job.postedAt.getTime()) ? job.postedAt : null,
+        postedAt: !job.catalogId && job.postedAt && !Number.isNaN(job.postedAt.getTime()) ? job.postedAt : null,
         score: lex.unreadScore,
         scoreReasons: serialiseReasons(lex, null),
         scoredAt: new Date(),
@@ -140,6 +149,32 @@ export async function admit(
     saved += await insertLeads(pending.slice(i, i + INSERT_BATCH), tally);
   }
   return saved;
+}
+
+/** Create personal records only for the best new candidates that fit in the queue. */
+export async function admitRanked(
+  intake: Intake,
+  batches: Array<{ company: { id: string; name: string }; jobs: DiscoveredJob[] }>,
+  tally: IntakeTally,
+): Promise<Map<string, number>> {
+  const waiting = await prisma.jobLead.count({ where: { profileId: intake.profileId, status: 'NEW' } });
+  const capacity = Math.max(0, 100 - waiting);
+  const candidates = batches.flatMap(({ company, jobs }) => jobs.map(job => ({ company, job })))
+    .filter(({ job }) => {
+      const rejection = screen(job, intake.rules);
+      if (rejection) { tally.rejected[rejection]++; noteExample(tally.examples[rejection], job.title); return false; }
+      const known = intake.known.has(postingUrlKey(job.url)) || intake.decidedJobs.has(postingUrlKey(job.url)) || (job.catalogId && intake.knownPostings.has(job.catalogId));
+      if (known) { tally.rejected.alreadySeen++; return false; }
+      return true;
+    })
+    .map(item => ({ ...item, score: scoreLexically(item.job, intake.scoring).unreadScore }))
+    .filter(item => item.score >= 40)
+    .sort((a, b) => b.score - a.score || a.job.url.localeCompare(b.job.url));
+  const kept = new Map<string, number>();
+  for (const { company, job } of candidates.slice(0, capacity)) {
+    kept.set(company.id, (kept.get(company.id) ?? 0) + await admit(intake, company, [job], tally));
+  }
+  return kept;
 }
 
 /**

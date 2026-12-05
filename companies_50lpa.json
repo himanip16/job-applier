@@ -154,8 +154,8 @@
   {
     "company": "Uber",
     "domain": "uber.com",
-    "source": "careers-page",
-    "handle": "https://www.uber.com/global/en/careers/list/",
+    "source": "linkedin-company",
+    "handle": "1815218",
     "tier": "bigtech",
     "sde2_ctc_lpa": "65-95"
   },
@@ -282,8 +282,8 @@
   {
     "company": "Confluent",
     "domain": "confluent.io",
-    "source": "ashby",
-    "handle": "confluent",
+    "source": "careers-page",
+    "handle": "https://www.ibm.com/careers/search?q=confluent",
     "tier": "bigtech",
     "sde2_ctc_lpa": "55-85"
   },
@@ -2396,6 +2396,206 @@
     "domain": "mujin.co.jp",
     "source": "lever",
     "handle": "mujininc",
+    "tier": "shortlist",
+    "sde2_ctc_lpa": ""
+  },
+  {
+    "company": "Wise",
+    "domain": "wise.jobs",
+    "source": "smartrecruiters",
+    "handle": "Wise",
+    "tier": "shortlist",
+    "sde2_ctc_lpa": ""
+  },
+  {
+    "company": "Cloudflare",
+    "domain": "cloudflare.com",
+    "source": "greenhouse",
+    "handle": "cloudflare",
+    "tier": "shortlist",
+    "sde2_ctc_lpa": ""
+  },
+  {
+    "company": "Revolut",
+    "domain": "revolut.com",
+    "source": "linkedin-company",
+    "handle": "5356541",
+    "tier": "shortlist",
+    "sde2_ctc_lpa": ""
+  },
+  {
+    "company": "Spotify",
+    "domain": "lifeatspotify.com",
+    "source": "lever",
+    "handle": "spotify",
+    "tier": "shortlist",
+    "sde2_ctc_lpa": ""
+  },
+  {
+    "company": "Reddit",
+    "domain": "reddit.com",
+    "source": "greenhouse",
+    "handle": "reddit",
+    "tier": "shortlist",
+    "sde2_ctc_lpa": ""
+  },
+  {
+    "company": "Snap",
+    "domain": "snap.com",
+    "source": "workday",
+    "handle": "snapchat.wd1/snap",
+    "tier": "shortlist",
+    "sde2_ctc_lpa": ""
+  },
+  {
+    "company": "Bloomberg",
+    "domain": "bloomberg.com",
+    "source": "linkedin-company",
+    "handle": "2494",
+    "tier": "shortlist",
+    "sde2_ctc_lpa": ""
+  },
+  {
+    "company": "TikTok",
+    "domain": "lifeattiktok.com",
+    "source": "linkedin-company",
+    "handle": "33246798",
+    "tier": "shortlist",
+    "sde2_ctc_lpa": ""
+  },
+  {
+    "company": "Wintermute",
+    "domain": "wintermute.com",
+    "source": "lever",
+    "handle": "wintermute-trading",
+    "tier": "shortlist",
+    "sde2_ctc_lpa": ""
+  },
+  {
+    "company": "Canva",
+    "domain": "canva.com",
+    "source": "smartrecruiters",
+    "handle": "Canva",
+    "tier": "shortlist",
+    "sde2_ctc_lpa": ""
+  },
+  {
+    "company": "Flow Traders",
+    "domain": "flowtraders.com",
+    "source": "greenhouse",
+    "handle": "flowtraders",
+    "tier": "shortlist",
+    "sde2_ctc_lpa": ""
+  },
+  {
+    "company": "Delivery Hero",
+    "domain": "deliveryhero.com",
+    "source": "smartrecruiters",
+    "handle": "DeliveryHero",
+    "tier": "shortlist",
+    "sde2_ctc_lpa": ""
+  },
+  {
+    "company": "GetYourGuide",
+    "domain": "getyourguide.com",
+    "source": "ashby",
+    "handle": "GetYourGuide",
+    "tier": "shortlist",
+    "sde2_ctc_lpa": ""
+  },
+  {
+    "company": "HelloFresh",
+    "domain": "hellofresh.com",
+    "source": "greenhouse",
+    "handle": "HelloFresh",
+    "tier": "shortlist",
+    "sde2_ctc_lpa": ""
+  },
+  {
+    "company": "N26",
+    "domain": "n26.com",
+    "source": "greenhouse",
+    "handle": "n26",
+    "tier": "shortlist",
+    "sde2_ctc_lpa": ""
+  },
+  {
+    "company": "SumUp",
+    "domain": "sumup.com",
+    "source": "greenhouse",
+    "handle": "SumUp",
+    "tier": "shortlist",
+    "sde2_ctc_lpa": ""
+  },
+  {
+    "company": "Cleo",
+    "domain": "meetcleo.com",
+    "source": "ashby",
+    "handle": "cleo-2",
+    "tier": "shortlist",
+    "sde2_ctc_lpa": ""
+  },
+  {
+    "company": "Teya",
+    "domain": "teya.com",
+    "source": "ashby",
+    "handle": "Teya",
+    "tier": "shortlist",
+    "sde2_ctc_lpa": ""
+  },
+  {
+    "company": "Mercari",
+    "domain": "mercari.com",
+    "source": "workable",
+    "handle": "mercari",
+    "tier": "shortlist",
+    "sde2_ctc_lpa": ""
+  },
+  {
+    "company": "PayPay",
+    "domain": "paypay.ne.jp",
+    "source": "greenhouse",
+    "handle": "PayPay",
+    "tier": "shortlist",
+    "sde2_ctc_lpa": ""
+  },
+  {
+    "company": "SmartNews",
+    "domain": "smartnews.com",
+    "source": "workable",
+    "handle": "smartnews",
+    "tier": "shortlist",
+    "sde2_ctc_lpa": ""
+  },
+  {
+    "company": "Zalando",
+    "domain": "zalando.com",
+    "source": "linkedin-company",
+    "handle": "10347861,698916",
+    "tier": "shortlist",
+    "sde2_ctc_lpa": ""
+  },
+  {
+    "company": "Picnic",
+    "domain": "picnic.app",
+    "source": "linkedin-company",
+    "handle": "10191458",
+    "tier": "shortlist",
+    "sde2_ctc_lpa": ""
+  },
+  {
+    "company": "Vinted",
+    "domain": "vinted.com",
+    "source": "linkedin-company",
+    "handle": "2909062",
+    "tier": "shortlist",
+    "sde2_ctc_lpa": ""
+  },
+  {
+    "company": "HENNGE",
+    "domain": "hennge.com",
+    "source": "linkedin-company",
+    "handle": "3605552",
     "tier": "shortlist",
     "sde2_ctc_lpa": ""
   },

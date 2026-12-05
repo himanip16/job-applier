@@ -1,5 +1,5 @@
 import { locatedIn, type Country } from '@ja/shared';
-import { isSeniorLevel, isStale, requiresMoreThan5YearsExperience } from './jobFilters.js';
+import { isSeniorLevel, isStale, requiredExperience } from './jobFilters.js';
 import { isJuniorRole, openToIndia, wrongDomain } from './leadCleanup.js';
 import type { DiscoveredJob } from './sources/index.js';
 import { jobMatchesPlan } from './titleMatch.js';
@@ -15,6 +15,7 @@ export type Rejection = 'tooOld' | 'wrongDomain' | 'tooSenior' | 'tooJunior' | '
 export interface IntakeRules {
   /** Only postings in this country (or remote and open to it). */
   country?: Country;
+  candidateYears?: number | null;
   /**
    * With no country: only postings someone in India could take - in India,
    * remote from anywhere, or abroad with sponsorship or relocation.
@@ -30,7 +31,7 @@ export function screen(job: DiscoveredJob, rules: IntakeRules): Exclude<Rejectio
   if (isStale(job.postedAt)) return 'tooOld';
   // Sales engineers, recruiters, Workday configurators: not this job, whatever the keywords say.
   if (wrongDomain(job.title)) return 'wrongDomain';
-  if (isSeniorLevel(job.title) || requiresMoreThan5YearsExperience(job.descriptionText)) return 'tooSenior';
+  if (rules.candidateYears != null && (requiredExperience(job.descriptionText)?.min ?? 0) > rules.candidateYears + 1) return 'tooSenior';
   // Internships and graduate schemes: years past them.
   if (isJuniorRole(job.title)) return 'tooJunior';
   if (rules.roleTitles && !jobMatchesPlan(job, rules.roleTitles, rules.targetSkills)) return 'offPlan';

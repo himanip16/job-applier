@@ -1,8 +1,10 @@
 import { countryByCode, type Country } from '@ja/shared';
+import { prisma } from '../lib/db.js';
+import { collectSource, readCatalog } from './catalog.js';
 import { newPage } from '../browser/session.js';
 import { type Page } from 'playwright';
 import { crawlCareersPage, sourceById, type DiscoveredJob, type FetchHints } from './sources/index.js';
-import { admit, emptyTally, openIntake } from './leadIntake.js';
+import { admitRanked, emptyTally, openIntake } from './leadIntake.js';
 import { screen } from './screening.js';
 import { buildSearchPlan, jobMatchesPlan, type SearchPlan } from './searchQueries.js';
 import { rescoreLexically } from './rescoring/lexicalRescoring.js';
@@ -119,6 +121,8 @@ const defaultDeps: FindJobsDeps = {
 export interface FindJobsOptions {
   /** Work out what it would search for and stop, without reading any site. */
   dryRun?: boolean;
+  /** Match stored employer facts without making any source requests. */
+  catalogOnly?: boolean;
   maxQueries?: number;
   /** Maximum number of top-ranked companies to consider. Defaults to all. */
   maxBoards?: number;
@@ -236,44 +240,19 @@ async function runSearch(
 
   const listed = deps.companies(maxCompanies);
   const extraKeys = new Set<string>();
-  let broad: Awaited<ReturnType<typeof openSearch>> | undefined;
-  if (opts.broaderSearch && !opts.dryRun && plan.roleTitles.length) {
-    broad = await openSearch(plan.queries, {
-      country: target?.code,
-      skip: new Set(listed.map((c) => `${c.source}:${c.handle.toLowerCase()}`)),
-      maxBoards: 20,
-    });
-    report.creditsUsed = broad.creditsUsed;
-    report.notes.push(...broad.notes);
-    report.errors.push(...broad.errors);
-    report.openSearch = { ran: broad.ran, queries: broad.queries, companiesFound: broad.boards.length };
-    for (const { ref, name } of broad.boards) {
-      extraKeys.add(crawlKey(ref.ats, ref.slug));
-      listed.push({ company: name, domain: '', source: ref.ats, handle: ref.slug, tier: '', sde2_ctc_lpa: '' });
+  // Database watch-list entries survive discovery and participate in every later match.
+  if (!opts.deps?.companies) {
+    const known = await prisma.company.findMany({ where: { enabled: true } });
+    const keys = new Set(listed.map(c => crawlKey(c.source, c.handle)));
+    for (const c of known) if (!keys.has(crawlKey(c.source, c.handle))) {
+      listed.push({ company: c.name, domain: c.officialDomain ?? '', source: c.source, handle: c.handle, tier: '', sde2_ctc_lpa: '' });
     }
   }
   const withSource = listed.filter(hasSource);
   report.noSource = listed.filter((c) => !hasSource(c)).map((c) => c.company);
 
-  // Sites read in the last few hours have nothing new to say; their postings
-  // are already in the queue from that read.
-  const recent = forceFullRefresh
-    ? new Map<string, Date>()
-    : await deps.recentCrawls(withSource.map((c) => ({ source: c.source, handle: c.handle })));
-  const companies = withSource.filter((c) => !recent.has(crawlKey(c.source, c.handle)));
-  report.recentlyCrawled = withSource
-    .filter((c) => recent.has(crawlKey(c.source, c.handle)))
-    .map((c) => ({ company: c.company, crawledAt: recent.get(crawlKey(c.source, c.handle))!.toISOString() }));
-  if (report.recentlyCrawled.length) {
-    const hours = RECRAWL_AFTER_MS / 3_600_000;
-    const n = report.recentlyCrawled.length;
-    const sample = report.recentlyCrawled.slice(0, 5).map((r) => `${r.company}, ${ago(new Date(r.crawledAt))}`);
-    report.notes.push(
-      `Skipped ${n} compan${n === 1 ? 'y' : 'ies'} already read in the last ${hours} hours (${sample.join('; ')}${n > 5 ? '; ...' : ''}).`,
-    );
-    log(`skipping ${n} compan(ies) read in the last ${hours}h`);
-  }
-
+  // Collection reuses the snapshot, but matching must run for every person/scope.
+  const companies = withSource;
   // Log the discovery mode
   const concurrency = forceFullRefresh ? FULL_REFRESH_CONCURRENCY : CONCURRENCY;
   if (forceFullRefresh) {
@@ -320,7 +299,7 @@ async function runSearch(
   log(`reading ${companies.length} companies for ${plan.roleTitles.map((t) => `"${t}"`).join(', ')}`);
 
   // ---- 1. read every company ------------------------------------------------
-  const fetched: { company: TargetCompany; outcome: BoardOutcome; jobs: DiscoveredJob[] }[] = [];
+  const fetched: { company: TargetCompany; registered: { id: string; name: string }; outcome: BoardOutcome; jobs: DiscoveredJob[] }[] = [];
 
   /**
    * Browser lifecycle for this search. Scoped to this search so concurrent
@@ -378,15 +357,18 @@ async function runSearch(
           },
         };
         if (forceFullRefresh) await paceFullRefresh();
-        const jobs = await readCompany(company, hints);
+        const registered = await registerCompany({ ats: company.source, slug: company.handle }, company.company);
+        const catalogCompany = { id: registered.id, name: company.company, source: company.source, handle: company.handle };
+        const jobs = opts.catalogOnly ? await readCatalog(catalogCompany) : await collectSource(catalogCompany, hints, {
+          force: forceFullRefresh,
+          ...(opts.deps?.fetchCompany ? { fetchJobs: () => readCompany(company, hints) } : {}),
+        });
         outcome.openings = jobs.length;
         const missingDescriptions = jobs.filter((j) => !j.descriptionText.trim()).length;
         if (missingDescriptions) hints.onWarning?.(`${missingDescriptions} posting(s) have no description; matching and scoring have less evidence.`);
-        fetched.push({ company, outcome, jobs });
-        const registered = await registerCompany({ ats: company.source, slug: company.handle }, company.company);
+        fetched.push({ company, registered: { id: registered.id, name: company.company }, outcome, jobs });
         if (registered.created) report.companiesRegistered++;
-        await markCrawled(registered.id, `${jobs.length} postings`);
-        outcome.kept = await admit(intake, { id: registered.id, name: company.company }, jobs, tally);
+
         log(`  ${company.company} (${company.source}): ${jobs.length} opening(s), ${outcome.kept} new`);
       } catch (err) {
         outcome.error = (err as Error).message;
@@ -411,6 +393,10 @@ async function runSearch(
   const rank = new Map(companies.map((c, i) => [c.company, i]));
   report.boards.sort((a, b) => rank.get(a.company)! - rank.get(b.company)!);
   fetched.sort((a, b) => rank.get(a.company.company)! - rank.get(b.company.company)!);
+
+  const kept = await admitRanked(intake, fetched.map(f => ({ company: f.registered, jobs: f.jobs })), tally);
+  for (const f of fetched) f.outcome.kept = kept.get(f.registered.id) ?? 0;
+  progress.newLeads = tally.saved;
 
   // ---- 2. what matched -------------------------------------------------------
   //

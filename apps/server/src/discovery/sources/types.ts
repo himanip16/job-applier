@@ -2,6 +2,14 @@ import type { Country } from '@ja/shared';
 import type { WorkMode } from './text.js';
 
 export interface DiscoveredJob {
+  sourcePostingId?: string;
+  catalogId?: string;
+  applyUrl?: string;
+  sourceUpdatedAt?: Date;
+  lastPublishedAt?: Date;
+  firstSeenAt?: Date;
+  lastVerifiedOpenAt?: Date;
+  compensation?: Record<string, unknown>;
   url: string;
   ats: string;
   title: string;
@@ -30,6 +38,8 @@ export interface FetchHints {
 
 export interface Source {
   id: string;
+  /** Only true for validated, unfiltered feeds returning every listed posting. */
+  completeCatalog?: boolean;
   /** Human-readable hint for what `handle` should be. */
   handleHint: string;
   fetchJobs(handle: string, hints?: FetchHints): Promise<DiscoveredJob[]>;

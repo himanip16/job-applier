@@ -1,4 +1,4 @@
-import 'dotenv/config';
+import './env.js';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { secret } from './secrets.js';

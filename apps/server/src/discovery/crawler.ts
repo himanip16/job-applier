@@ -5,9 +5,9 @@ import { newPage } from '../browser/session.js';
 import { loadScoringContext } from './scoring.js';
 import { rescoreLeads } from './rescoring/llmRescoring.js';
 import { rescoreLexically } from './rescoring/lexicalRescoring.js';
-import { crawlCompany } from './crawlCompany.js';
+import { collectSource } from './catalog.js';
 import { DEFAULT_DEEP_SCORE_TOP, deepScoreLeads } from './deepScore.js';
-import { admit, emptyTally, openIntake } from './leadIntake.js';
+import { admitRanked, emptyTally, openIntake } from './leadIntake.js';
 import { crawledRecently } from './crawlTracker.js';
 
 export interface CrawlReport {
@@ -48,7 +48,7 @@ export async function crawlAll(
   const enabled = await prisma.company.findMany({
     where: { enabled: true, ...(opts.onlyCompanyId ? { id: opts.onlyCompanyId } : {}) },
   });
-  const companies = opts.force ? enabled : enabled.filter((c) => !crawledRecently(c));
+  const companies = enabled;
 
   const report: CrawlReport = {
     companiesCrawled: 0,
@@ -67,36 +67,22 @@ export async function crawlAll(
 
   const intake = await openIntake(profileId, { country: opts.country, openToIndia: opts.openToIndia }, await loadScoringContext(profileId));
   const tally = emptyTally();
+  const batches: Parameters<typeof admitRanked>[1] = [];
 
-  // A page is only created if a careers-page crawl actually needs one; the API
-  // sources are plain HTTP.
-  let page: Awaited<ReturnType<typeof newPage>> | null = null;
-
-  try {
     for (const company of companies) {
-      const { jobs, page: updatedPage, error } = await crawlCompany(company, page);
-      page = updatedPage;
-
-      if (error) {
-        report.errors.push({ company: company.name, error });
-        await prisma.company.update({
-          where: { id: company.id },
-          data: { lastCrawledAt: new Date(), lastCrawlNote: `failed: ${error}` },
-        });
+      let jobs;
+      try {
+        jobs = await collectSource(company, { country: opts.country }, { force: opts.force });
+      } catch (error) {
+        report.errors.push({ company: company.name, error: String(error) });
         continue;
       }
 
       report.companiesCrawled++;
-      await prisma.company.update({
-        where: { id: company.id },
-        data: { lastCrawledAt: new Date(), lastCrawlNote: `${jobs.length} postings` },
-      });
-      await admit(intake, company, jobs, tally);
+      batches.push({ company, jobs });
     }
-  } finally {
-    await page?.close().catch(() => {});
-  }
 
+  await admitRanked(intake, batches, tally);
   report.jobsSeen = tally.relevant;
   report.newLeads = tally.saved;
   report.skippedAlreadyDecided = tally.rejected.alreadySeen;

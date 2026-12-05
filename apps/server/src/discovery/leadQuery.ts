@@ -37,6 +37,7 @@ export function buildWhereClause(profileId: string, query: LeadListQuery): Prism
   else if (query.status !== 'ALL') tab.status = query.status as Prisma.JobLeadWhereInput['status'];
 
   const where: Prisma.JobLeadWhereInput = { ...tab };
+  if (query.status === 'NEW') where.AND = [{ OR: [{ postingId: null }, { posting: { is: { availability: { not: 'closed' } } } }] }];
   if (query.remote !== 'any') where.remote = query.remote === 'yes';
   if (query.minScore !== undefined) where.score = { gte: query.minScore };
   if (query.depth !== 'any') where.deepScored = query.depth === 'deep';

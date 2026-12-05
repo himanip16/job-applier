@@ -33,7 +33,7 @@ export interface PresentedLead {
   tier: string | null;
   autoApply: boolean;
   experience: ExperienceAsk | null;
-  pay: { baseMedian: number; totalMedian: number; baseReports: number; totalReports: number } | null;
+  pay: { baseMedian: number | null; totalMedian: number | null; baseReports: number; totalReports: number } | null;
   interviews90d: number;
   leetcode: string[];
 }

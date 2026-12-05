@@ -99,7 +99,8 @@ const EXPERIENCE_ASKS = [
  * the one returned. Nothing stated, nothing returned.
  */
 export function requiredExperience(description: string | null | undefined): ExperienceAsk | null {
-  const text = (description ?? '').slice(0, 12000);
+  const text = (description ?? '').slice(0, 12000).split(/(?<=[.!?])\s+|\n/)
+    .filter(line => !/\b(preferred|nice to have|ideally|a plus|desirable)\b/i.test(line)).join('\n');
   let strictest: ExperienceAsk | null = null;
   for (const pattern of EXPERIENCE_ASKS) {
     for (const m of text.matchAll(pattern)) {

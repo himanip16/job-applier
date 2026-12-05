@@ -1,5 +1,6 @@
 import { prisma } from '../lib/db.js';
 import { canonicalUrl } from './jobSearchUtils.js';
+import { postingUrlKey } from './postingIdentity.js';
 
 /**
  * Postings the candidate has already dealt with, so neither a crawl nor the
@@ -24,7 +25,7 @@ export function sameJobKey(company: string, title: string): string {
 export interface Decided {
   /** Canonical URLs. */
   urls: Set<string>;
-  /** sameJobKey of each. */
+  /** Source posting identities, never company/title pairs. */
   jobs: Set<string>;
 }
 
@@ -43,16 +44,16 @@ export async function decidedPostings(profileId: string): Promise<Decided> {
   const decided: Decided = { urls: new Set(), jobs: new Set() };
   for (const l of leads) {
     decided.urls.add(canonicalUrl(l.url));
-    decided.jobs.add(sameJobKey(l.companyName, l.title));
+    decided.jobs.add(postingUrlKey(l.url));
   }
   for (const { job } of apps) {
     decided.urls.add(canonicalUrl(job.url));
     // A run from a pasted URL is 'pending' until its page has been read.
-    if (job.company !== 'pending' && job.title !== 'pending') decided.jobs.add(sameJobKey(job.company, job.title));
+    if (job.company !== 'pending' && job.title !== 'pending') decided.jobs.add(postingUrlKey(job.url));
   }
   return decided;
 }
 
 export function isDecided(decided: Decided, posting: { url: string; companyName: string; title: string }): boolean {
-  return decided.urls.has(canonicalUrl(posting.url)) || decided.jobs.has(sameJobKey(posting.companyName, posting.title));
+  return decided.urls.has(canonicalUrl(posting.url)) || decided.jobs.has(postingUrlKey(posting.url));
 }

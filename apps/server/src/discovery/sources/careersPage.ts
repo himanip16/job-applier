@@ -30,6 +30,9 @@ export async function crawlCareersPage(
   const delayMs = opts.delayMs ?? 400;
 
   const start = new URL(startUrl);
+  const ibmSearch = start.hostname === 'www.ibm.com' && start.pathname === '/careers/search' &&
+    start.searchParams.get('q') === 'confluent';
+  const ibmPostingLink = 'a[href^="https://careers.ibm.com/"][href*="/careers/JobDetail"]';
   const allowedHosts = new Set([
     start.hostname,
     'job-boards.greenhouse.io',
@@ -48,32 +51,63 @@ export async function crawlCareersPage(
     const { url, depth } = queue.shift()!;
     fetched++;
     try {
-      await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 25_000 });
-      await page.waitForTimeout(delayMs);
-    } catch {
+      const response = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 25_000 });
+      if (ibmSearch && depth === 0) {
+        if (!response?.ok()) throw new Error(`IBM Careers returned HTTP ${response?.status() ?? 'unknown'}`);
+        await page.locator(ibmPostingLink).first().waitFor({ state: 'attached', timeout: 15_000 });
+      } else {
+        await page.waitForTimeout(delayMs);
+      }
+    } catch (error) {
+      if (ibmSearch && depth === 0) throw error;
       continue;
     }
 
-    const info = await page.evaluate(() => {
-      const clean = (s: string | null | undefined) => (s ?? '').replace(/\s+/g, ' ').trim();
+    const info = await page.evaluate((listingSelector) => {
+      const text = {
+        clean(s: string | null | undefined) {
+          return (s ?? '').replace(/\s+/g, ' ').trim();
+        },
+      };
       return {
-        title: clean(document.querySelector('h1')?.textContent),
+        title: text.clean(document.querySelector('h1')?.textContent),
         // A page that has an application form is a posting, not an index.
         hasApplyForm: !!document.querySelector(
           'form input[type="file"], form#application-form, [class*="application"] form',
         ),
-        bodyText: clean(document.querySelector('main, article, body')?.textContent).slice(0, 20000),
+        bodyText: text.clean(document.querySelector('main, article, body')?.textContent).slice(0, 20000),
         links: Array.from(document.querySelectorAll<HTMLAnchorElement>('a[href]')).map((a) => a.href),
+        cards: listingSelector ? Array.from(document.querySelectorAll<HTMLAnchorElement>(listingSelector), (card) => ({
+          url: card.href,
+          title: text.clean(card.querySelector('.bx--card__heading')?.textContent),
+          location: card.querySelector<HTMLElement>('.ibm--card__copy__inner')?.innerText.split('\n').at(-1)?.trim(),
+        })) : [],
         ld: Array.from(document.querySelectorAll('script[type="application/ld+json"]')).map((s) => s.textContent ?? ''),
         siteName:
-          clean(document.querySelector('meta[property="og:site_name"]')?.getAttribute('content')) ||
+          text.clean(document.querySelector('meta[property="og:site_name"]')?.getAttribute('content')) ||
           location.hostname.replace(/^(www|jobs|careers|apply)\./, '').split('.')[0] ||
           '',
       };
-    });
+    }, ibmSearch && depth === 0 ? ibmPostingLink : null);
 
-    const company = info.siteName || start.hostname;
+    const company = ibmSearch ? 'Confluent' : info.siteName || start.hostname;
     const ld = jobPostingsFromLd(info.ld);
+
+    for (const card of info.cards) {
+      if (!card.title) continue;
+      const posting = new URL(card.url);
+      posting.searchParams.delete('source');
+      const href = posting.toString();
+      found.set(href, {
+        url: href,
+        ats: 'generic',
+        title: card.title,
+        companyName: company,
+        location: card.location === 'Multiple Cities' ? undefined : card.location,
+        remote: looksRemote(card.location ?? ''),
+        descriptionText: '',
+      });
+    }
 
     if (ld.length > 1) {
       // An index page describing each of its postings: keep the ones that say where they live.
@@ -84,20 +118,22 @@ export async function crawlCareersPage(
     }
 
     const own = ld.length === 1 ? ld[0] : undefined;
-    const isPosting =
+    const isPosting = (!ibmSearch || depth > 0) && (
       !!own?.title ||
       info.hasApplyForm ||
-      (JOB_URL_HINTS.test(url) && info.title.length > 0 && info.bodyText.length > 400);
+      (JOB_URL_HINTS.test(url) && info.title.length > 0 && info.bodyText.length > 400));
 
     if (isPosting && (own?.title || info.title)) {
-      found.set(url, own ? fromLd(own, url, company, info) : {
+      const card = found.get(url);
+      const job: DiscoveredJob = own ? fromLd(own, url, company, info) : {
         url,
         ats: detectAts(url),
         title: info.title,
         companyName: company,
         remote: looksRemote(`${info.title} ${info.bodyText.slice(0, 1500)}`),
         descriptionText: info.bodyText,
-      });
+      };
+      found.set(url, { ...job, location: job.location ?? card?.location });
     }
 
     if (depth >= maxDepth) continue;
@@ -110,9 +146,14 @@ export async function crawlCareersPage(
         continue;
       }
       link.hash = '';
+      if (ibmSearch) {
+        if (depth !== 0 || link.origin !== 'https://careers.ibm.com' ||
+            !/\/careers\/JobDetail\/?$/i.test(link.pathname) || !link.searchParams.get('jobId')) continue;
+        link.searchParams.delete('source');
+      }
       const href = link.toString();
       if (seen.has(href)) continue;
-      if (!allowedHosts.has(link.hostname)) continue;
+      if (!ibmSearch && !allowedHosts.has(link.hostname)) continue;
       if (NON_JOB.test(href)) continue;
       // Follow links that either look like postings or look like an index page
       // that would contain them.

@@ -44,7 +44,7 @@ export function saysClosed(text: string): boolean {
 const LISTING_PATH = /^\/(?:[a-z]{2}(?:[-_][a-z]{2})?\/)?(?:(?:jobs?|careers?|search|search-jobs|job-search|openings|positions|results)\/?)*$/i;
 const ERROR_PATH = /(?:not-?found|404|error|expired|unavailable|job-closed|closed)/i;
 
-export async function postingStatus(url: string): Promise<PostingStatus> {
+export async function postingStatus(url: string, opts: { requirePositive?: boolean } = {}): Promise<PostingStatus> {
   const workday = workdayApiUrl(url);
   if (workday) return workdayStatus(workday);
 
@@ -76,6 +76,7 @@ export async function postingStatus(url: string): Promise<PostingStatus> {
   if (expiredByLd(html)) return 'closed';
   const text = visibleText(html);
   if (saysClosed(text)) return 'closed';
+  if (opts.requirePositive && !/"@type"\s*:\s*"JobPosting"|<form\b[\s\S]{0,50000}(?:apply|application|resume|submit)/i.test(html)) return 'unknown';
   return 'open';
 }
 

@@ -1,6 +1,7 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { api } from '../../../lib/api';
 import { Icon } from '../../../components/Icon';
 import type { Lead } from '../types';
 
@@ -31,6 +32,18 @@ export function LeadCard({
   canPick: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  const element = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!element.current) return;
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) {
+        void api('/api/discovery/seen', { method: 'POST', body: JSON.stringify({ leadIds: [lead.id] }) }).catch(() => {});
+        observer.disconnect();
+      }
+    }, { threshold: 0.5 });
+    observer.observe(element.current);
+    return () => observer.disconnect();
+  }, [lead.id]);
   const r = lead.scoreReasons ?? {};
   const score = Math.round(lead.score);
   const tone = score >= 70 ? 'good' : score >= 45 ? 'warn' : 'bad';
@@ -40,6 +53,7 @@ export function LeadCard({
 
   return (
     <article
+      ref={element}
       className={`jc${picked ? ' is-selected' : ''}`}
       style={{ '--i': Math.min(index, 12) } as React.CSSProperties}
     >

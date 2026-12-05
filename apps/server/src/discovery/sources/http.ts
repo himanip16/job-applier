@@ -21,7 +21,7 @@ type Init = { method?: string; headers?: Record<string, string>; body?: string }
 const BACKOFF_S = [5, 15, 30];
 
 async function request(url: string, init: Init, attempt = 0): Promise<Response> {
-  const res = await fetch(url, init);
+  const res = await fetch(url, { ...init, signal: AbortSignal.timeout(30_000) });
   if ((res.status === 429 || res.status === 503) && attempt < BACKOFF_S.length) {
     const wait = Math.min(Number(res.headers.get('retry-after')) || BACKOFF_S[attempt]!, 60) * 1000;
     await sleep(wait);

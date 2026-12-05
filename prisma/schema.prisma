@@ -116,6 +116,10 @@ model Profile {
   preferredLocation String? // City, region, or "remote"
   // Whether willing to relocate
   willingToRelocate Boolean @default(false)
+  discoveryCountry String?
+  discoveryOpenToIndia Boolean @default(true)
+  matchDigests MatchDigest[]
+  postingExposures PostingExposure[]
   linkedin    String?
   github      String?
   website     String?
@@ -129,6 +133,10 @@ model Profile {
 
   // Extracted keywords from resume for job matching and search
   resumeKeywords Json? // Array of {keyword, weight, category}
+
+  // Extracted experience and education from resume for form autofill
+  extractedExperience Json? // Array of {company, title, location, startDate, endDate, isCurrent, description}
+  extractedEducation Json? // Array of {institution, degree, field, location, startDate, endDate, gpa, honors}
 
   // LinkedIn connection state
   linkedinConnectionStatus LinkedInConnectionStatus @default(NOT_CONNECTED)
@@ -453,11 +461,25 @@ model Company {
   /// Board slug for API sources, or the careers-page URL for crawling.
   handle        String
   enabled       Boolean   @default(true)
+  officialDomain String?
+  careersUrl String?
+  discoveryUrl String?
+  lastDiscoveryAt DateTime?
+  discoveryNote String?
+  discoveryMethod String?
+  verifiedAt DateTime?
+  verificationUrl String?
+  legalEntities String[] @default([])
+  countries String[] @default([])
+  /// Company-level evidence never establishes sponsorship for a particular role.
+  evidence Json?
   lastCrawledAt DateTime?
   lastCrawlNote String?   @db.Text
   createdAt     DateTime  @default(now())
 
   leads JobLead[]
+  postings CatalogPosting[]
+  snapshots SourceSnapshot[]
   applicationLimits CompanyApplicationLimit[]
 
   @@unique([source, handle])
@@ -493,6 +515,9 @@ model JobLead {
   profileId String
   companyId String?
   company   Company? @relation(fields: [companyId], references: [id], onDelete: SetNull)
+  postingId String?
+  posting CatalogPosting? @relation(fields: [postingId], references: [id], onDelete: SetNull)
+  digestItems DigestItem[]
 
   url             String
   ats             String
@@ -529,9 +554,106 @@ model JobLead {
   discoveredAt DateTime @default(now())
 
   @@unique([profileId, url])
+  @@unique([profileId, postingId])
   @@index([profileId, status, score])
   @@index([profileId, status, expiresAt])
   @@map("job_leads")
+}
+
+/// Shared employer data. User decisions belong to JobLead, never this record.
+model CatalogPosting {
+  id String @id @default(cuid())
+  companyId String
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  sourcePostingId String
+  url String
+  applyUrl String
+  title String
+  location String?
+  workMode String
+  descriptionText String @db.Text
+  postedAt DateTime?
+  sourceUpdatedAt DateTime?
+  lastPublishedAt DateTime?
+  firstSeenAt DateTime @default(now())
+  lastSeenAt DateTime
+  lastVerifiedOpenAt DateTime?
+  availability String @default("unknown")
+  closedAt DateTime?
+  needsVerification Boolean @default(false)
+  contentHash String
+  evidence Json
+  compensation Json?
+  leads JobLead[]
+  exposures PostingExposure[]
+  digestItems DigestItem[]
+  @@unique([companyId, sourcePostingId])
+  @@index([availability, lastSeenAt])
+  @@map("catalog_postings")
+}
+
+/// Full feeds use scopeKey=all; bounded sources include normalized query/country.
+model SourceSnapshot {
+  id String @id @default(cuid())
+  companyId String
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  scopeKey String
+  scope Json
+  postingIds String[] @default([])
+  fetchedCount Int @default(0)
+  keptCount Int @default(0)
+  complete Boolean @default(false)
+  fetchedAt DateTime?
+  attemptedAt DateTime?
+  lastError String? @db.Text
+  warnings String[] @default([])
+  leaseToken String?
+  leaseUntil DateTime?
+  @@unique([companyId, scopeKey])
+  @@map("source_snapshots")
+}
+
+model PostingExposure {
+  id String @id @default(cuid())
+  profileId String
+  profile Profile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  postingId String
+  posting CatalogPosting @relation(fields: [postingId], references: [id], onDelete: Cascade)
+  firstSeenAt DateTime @default(now())
+  @@unique([profileId, postingId])
+  @@map("posting_exposures")
+}
+
+/// An in-app delivery, committed atomically with its items. One per UTC day.
+model MatchDigest {
+  id String @id @default(cuid())
+  profileId String
+  profile Profile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  day String
+  createdAt DateTime @default(now())
+  checked Int @default(0)
+  open Int @default(0)
+  closed Int @default(0)
+  unknown Int @default(0)
+  repeatsSuppressed Int @default(0)
+  items DigestItem[]
+  @@unique([profileId, day])
+  @@map("match_digests")
+}
+
+model DigestItem {
+  id String @id @default(cuid())
+  digestId String
+  digest MatchDigest @relation(fields: [digestId], references: [id], onDelete: Cascade)
+  profileId String
+  postingId String
+  posting CatalogPosting @relation(fields: [postingId], references: [id], onDelete: Cascade)
+  leadId String?
+  lead JobLead? @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  reason String
+  verifiedAt DateTime
+  @@unique([profileId, postingId])
+  @@map("digest_items")
 }
 
 enum LeadStatus {

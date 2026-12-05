@@ -1,5 +1,6 @@
-import 'dotenv/config';
+import './env.js';
 import { PrismaClient } from '../../../../generated/prisma/index.js';
+import { catalogLeadView } from './catalogLeadView.js';
 
 /**
  * Tests never touch the real database.
@@ -27,8 +28,10 @@ function testDatabaseUrl(): string {
   return url;
 }
 
-export const prisma = process.env.VITEST
+const client = process.env.VITEST
   ? new PrismaClient({ datasources: { db: { url: testDatabaseUrl() } } })
   : new PrismaClient();
+
+export const prisma = client.$extends(catalogLeadView);
 
 export * from '../../../../generated/prisma/index.js';

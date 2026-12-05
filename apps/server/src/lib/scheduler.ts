@@ -1,3 +1,6 @@
+import { discoverEmployers } from '../discovery/employerDiscovery.js';
+import { refreshPostings, runBackground } from '../discovery/background.js';
+import { deliverDigest } from '../discovery/digest.js';
 import cron from 'node-cron';
 import { prisma } from './db.js';
 import { findJobs } from '../discovery/findJobs.js';
@@ -21,7 +24,7 @@ import { logger, createProfileLogger, createApplicationLogger } from './logger.j
  * Can also be triggered manually via an admin endpoint.
  */
 
-let scheduledTask: ReturnType<typeof cron.schedule> | null = null;
+const scheduledTasks: ReturnType<typeof cron.schedule>[] = [];
 let isRunning = false;
 
 /** The boards the app has form adapters for (can auto-apply). */
@@ -40,58 +43,9 @@ const AUTO_APPLY_BOARDS = new Set(API_SOURCES.map((s) => s.id));
  * - Logs results and errors
  */
 export async function runScheduledJobDiscovery(): Promise<void> {
-  // Fast path: check if already running in this process
-  if (isRunning) {
-    logger.warn('[scheduler] Already running (in-memory check) - skipping this invocation');
-    return;
-  }
+  if (isRunning) return;
+  await runBackground('matches', runJobDiscoveryInternal);
 
-  // If distributed locking is enabled, use it
-  if (config.schedulerLockEnabled) {
-    // Check if lock is held by another instance before attempting acquisition
-    const lockHeld = await isLockHeld();
-    if (lockHeld) {
-      logger.warn('[scheduler] Lock held by another instance - skipping this invocation');
-      return;
-    }
-
-    logger.info('[scheduler] Acquiring distributed lock...');
-    const lockAcquireStart = Date.now();
-
-    try {
-      await withSchedulerLock(async () => {
-        const lockAcquireTime = Date.now() - lockAcquireStart;
-        logger.info({ lockAcquireTimeMs: lockAcquireTime }, '[scheduler] Lock acquired');
-
-        // Check again after acquiring lock (race condition check)
-        if (isRunning) {
-          logger.warn('[scheduler] Already running after lock acquisition - skipping');
-          return;
-        }
-
-        await runJobDiscoveryInternal();
-      }, config.schedulerLockTimeoutMs);
-    } catch (err) {
-      const errorMessage = (err as Error).message;
-      if (errorMessage.includes('timeout')) {
-        logger.error(
-          { timeoutMs: config.schedulerLockTimeoutMs },
-          '[scheduler] Lock acquisition timeout - another instance may be holding the lock',
-        );
-      } else {
-        logger.error({ err }, '[scheduler] Lock error');
-      }
-      return;
-    }
-  } else {
-    // Distributed locking disabled - use in-memory check only
-    isRunning = true;
-    try {
-      await runJobDiscoveryInternal();
-    } finally {
-      isRunning = false;
-    }
-  }
 }
 
 /**
@@ -101,7 +55,7 @@ async function runJobDiscoveryInternal(): Promise<void> {
   isRunning = true;
   try {
     const profiles = await prisma.profile.findMany({
-      select: { id: true, email: true },
+      select: { id: true, email: true, discoveryCountry: true, discoveryOpenToIndia: true },
     });
 
     if (!profiles.length) {
@@ -122,13 +76,17 @@ async function runJobDiscoveryInternal(): Promise<void> {
       try {
         profileLogger.info('[scheduler] Running job discovery');
         const report = await findJobs(profile.id, {
-          force: false,
+          catalogOnly: true,
+          country: profile.discoveryCountry ?? undefined,
+          openToIndia: profile.discoveryOpenToIndia,
           deepScoreTop: 20,
         });
         profileLogger.info(
           { newLeads: report.newLeads, deepScored: report.deepScored },
           '[scheduler] Job discovery completed',
         );
+
+        await deliverDigest(profile.id);
 
         // Auto-apply to high-scoring jobs if enabled
         if (config.autoApplyEnabled) {
@@ -357,38 +315,29 @@ async function autoApplyToHighScoringJobs(profileId: string, email: string): Pro
  * Only one scheduler can be active at a time.
  */
 export function startScheduler(): void {
-  if (scheduledTask) {
-    logger.warn('[scheduler] Scheduler already running - not starting again');
-    return;
-  }
-
-  // Cron expression: run every 12 hours (0, 12, 24 UTC)
-  // Using UTC to ensure consistent timing across all timezones
-  const cronExpression = '0 */12 * * *';
-
-  scheduledTask = cron.schedule(cronExpression, async () => {
-    await runScheduledJobDiscovery();
-  }, {
-    timezone: 'UTC', // Explicitly set UTC for consistent scheduling
-  });
-
-  logger.info('[scheduler] Started - running every 12 hours (0, 12, 24 UTC)');
+  if (scheduledTasks.length) return;
+  const schedule = (expression: string, name: string, task: () => Promise<unknown>) => {
+    scheduledTasks.push(cron.schedule(expression, async () => {
+      try { await task(); } catch (error) { logger.error({ error }, `[scheduler] ${name} failed`); }
+    }, { timezone: 'UTC' }));
+  };
+  schedule('0 3 * * *', 'employer discovery', () => runBackground('employers', discoverEmployers));
+  schedule('15 */4 * * *', 'posting refresh', () => runBackground('postings', refreshPostings));
+  schedule('45 4 * * *', 'daily matches', runScheduledJobDiscovery);
+  logger.info('[scheduler] Started independent employer discovery, posting refresh, and daily match delivery');
 }
 
 /**
  * Stop the scheduler.
  */
 export function stopScheduler(): void {
-  if (scheduledTask) {
-    scheduledTask.stop();
-    scheduledTask = null;
-    logger.info('[scheduler] Stopped');
-  }
+  for (const task of scheduledTasks) task.stop();
+  scheduledTasks.length = 0;
 }
 
 /**
  * Check if the scheduler is currently running.
  */
 export function isSchedulerRunning(): boolean {
-  return scheduledTask !== null;
+  return scheduledTasks.length > 0;
 }
