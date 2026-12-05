@@ -65,6 +65,7 @@ export function registerResumeUploadRoutes(app: FastifyInstance, requireProfile:
         filled: fillResult.filled,
         experience: fillResult.experience,
         education: fillResult.education,
+        summary: fillResult.summary,
       };
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to upload resume';
@@ -104,7 +105,7 @@ export function registerResumeUploadRoutes(app: FastifyInstance, requireProfile:
   });
 
   /**
-   * Manually re-extract experience and education from the resume.
+   * Manually re-extract summary, experience and education from the resume.
    * Useful if the previous extraction was incorrect or incomplete.
    */
   app.post('/api/profile/re-extract', {
@@ -125,34 +126,41 @@ export function registerResumeUploadRoutes(app: FastifyInstance, requireProfile:
 
     try {
       const extractedInfo = await extractResumeInfo(resumeText);
+      const updateData: any = {
+        extractedExperience: extractedInfo.experience,
+        extractedEducation: extractedInfo.education,
+      };
+      // Only update summary if it's currently empty
+      if (!profile.summary || profile.summary.trim() === '') {
+        updateData.summary = extractedInfo.summary;
+      }
+
       await prisma.profile.update({
         where: { id: profile.id },
-        data: {
-          extractedExperience: extractedInfo.experience,
-          extractedEducation: extractedInfo.education,
-        },
+        data: updateData,
       });
 
       return {
+        summary: extractedInfo.summary,
         experience: extractedInfo.experience,
         education: extractedInfo.education,
       };
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Failed to extract experience and education';
+      const message = err instanceof Error ? err.message : 'Failed to extract summary, experience and education';
       return reply.code(500).send({ error: message });
     }
   });
 }
 
 const FILLABLE: (keyof ContactDetails)[] = [
-  'fullName', 'firstName', 'lastName', 'email', 'phone', 'linkedin', 'github', 'website', 'city', 'region', 'country',
+  'fullName', 'firstName', 'lastName', 'email', 'phone', 'linkedin', 'github', 'website', 'portfolio', 'city', 'region', 'country',
 ];
 
 /**
  * Put what the resume says into the profile's empty boxes. Never overwrites:
  * anything you typed yourself wins. Returns the boxes it filled.
  */
-async function fillBlanksFromResume(profileId: string): Promise<{ filled: string[]; experience?: any[]; education?: any[] }> {
+async function fillBlanksFromResume(profileId: string): Promise<{ filled: string[]; experience?: any[]; education?: any[]; summary?: string }> {
   const profile = await prisma.profile.findUniqueOrThrow({ where: { id: profileId } });
   const found = contactDetailsFrom(profile.resumeText ?? '');
   const data: Partial<Record<keyof ContactDetails, string>> = {};
@@ -161,16 +169,20 @@ async function fillBlanksFromResume(profileId: string): Promise<{ filled: string
     if ((current === null || current === undefined || current === '') && found[key]) data[key] = found[key];
   }
 
-  // Extract experience and education using LLM, but only if fields are empty
-  let extractedInfo: { experience: any[]; education: any[] } | null = null;
+  // Extract summary, experience and education using LLM, but only if fields are empty
+  let extractedInfo: { summary?: string; experience: any[]; education: any[] } | null = null;
   const resumeText = profile.resumeText ?? '';
   if (resumeText && resumeText.trim().length >= 100) {
+    const shouldExtractSummary = !profile.summary || profile.summary.trim() === '';
     const shouldExtractExperience = !profile.extractedExperience || Object.keys(profile.extractedExperience).length === 0;
     const shouldExtractEducation = !profile.extractedEducation || Object.keys(profile.extractedEducation).length === 0;
 
-    if (shouldExtractExperience || shouldExtractEducation) {
+    if (shouldExtractSummary || shouldExtractExperience || shouldExtractEducation) {
       try {
         extractedInfo = await extractResumeInfo(resumeText);
+        if (shouldExtractSummary && extractedInfo.summary && extractedInfo.summary.trim()) {
+          (data as any).summary = extractedInfo.summary;
+        }
         if (shouldExtractExperience && extractedInfo.experience.length > 0) {
           (data as any).extractedExperience = extractedInfo.experience;
         }
@@ -179,7 +191,7 @@ async function fillBlanksFromResume(profileId: string): Promise<{ filled: string
         }
       } catch (err) {
         // Don't fail the whole upload if extraction fails - just log and continue
-        console.error('Failed to extract experience/education:', err);
+        console.error('Failed to extract summary/experience/education:', err);
       }
     }
   }
@@ -187,8 +199,9 @@ async function fillBlanksFromResume(profileId: string): Promise<{ filled: string
   if (!Object.keys(data).length) return { filled: [] };
   await prisma.profile.update({ where: { id: profileId }, data }).catch(() => {});
   return {
-    filled: Object.keys(data).filter(k => k !== 'extractedExperience' && k !== 'extractedEducation'),
+    filled: Object.keys(data).filter(k => k !== 'extractedExperience' && k !== 'extractedEducation' && k !== 'summary'),
     experience: extractedInfo?.experience,
     education: extractedInfo?.education,
+    summary: extractedInfo?.summary,
   };
 }

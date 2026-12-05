@@ -159,6 +159,12 @@ const FULL_REFRESH_CONCURRENCY = 3;
 /** Minimum gap between starting company reads during a full refresh. */
 const FULL_REFRESH_START_INTERVAL_MS = 500;
 
+/** Maximum time to spend reading a single company before timing out. */
+const COMPANY_READ_TIMEOUT_MS = 180_000;
+
+/** Maximum time for the entire search operation before timing out. */
+const OVERALL_SEARCH_TIMEOUT_MS = 20 * 60 * 1000;
+
 /**
  * How far a running search has got, so the page can show jobs as they are
  * saved instead of a spinner for the whole run.
@@ -176,13 +182,29 @@ export interface SearchProgress {
 
 const progressByProfile = new Map<string, SearchProgress>();
 
+/** Track active searches to prevent concurrent runs for the same profile. */
+const activeSearchesByProfile = new Set<string>();
+
 /** The latest search for this profile: running, or the last one finished. */
 export const searchProgress = (profileId: string): SearchProgress | null => progressByProfile.get(profileId) ?? null;
 
 export async function findJobs(profileId: string, opts: FindJobsOptions = {}): Promise<JobSearchReport> {
+  // Prevent concurrent searches for the same profile
+  if (activeSearchesByProfile.has(profileId)) {
+    throw new Error('A search is already running for this profile. Please wait for it to complete.');
+  }
+  activeSearchesByProfile.add(profileId);
+
   try {
-    return await runSearch(profileId, opts);
+    // Wrap the entire search with an overall timeout
+    return await Promise.race([
+      runSearch(profileId, opts),
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error(`Search timed out after ${OVERALL_SEARCH_TIMEOUT_MS / 60_000} minutes`)), OVERALL_SEARCH_TIMEOUT_MS)
+      ),
+    ]);
   } finally {
+    activeSearchesByProfile.delete(profileId);
     const progress = progressByProfile.get(profileId);
     if (progress && progress.phase !== 'done') {
       progress.phase = 'done';
@@ -359,10 +381,18 @@ async function runSearch(
         if (forceFullRefresh) await paceFullRefresh();
         const registered = await registerCompany({ ats: company.source, slug: company.handle }, company.company);
         const catalogCompany = { id: registered.id, name: company.company, source: company.source, handle: company.handle };
-        const jobs = opts.catalogOnly ? await readCatalog(catalogCompany) : await collectSource(catalogCompany, hints, {
-          force: forceFullRefresh,
-          ...(opts.deps?.fetchCompany ? { fetchJobs: () => readCompany(company, hints) } : {}),
-        });
+
+        // Wrap the company read with a timeout to prevent a single slow source from blocking indefinitely
+        const jobs = await Promise.race([
+          (opts.catalogOnly ? readCatalog(catalogCompany) : collectSource(catalogCompany, hints, {
+            force: forceFullRefresh,
+            ...(opts.deps?.fetchCompany ? { fetchJobs: () => readCompany(company, hints) } : {}),
+          })),
+          new Promise<never>((_, reject) =>
+            setTimeout(() => reject(new Error(`Company read timed out after ${COMPANY_READ_TIMEOUT_MS / 1000}s`)), COMPANY_READ_TIMEOUT_MS)
+          ),
+        ]);
+
         outcome.openings = jobs.length;
         const missingDescriptions = jobs.filter((j) => !j.descriptionText.trim()).length;
         if (missingDescriptions) hints.onWarning?.(`${missingDescriptions} posting(s) have no description; matching and scoring have less evidence.`);

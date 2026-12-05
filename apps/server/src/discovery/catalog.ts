@@ -102,6 +102,26 @@ async function collect(
     }
     const fetchedCount = jobs.length;
     const allSourceIds = [...new Set(jobs.map(sourcePostingId))];
+
+    // Silent failure detection: check if job count dropped significantly from historical baseline
+    const recentSnapshots = await prisma.sourceSnapshot.findMany({
+      where: { companyId: company.id, scopeKey: scope.key, lastError: null, fetchedAt: { not: null } },
+      orderBy: { fetchedAt: 'desc' },
+      take: 5,
+      select: { fetchedCount: true, fetchedAt: true },
+    });
+    // Need at least 2 previous successful crawls to establish a baseline
+    if (recentSnapshots.length >= 2) {
+      const previousCounts = recentSnapshots.slice(1).map(s => s.fetchedCount);
+      const avgPrevious = previousCounts.reduce((a, b) => a + b, 0) / previousCounts.length;
+      // Alert if current count is less than 50% of historical average and absolute drop is >= 5 jobs
+      if (avgPrevious >= 5 && fetchedCount < avgPrevious * 0.5) {
+        const dropMsg = `Job count dropped from ${Math.round(avgPrevious)} (avg of last ${previousCounts.length} crawls) to ${fetchedCount}. Source may have changed or is returning incomplete results.`;
+        warnings.push(dropMsg);
+        hints.onWarning?.(dropMsg);
+      }
+    }
+
     // One shared, conservative product-domain filter. No personal constraints here.
     jobs = [...new Map(jobs.filter(job => !wrongDomain(job.title)).map(job => [sourcePostingId(job), job])).values()];
     const now = new Date();
@@ -127,6 +147,14 @@ async function collect(
           ids.push(old.id);
           continue;
         }
+        // Detect reposts: job was previously closed but is now open again
+        const isRepost = old && old.availability === 'closed' && old.closedAt;
+        if (isRepost) {
+          const repostMsg = `Job "${job.title}" was previously closed on ${old.closedAt?.toISOString().split('T')[0]} and has reopened.`;
+          warnings.push(repostMsg);
+          hints.onWarning?.(repostMsg);
+        }
+
         const row = await tx.catalogPosting.upsert({
           where: { companyId_sourcePostingId: { companyId: company.id, sourcePostingId: id } },
           create: { companyId: company.id, sourcePostingId: id, ...content, contentHash, evidence: json(extractEvidence(job.descriptionText, job.url, now)), lastSeenAt: now, availability: 'open', closedAt: null, needsVerification: false },
