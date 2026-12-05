@@ -2,6 +2,8 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import {
   EDITABLE_SETTINGS,
+  PERSONAL_SETTINGS,
+  profileSecret,
   clearNamedApiKey,
   clearSetting,
   isSettingKey,
@@ -20,6 +22,7 @@ import { activeModels } from '../llm/models.js';
 import { firecrawlSearch, isFirecrawlConfigured } from '../discovery/firecrawl.js';
 import { checkInboxLogin } from '../lib/inbox.js';
 import { currentUser } from '../auth/sessions.js';
+import { requireProfile } from '../auth/requireProfile.js';
 import { prisma } from '../lib/db.js';
 
 /**
@@ -33,8 +36,11 @@ import { prisma } from '../lib/db.js';
  * no settings page at all.
  */
 export function registerSettingsRoutes(app: FastifyInstance) {
-  app.get('/api/settings', async () => ({
-    settings: (Object.keys(EDITABLE_SETTINGS) as SettingKey[]).map((key) => describe(key)),
+  app.get('/api/settings', async (req, reply) => {
+    const profile = await requireProfile(req, reply);
+    if (!profile) return;
+    return ({
+    settings: await Promise.all((Object.keys(EDITABLE_SETTINGS) as SettingKey[]).map((key) => describe(key, profile.id))),
     // Masked: a saved key must never reach the browser in full.
     namedKeys: {
       anthropic: maskedProviderState('anthropic'),
@@ -47,7 +53,8 @@ export function registerSettingsRoutes(app: FastifyInstance) {
       searchReady: isFirecrawlConfigured(),
       ...activeModels(),
     },
-  }));
+  });
+  });
 
   app.post<{ Params: { provider: string } }>('/api/settings/keys/:provider', async (req, reply) => {
     const provider = z.enum(['anthropic', 'gemini']).parse(req.params.provider);
@@ -88,6 +95,8 @@ export function registerSettingsRoutes(app: FastifyInstance) {
    * Firecrawl credits a live search costs.
    */
   app.put('/api/settings', async (req, reply) => {
+    const profile = await requireProfile(req, reply);
+    if (!profile) return;
     const body = z
       .object({
         key: z.string(),
@@ -108,40 +117,42 @@ export function registerSettingsRoutes(app: FastifyInstance) {
           .code(400)
           .send({ error: 'Model provider must be "gemini", "anthropic", or blank to auto-detect.' });
       }
-      await setSetting(key, chosen);
+      await setSetting(key, chosen, profile.id);
       resetProvider();
-      return { setting: describe(key), check: { ok: true, detail: `Using ${chosen}.` } };
+      return { setting: await describe(key, profile.id), check: { ok: true, detail: `Using ${chosen}.` } };
     }
 
-    const previous = secret(key);
-    await setSetting(key, body.value);
+    const previous = PERSONAL_SETTINGS.has(key) ? await profileSecret(profile.id, key) : secret(key);
+    await setSetting(key, body.value, profile.id);
     // The cached SDK client holds the old key until it is thrown away.
     resetProvider();
 
     if (!body.verify || !body.value.trim()) {
-      return { setting: describe(key), check: null };
+      return { setting: await describe(key, profile.id), check: null };
     }
 
     const check = key === 'EMAIL_APP_PASSWORD' ? await verifyInbox(req, body.value) : await verify(key);
     if (!check.ok) {
       // Do not leave a key in place that has just been shown not to work: the
       // next run would fail somewhere far less obvious than this page.
-      if (previous) await setSetting(key, previous);
-      else await clearSetting(key);
+      if (previous) await setSetting(key, previous, profile.id);
+      else await clearSetting(key, profile.id);
       resetProvider();
-      return reply.code(400).send({ error: check.detail, setting: describe(key) });
+      return reply.code(400).send({ error: check.detail, setting: await describe(key, profile.id) });
     }
 
-    return { setting: describe(key), check };
+    return { setting: await describe(key, profile.id), check };
   });
 
   app.delete<{ Params: { key: string } }>('/api/settings/:key', async (req, reply) => {
+    const profile = await requireProfile(req, reply);
+    if (!profile) return;
     if (!isSettingKey(req.params.key)) {
       return reply.code(400).send({ error: `"${req.params.key}" is not a setting this app uses.` });
     }
-    await clearSetting(req.params.key);
+    await clearSetting(req.params.key, profile.id);
     resetProvider();
-    return { setting: describe(req.params.key) };
+    return { setting: await describe(req.params.key, profile.id) };
   });
 }
 
@@ -151,10 +162,10 @@ function maskedProviderState(provider: 'anthropic' | 'gemini') {
 }
 
 /** Everything about a setting except the value itself. */
-function describe(key: SettingKey) {
+async function describe(key: SettingKey, profileId: string) {
   const meta = EDITABLE_SETTINGS[key];
-  const value = secret(key, ...(key === 'GEMINI_API_KEY' ? ['GOOGLE_API_KEY'] : []));
-  const origin = secretOrigin(key, ...(key === 'GEMINI_API_KEY' ? ['GOOGLE_API_KEY'] : []));
+  const value = PERSONAL_SETTINGS.has(key) ? await profileSecret(profileId, key) : secret(key, ...(key === 'GEMINI_API_KEY' ? ['GOOGLE_API_KEY'] : []));
+  const origin = PERSONAL_SETTINGS.has(key) ? (value ? 'saved' : 'unset') : secretOrigin(key, ...(key === 'GEMINI_API_KEY' ? ['GOOGLE_API_KEY'] : []));
   return {
     key,
     label: meta.label,
@@ -188,7 +199,7 @@ async function verifyInbox(req: FastifyRequest, appPassword: string): Promise<{ 
   const user = await currentUser(req);
   const profile = user
     ? await prisma.profile.findUnique({ where: { userId: user.id }, select: { email: true } })
-    : await prisma.profile.findFirst({ select: { email: true } });
+    : null;
   if (!profile?.email) {
     return { ok: false, detail: 'Add your email to your profile first: that is the inbox the codes go to.' };
   }

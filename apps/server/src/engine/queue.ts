@@ -166,7 +166,7 @@ export async function recoverInterruptedRuns(): Promise<number> {
   // old process. Nothing is waiting any more, so say it stopped - unless a
   // submit may have landed, which a person has to check.
   const orphaned = await prisma.application.findMany({
-    where: { status: 'NEEDS_HUMAN' },
+    where: { status: 'NEEDS_HUMAN', reconciliationRequired: false },
     select: { id: true, blockedReason: true },
   });
   for (const app of orphaned) {

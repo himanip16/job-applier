@@ -2,7 +2,7 @@ import type { Page } from 'playwright';
 import type { AnswerGap, FormField, ResolvedAnswer } from '@ja/shared';
 import { prisma } from '../lib/db.js';
 import { bus } from '../lib/events.js';
-import { secret } from '../lib/secrets.js';
+import { applicationSecret } from '../lib/secrets.js';
 import { config } from '../lib/config.js';
 import { screenshot, unlessClosed } from '../browser/session.js';
 import { detectBlockers, confirmationShowing, type Blocker } from '../browser/blockers.js';
@@ -57,7 +57,7 @@ export async function pauseForHuman(
   if (await enterEmailedCode(applicationId, page, blocker)) return true;
   // The app asks for the password in a popup; worth waiting for even on
   // autopilot, because every later account wall then clears by itself.
-  const askingForPassword = isAccountWall(blocker) && !onAppleSignIn(page) && !microsoft && !secret('JOB_SITE_PASSWORD');
+  const askingForPassword = isAccountWall(blocker) && !onAppleSignIn(page) && !microsoft && !(await applicationSecret(applicationId, 'JOB_SITE_PASSWORD'));
   if (askingForPassword) {
     await bus.emitEvent(
       applicationId,
@@ -70,7 +70,7 @@ export async function pauseForHuman(
   // watching the run can see NEEDS_HUMAN and reply within microseconds, and a
   // reply that arrives before the promise exists is dropped forever.
   // Same for the Microsoft account: saving it in Settings finishes this run.
-  const awaitingMicrosoft = microsoft && !secret('MICROSOFT_ACCOUNT_PASSWORD');
+  const awaitingMicrosoft = microsoft && !(await applicationSecret(applicationId, 'MICROSOFT_ACCOUNT_PASSWORD'));
 
   if (!askingForPassword && !awaitingMicrosoft && (await isAutopilot(applicationId))) {
     await handOffToHuman(applicationId, page, blocker);

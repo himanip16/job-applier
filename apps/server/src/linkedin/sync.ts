@@ -26,7 +26,7 @@ export async function syncConnections(profileId: string): Promise<{
   if (profile.linkedinConnectionStatus !== 'CONNECTED') {
     // A browser already signed in to LinkedIn is connected, whatever the stored
     // status says - it predates the connect button for anyone set up before it.
-    if (!(await hasLinkedInSession())) {
+    if (!(await hasLinkedInSession(profileId))) {
       throw new Error('LinkedIn is not connected. Please connect your LinkedIn account first.');
     }
     await prisma.profile.update({ where: { id: profileId }, data: { linkedinConnectionStatus: 'CONNECTED' } });
@@ -41,7 +41,7 @@ export async function syncConnections(profileId: string): Promise<{
 
   let page: Page | null = null;
   try {
-    page = await linkedInPage();
+    page = await linkedInPage(profileId);
     
     // Navigate to connections page
     await openLinkedIn(page, 'https://www.linkedin.com/mynetwork/invite-connect/connections/');

@@ -125,7 +125,8 @@ export async function buildSearchPlan(
   }
 
   // The country you picked for this search wins over the profile's own.
-  const country = opts.country?.code ?? (profile.countryCode || undefined);
+  // Use discoveryCountry (ISO code for job search), not countryCode (phone dialing code).
+  const country = opts.country?.code ?? (profile.discoveryCountry || undefined);
 
   // Keywords extracted from the resume at upload sharpen both the model's plan and the fallback.
   const resumeKeywords = profile.resumeKeywords as ResumeKeyword[] | null;

@@ -188,6 +188,62 @@ export function registerLeadRoutes(app: FastifyInstance, requireProfile: Require
   });
 
   /**
+   * Fetch multiple leads by their IDs.
+   *
+   * Used for auto-apply when jobs are selected across multiple pages.
+   */
+  app.post('/api/leads/by-ids', async (req, reply) => {
+    const profile = await requireProfile(req, reply);
+    if (!profile) return;
+    const { ids } = z
+      .object({ ids: z.array(z.string().min(1)).min(1).max(MAX_APPLY_BATCH) })
+      .parse(req.body ?? {});
+
+    const { companyDirectory } = await import('../discovery/topCompanies.js');
+    const { leetcodeReports } = await import('../discovery/leetcode/store.js');
+    const { formatLeads } = await import('../discovery/leadPresentation.js');
+
+    const leads = await prisma.jobLead.findMany({
+      where: { id: { in: ids }, profileId: profile.id },
+    });
+
+    const directory = companyDirectory();
+    const reports = leetcodeReports();
+    const formattedLeads = formatLeads(leads as any, directory, reports);
+
+    // Merge the formatted leads with the original leads to get all fields
+    const fullLeads = leads.map((lead) => {
+      const formatted = formattedLeads.find((f) => f.id === lead.id);
+      return {
+        id: lead.id,
+        url: lead.url,
+        ats: lead.ats,
+        title: lead.title,
+        companyName: lead.companyName,
+        location: lead.location,
+        postedAt: lead.postedAt?.toISOString() ?? null,
+        discoveredAt: lead.discoveredAt.toISOString(),
+        remote: lead.remote,
+        descriptionText: lead.descriptionText,
+        score: lead.score,
+        deepScored: lead.deepScored,
+        scoreReasons: lead.scoreReasons,
+        status: lead.status,
+        applicationId: lead.applicationId,
+        // Computed fields from formatLeads
+        tier: formatted?.tier ?? null,
+        autoApply: formatted?.autoApply ?? false,
+        experience: formatted?.experience ?? null,
+        pay: formatted?.pay ?? null,
+        interviews90d: formatted?.interviews90d ?? 0,
+        leetcode: formatted?.leetcode ?? [],
+      };
+    });
+
+    return { leads: fullLeads };
+  });
+
+  /**
    * Reject a lead. The reason is optional on purpose: demanding one makes
    * people type "n/a" to get past the dialog, and "n/a" is worse than silence
    * because the learner treats it as signal.

@@ -4,7 +4,7 @@ import { bus } from '../lib/events.js';
 import { screenshot } from '../browser/session.js';
 import { submitWatchState } from '../browser/blockers.js';
 import { artifact } from './runLog.js';
-import { markLeadApplied } from './leadSync.js';
+import { markSubmitted } from './applicationStatus.js';
 
 /**
  * You pressed submit yourself, in a tab the app had open.
@@ -49,19 +49,14 @@ export function watchForManualSubmit(page: Page, signal?: AbortSignal): Promise<
 }
 
 /** Record a submit the app saw you make. */
-export async function recordManualSubmit(applicationId: string, page: Page, detail: string): Promise<void> {
+export async function recordManualSubmit(
+  applicationId: string, page: Page, detail: string,
+  learned?: Parameters<typeof markSubmitted>[2],
+): Promise<void> {
+  await markSubmitted(applicationId, detail, learned);
   await artifact(applicationId, 'screenshot', 'after-submit', await screenshot(page, applicationId, 'after-submit')).catch(
     () => {},
   );
-  await prisma.application.update({
-    where: { id: applicationId },
-    data: { status: 'SUBMITTED', submittedAt: new Date(), confirmation: detail, blockedReason: null },
-  });
-  await bus.emitEvent(applicationId, 'STATUS', 'You submitted it in the browser - the site confirmed it.', {
-    status: 'SUBMITTED',
-    manual: true,
-  });
-  await markLeadApplied(applicationId);
 }
 
 /**

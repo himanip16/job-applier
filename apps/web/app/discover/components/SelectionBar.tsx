@@ -73,7 +73,10 @@ export function SelectionBar({
         <button
           className="primary"
           disabled={busy || applying !== null}
-          onClick={onAutoApply}
+          onClick={() => {
+            console.log('Auto-apply button clicked', { picked, eligibleStatus, busy, applying });
+            onAutoApply();
+          }}
           title="Apply to every ticked job and submit each one without asking. Anything that needs you is set aside and the rest carry on."
         >
           {applying ?? `Auto-apply to ${picked.length}`}

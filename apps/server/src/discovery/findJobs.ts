@@ -48,6 +48,8 @@ export interface BoardOutcome {
   openings: number;
   /** How many became leads. */
   kept: number;
+  /** Rejection reason counts for this company. */
+  rejections?: Record<string, number>;
   error?: string;
   warnings?: string[];
   via?: 'list' | 'search';
@@ -424,8 +426,34 @@ async function runSearch(
   report.boards.sort((a, b) => rank.get(a.company)! - rank.get(b.company)!);
   fetched.sort((a, b) => rank.get(a.company.company)! - rank.get(b.company.company)!);
 
-  const kept = await admitRanked(intake, fetched.map(f => ({ company: f.registered, jobs: f.jobs })), tally);
-  for (const f of fetched) f.outcome.kept = kept.get(f.registered.id) ?? 0;
+  const { kept, companyRejections } = await admitRanked(intake, fetched.map(f => ({ company: f.registered, jobs: f.jobs })), tally, true);
+  for (const f of fetched) {
+    f.outcome.kept = kept.get(f.registered.id) ?? 0;
+    if (companyRejections) {
+      const breakdown = companyRejections.get(f.registered.id);
+      if (breakdown) {
+        // Map rejection reasons to user-friendly labels
+        const labelMap: Record<string, string> = {
+          tooOld: 'too old',
+          wrongDomain: 'wrong domain',
+          tooSenior: 'too senior',
+          tooJunior: 'too junior',
+          otherCountry: 'location/country',
+          offPlan: 'title mismatch',
+          alreadySeen: 'already seen',
+          scoreBelow40: 'score < 40',
+          queueFull: 'queue full',
+        };
+        const rejections: Record<string, number> = {};
+        for (const [reason, count] of Object.entries(breakdown.rejected)) {
+          if (count > 0) {
+            rejections[labelMap[reason] || reason] = count;
+          }
+        }
+        f.outcome.rejections = rejections;
+      }
+    }
+  }
   progress.newLeads = tally.saved;
 
   // ---- 2. what matched -------------------------------------------------------

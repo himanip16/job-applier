@@ -109,8 +109,7 @@ export async function finishApplication(args: {
     )).finally(() => stopWatching.abort());
     if ('manual' in decision) {
       abandon(reviewKey(applicationId));
-      await recordManualSubmit(applicationId, page, decision.manual);
-      await persistLearnedAnswers(applicationId, app.profileId, fillable, answers, companyKey);
+      await recordManualSubmit(applicationId, page, decision.manual, { fields: fillable, answers, companyKey });
       return;
     }
     if (!decision.approved) {
@@ -186,24 +185,10 @@ export async function finishApplication(args: {
       unlessClosed(page, detectSubmissionOutcome(page, urlBefore, 10 * 60_000), 'while waiting for the captcha'),
     );
   }
-  await captureAfterSubmit(applicationId, page);
 
   if (outcome.outcome === 'SUBMITTED') {
-    await markSubmitted(applicationId, outcome.detail);
-    await markLeadApplied(applicationId);
-    await persistLearnedAnswers(applicationId, app.profileId, fillable, answers, companyKey);
-    // Write outbox event for reliable delivery
-    const jobId = await getJobIdForApplication(applicationId);
-    await bestEffort(
-      async () => writeOutboxEvent('application.submitted', applicationId, 'application', {
-        applicationId,
-        profileId: app.profileId,
-        jobId,
-        confirmation: outcome.detail,
-        timestamp: new Date().toISOString(),
-      }),
-      { operation: 'writeOutboxEvent', entityId: applicationId },
-    );
+    await markSubmitted(applicationId, outcome.detail, { fields: fillable, answers, companyKey });
+    await captureAfterSubmit(applicationId, page);
     return;
   }
 

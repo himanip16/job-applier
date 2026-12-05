@@ -4,11 +4,11 @@ import cors from '@fastify/cors';
 import multipart from '@fastify/multipart';
 import fastifyStatic from '@fastify/static';
 import type { FastifyInstance } from 'fastify';
+import { ownsStaticFile } from './staticOwnership.js';
 import { currentUser } from '../auth/sessions.js';
 import { artifactsDir, resumesDir } from '../lib/config.js';
 import { createRequestLogger } from '../lib/logger.js';
 
-const PROTECTED_STATIC = ['/artifacts/', '/files/resumes/'];
 const PUBLIC_API = new Set([
   '/api/auth/me',
   '/api/auth/login',
@@ -40,12 +40,19 @@ export async function configureHttp(app: FastifyInstance) {
     (req as any).log = createRequestLogger(requestId, correlationId);
   });
 
-  // Resume files and generated artifacts contain personal information.
-  app.addHook('onRequest', async (req, reply) => {
-    const path = req.url.split('?')[0] ?? '';
-    if (!PROTECTED_STATIC.some((prefix) => path.startsWith(prefix))) return;
-    if (await currentUser(req)) return;
-    return reply.code(401).send({ error: 'Sign in to use this.', code: 'AUTH_REQUIRED' });
+  // Route matching and wildcard decoding must precede ownership checks. This
+  // also covers HEAD/range requests and encoded filenames.
+  app.addHook('preHandler', async (req, reply) => {
+    const route = req.routeOptions.url;
+    const kind = route === '/artifacts/*' ? 'artifact' : route === '/files/resumes/*' ? 'resume' : null;
+    if (!kind) return;
+    const user = await currentUser(req);
+    if (!user) return reply.code(401).send({ error: 'Sign in to use this.', code: 'AUTH_REQUIRED' });
+    reply.header('Cache-Control', 'private, no-store');
+    const relative = (req.params as { '*': string })['*'];
+    if (!await ownsStaticFile(user.id, kind, relative)) {
+      return reply.code(404).send({ error: 'Not found' });
+    }
   });
 
   // Routes are protected by default; only authentication and health endpoints

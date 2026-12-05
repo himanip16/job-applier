@@ -384,17 +384,33 @@ export default function DiscoverPage() {
    * Only deep-scored (model-read) jobs are allowed for unattended submission.
    */
   async function autoApplyPicked() {
-    // Filter to only deep-scored jobs on the current page
-    const deepScoredLeads = leads.filter((l) => l.deepScored && picked.includes(l.id));
-    const deepScoredIds = deepScoredLeads.map((l) => l.id);
-    if (deepScoredIds.length === 0) {
-      setFlash('Only deep-scored jobs (marked "match" not "quick match") can be auto-applied. Use Rescore selected first.');
-      return;
+    setBusy('collect');
+    setError(null);
+    setFlash(null);
+    try {
+      // Fetch all picked leads from the server (not just current page)
+      const r = await api<{ leads: Lead[] }>('/api/leads/by-ids', {
+        method: 'POST',
+        body: JSON.stringify({ ids: picked }),
+      });
+      const allPickedLeads = r.leads;
+      // Filter to only deep-scored jobs
+      const deepScoredLeads = allPickedLeads.filter((l) => l.deepScored);
+      const deepScoredIds = deepScoredLeads.map((l) => l.id);
+      console.log('autoApplyPicked called:', { picked, deepScoredIds, allPickedLeadsCount: allPickedLeads.length });
+      if (deepScoredIds.length === 0) {
+        setFlash('Only deep-scored jobs (marked "match" not "quick match") can be auto-applied. Use Rescore selected first.');
+        return;
+      }
+      if (deepScoredIds.length < picked.length) {
+        setFlash(`${deepScoredIds.length} of ${picked.length} selected jobs are deep-scored. Only those will be auto-applied.`);
+      }
+      await autoApply(deepScoredIds, (n) => `${n} ticked job${n === 1 ? '' : 's'}`, deepScoredLeads);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(null);
     }
-    if (deepScoredIds.length < picked.length) {
-      setFlash(`${deepScoredIds.length} of ${picked.length} selected jobs are deep-scored. Only those will be auto-applied.`);
-    }
-    await autoApply(deepScoredIds, (n) => `${n} ticked job${n === 1 ? '' : 's'}`, deepScoredLeads);
   }
 
   /**

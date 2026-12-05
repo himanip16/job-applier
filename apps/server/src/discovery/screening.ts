@@ -10,7 +10,7 @@ import { jobMatchesPlan } from './titleMatch.js';
  */
 
 /** Why a posting was turned away, for the run's report. */
-export type Rejection = 'tooOld' | 'wrongDomain' | 'tooSenior' | 'tooJunior' | 'otherCountry' | 'offPlan' | 'alreadySeen';
+export type Rejection = 'tooOld' | 'wrongDomain' | 'tooSenior' | 'tooJunior' | 'otherCountry' | 'offPlan' | 'alreadySeen' | 'scoreBelow40' | 'queueFull';
 
 export interface IntakeRules {
   /** Only postings in this country (or remote and open to it). */

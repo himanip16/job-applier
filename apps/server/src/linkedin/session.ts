@@ -31,7 +31,7 @@ export class LinkedInSignInRequired extends Error {
 }
 
 /**
- * Whether the shared profile currently holds a LinkedIn session.
+ * Whether the profile belonging to this user currently holds a LinkedIn session.
  *
  * The cookie, not the DOM, is the authority. `li_at` is the session cookie
  * LinkedIn sets on sign-in, and checking it costs nothing and needs no page
@@ -39,8 +39,8 @@ export class LinkedInSignInRequired extends Error {
  * looking at what came back, is itself a request against an account we are
  * trying to keep unremarkable.
  */
-export async function hasLinkedInSession(): Promise<boolean> {
-  const ctx = await getContext();
+export async function hasLinkedInSession(profileId: string): Promise<boolean> {
+  const ctx = await getContext(profileId);
   const cookies = await ctx.cookies('https://www.linkedin.com');
   return cookies.some((c) => c.name === 'li_at' && Boolean(c.value));
 }
@@ -112,15 +112,15 @@ export async function openLinkedIn(page: Page, url: string): Promise<void> {
 }
 
 /**
- * A page for LinkedIn work, on the shared profile.
+ * A page for LinkedIn work, on the profile belonging to this user.
  *
  * Callers close it. One page is reused across a whole sweep rather than one
  * per request, because a fresh tab per profile visit is both slower and a
  * louder pattern than a person clicking through results.
  */
-export async function linkedInPage(): Promise<Page> {
-  if (!(await hasLinkedInSession())) throw new LinkedInSignInRequired();
-  return newPage();
+export async function linkedInPage(profileId: string): Promise<Page> {
+  if (!(await hasLinkedInSession(profileId))) throw new LinkedInSignInRequired();
+  return newPage(profileId);
 }
 
 /**

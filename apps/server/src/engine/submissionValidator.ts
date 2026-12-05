@@ -10,7 +10,7 @@ import type { BrowserEdits } from './browserEdits.js';
 import { markLeadApplied } from './leadSync.js';
 import type { FieldPlanEntry } from './fieldPlan.js';
 import type { FormField, ResolvedAnswer } from '@ja/shared';
-import { persistLearnedAnswers } from './answerPersister.js';
+import { markSubmitted } from './applicationStatus.js';
 
 export type SubmissionOutcome = {
   outcome: 'SUBMITTED' | 'VALIDATION_ERROR' | 'UNKNOWN';
@@ -39,17 +39,24 @@ export async function handleValidationError(
   answers: Map<string, ResolvedAnswer>,
   companyKey: string,
 ): Promise<void> {
-  if (autopilot) {
-    const outcome = await detectSubmissionOutcome(page, urlBefore);
-    await setStatus(
-      applicationId,
-      'NEEDS_HUMAN',
-      `The form rejected the submission: ${outcome.detail}. It is still open in the browser.`,
-    );
+  // Only a definite validation rejection permits another attempt.
+  const outcome = await detectSubmissionOutcome(page, urlBefore);
+  if (outcome.outcome === 'SUBMITTED') {
+    await markSubmitted(applicationId, outcome.detail, { fields: fillable, answers, companyKey });
     return;
   }
-
-  const outcome = await detectSubmissionOutcome(page, urlBefore);
+  if (outcome.outcome === 'UNKNOWN') {
+    await setStatus(applicationId, 'NEEDS_HUMAN', outcome.detail, { handoff: 'UNCONFIRMED' });
+    return;
+  }
+  await prisma.application.update({
+    where: { id: applicationId, status: 'SUBMITTING' },
+    data: { reconciliationRequired: false },
+  });
+  if (autopilot) {
+    await setStatus(applicationId, 'NEEDS_HUMAN', `The form rejected the submission: ${outcome.detail}.`);
+    return;
+  }
   const retryPromise = park<{ approved: boolean; note?: string }>(reviewKey(applicationId));
   await setStatus(
     applicationId,
@@ -64,17 +71,17 @@ export async function handleValidationError(
     return;
   }
 
+  await setStatus(applicationId, 'SUBMITTING', 'Submitting after fixing validation errors.');
   await pressSubmit();
   const second = await detectSubmissionOutcome(page, urlBefore);
   // Rejected again means nothing went through. No answer either way means it
   // may have - that is a person's call, never a FAILED to retry blind.
   const result = determineValidationResult(second);
-  await updateApplicationAfterRetry(applicationId, result, second.detail);
-  await emitRetryEvent(applicationId, result, second.detail);
-
   if (second.outcome === 'SUBMITTED') {
-    await markLeadApplied(applicationId);
-    await persistLearnedAnswers(applicationId, app.profileId, fillable, answers, companyKey);
+    await markSubmitted(applicationId, second.detail, { fields: fillable, answers, companyKey });
+  } else {
+    await updateApplicationAfterRetry(applicationId, result, second.detail);
+    await emitRetryEvent(applicationId, result, second.detail);
   }
 }
 
@@ -98,7 +105,7 @@ async function updateApplicationAfterRetry(
     data:
       result.status === 'SUBMITTED'
         ? { status: result.status, submittedAt: new Date(), confirmation: detail, blockedReason: null }
-        : { status: result.status, blockedReason: detail },
+        : { status: result.status, blockedReason: detail, ...(result.status === 'FAILED' ? { reconciliationRequired: false } : {}) },
   });
 }
 

@@ -1,5 +1,9 @@
 import { prisma } from '../lib/db.js';
 import { bus } from '../lib/events.js';
+import type { FormField, ResolvedAnswer } from '@ja/shared';
+import { thisApplicationOnly } from './browserEdits.js';
+import { writeOutboxEvent } from './outbox.js';
+import { bestEffort } from '../lib/errorHandler.js';
 import { setStatus } from './runLog.js';
 
 /**
@@ -23,12 +27,26 @@ export async function setAside(applicationId: string, reason: string): Promise<v
 export async function markSubmitted(
   applicationId: string,
   confirmation: string,
+  learned?: { fields: FormField[]; answers: Map<string, ResolvedAnswer>; companyKey: string },
 ): Promise<void> {
-  await prisma.application.update({
-    where: { id: applicationId },
-    data: { status: 'SUBMITTED', submittedAt: new Date(), confirmation, blockedReason: null },
+  await prisma.$transaction(async (tx) => {
+    const app = await tx.application.update({
+      where: { id: applicationId },
+      data: { status: 'SUBMITTED', submittedAt: new Date(), confirmation, blockedReason: null },
+    });
+    await writeOutboxEvent('application.submitted', applicationId, 'application', {
+      applicationId, profileId: app.profileId, jobId: app.jobId, confirmation,
+      timestamp: new Date().toISOString(),
+      ...(learned ? { learned: {
+        fields: learned.fields,
+        // The in-memory privacy flag must be applied before serializing.
+        answers: [...learned.answers].filter(([, answer]) => !thisApplicationOnly.has(answer)),
+        companyKey: learned.companyKey,
+      } } : {}),
+    }, tx);
   });
-  await bus.emitEvent(applicationId, 'STATUS', 'Submitted.', { status: 'SUBMITTED' });
+  await bestEffort(() => bus.emitEvent(applicationId, 'STATUS', 'Submitted.', { status: 'SUBMITTED' }),
+    { operation: 'submissionStatusEvent', entityId: applicationId });
 }
 
 /**

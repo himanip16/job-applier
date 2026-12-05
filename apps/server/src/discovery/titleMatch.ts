@@ -63,6 +63,10 @@ const TITLE_VOCABULARY: [RegExp, string][] = [
   [/\b(mts|member of technical staff)\b/g, 'software engineer'],
   [/\b(software development engineer|sde)(?:[- ]?(?:iii|ii|i|[1-3]))?\b/g, 'software engineer'],
   [/\bdevelopers?\b/g, 'engineer'],
+  // Normalize technology variations
+  [/\b(software ?)?development ?engineer\b/g, 'software engineer'],
+  [/\b(cloud ?)?platform ?engineer\b/g, 'platform engineer'],
+  [/\b(application ?)?engineer\b/g, 'software engineer'],
 ];
 
 export function normalizeTitle(title: string): string {
@@ -72,7 +76,7 @@ export function normalizeTitle(title: string): string {
 }
 
 export const withoutLevel = (title: string) => title
-  .replace(/\b(senior|junior|staff|principal|lead|associate|mid|level|i|ii|iii|iv|[1-5])\b/g, ' ')
+  .replace(/\b(senior|junior|staff|principal|lead|associate|mid|level|i|ii|iii|iv|[1-5]|vp|vice president|manager|head of|director|chief|cto|cio|ciso|cpo|coo|ceo|president|partner|founding)\b/g, ' ')
   .replace(/\s+/g, ' ').trim();
 
 /** Additional board searches, while the original roles remain the intake gate. */
@@ -92,25 +96,84 @@ export function boardSearchTitles(roles: string[]): string[] {
 
 /** Generic software titles can describe a speciality in the actual job text. */
 export function jobMatchesPlan(job: { title: string; descriptionText?: string | null }, roles: string[], targetSkills: string[] = []): boolean {
+  // Exact match first (original behavior)
   if (titleMatchesPlan(job.title, roles)) return true;
-  // A sales role mentioning backend teams, or an explicitly frontend title,
-  // must not pass just because the description contains a matching keyword.
-  if (withoutLevel(normalizeTitle(job.title)) !== 'software engineer') return false;
+
+  const normalizedTitle = normalizeTitle(job.title);
+  const titleWithoutLevel = withoutLevel(normalizedTitle);
+
+  // Extract role keywords from the plan (backend, frontend, platform, software, cloud, java, go, etc.)
+  const roleKeywords = new Set<string>();
+  for (const role of roles) {
+    const normalized = normalizeTitle(role);
+    // Add specific role family keywords
+    if (/\bbackend\b/.test(normalized)) roleKeywords.add('backend');
+    if (/\bfrontend\b/.test(normalized)) roleKeywords.add('frontend');
+    if (/\bfullstack\b/.test(normalized)) roleKeywords.add('fullstack');
+    if (/\bplatform\b/.test(normalized)) roleKeywords.add('platform');
+    if (/\bsoftware\b/.test(normalized)) roleKeywords.add('software');
+    if (/\bcloud\b/.test(normalized)) roleKeywords.add('cloud');
+    // Add technology keywords from role titles
+    if (/\bjava\b/.test(normalized)) roleKeywords.add('java');
+    if (/\bgo\b/.test(normalized)) roleKeywords.add('go');
+    if (/\bgolang\b/.test(normalized)) roleKeywords.add('go');
+    if (/\brust\b/.test(normalized)) roleKeywords.add('rust');
+    if (/\bpython\b/.test(normalized)) roleKeywords.add('python');
+    if (/\btypescript\b/.test(normalized)) roleKeywords.add('typescript');
+    if (/\bjavascript\b/.test(normalized)) roleKeywords.add('javascript');
+    if (/\breact\b/.test(normalized)) roleKeywords.add('react');
+    if (/\bnode\b/.test(normalized)) roleKeywords.add('node');
+    if (/\bkafka\b/.test(normalized)) roleKeywords.add('kafka');
+    if (/\baws\b/.test(normalized)) roleKeywords.add('aws');
+    if (/\bgcp\b/.test(normalized)) roleKeywords.add('gcp');
+    if (/\bazure\b/.test(normalized)) roleKeywords.add('azure');
+  }
+
+  // Check if the title contains any role keyword from the plan
+  // This allows "Senior Cloud Platform Engineer" to match a plan for "Platform Engineer"
+  const hasRoleKeyword = [...roleKeywords].some(keyword =>
+    titleWithoutLevel.includes(keyword)
+  );
+
+  if (hasRoleKeyword) {
+    // If we found a role keyword match, also check for domain mismatches
+    // e.g., if plan is for backend but title is explicitly frontend-only
+    if (roleKeywords.has('backend') && /\b(front[- ]?end|ui|ux|web ?dev(eler)?|client[- ]?side)\b/.test(normalizedTitle) && !/\bback[- ]?end\b/.test(normalizedTitle)) {
+      return false; // Explicitly frontend, not backend
+    }
+    if (roleKeywords.has('frontend') && /\b(back[- ]?end|server[- ]?side|api)\b/.test(normalizedTitle) && !/\bfront[- ]?end\b/.test(normalizedTitle)) {
+      return false; // Explicitly backend, not frontend
+    }
+    return true;
+  }
+
+  // Check description for skill matches (relaxed from requiring exactly "software engineer")
   const description = normalizeTitle((job.descriptionText ?? '').slice(0, 12000));
-  // A generic software title may name the work by its technologies instead
-  // of the role family. Require two distinct stated skills to avoid admitting
-  // every generic posting that happens to mention one common technology.
+  // Require at least 2 target skills to avoid false positives
   const skillMatches = new Set(targetSkills.map(normalizeLabel).filter((skill) => {
     if (skill.length < 2) return false;
     const escaped = skill.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    return new RegExp(`(?:^|[^a-z0-9])${escaped}(?=$|[^a-z0-9])`).test(description);
+    return new RegExp(`(?:^|[^a-z0-9])${escaped}(?=$|[^a-z0-9])`, 'i').test(description);
   }));
-  if (skillMatches.size >= 2 && roles.some((role) => /\b(?:software|backend|frontend|fullstack|platform) engineer\b/.test(normalizeTitle(role)))) return true;
-  return roles.some((role) => {
-    const normalized = normalizeTitle(role);
-    if (!/\b(?:software|backend|frontend|fullstack|platform) engineer\b/.test(normalized)) return false;
-    return titleMatchesPlan(`software engineer ${description}`, [normalized]);
-  });
+
+  // If we have 2+ skill matches and the role is a software role, accept it
+  if (skillMatches.size >= 2 && roles.some((role) => /\b(?:software|backend|frontend|fullstack|platform|cloud) engineer\b/.test(normalizeTitle(role)))) {
+    // Additional check: ensure it's not clearly the wrong domain
+    if (roleKeywords.has('backend') && /\b(front[- ]?end|ui|ux|web ?dev(eler)?|client[- ]?side)\b/.test(normalizedTitle) && !/\bback[- ]?end\b/.test(normalizedTitle)) {
+      return false;
+    }
+    return true;
+  }
+
+  // Fallback: if the plan includes generic software engineering roles and the title is a generic software role
+  const isGenericSoftwareRole = /\b(?:software|backend|frontend|fullstack|platform|cloud) engineer\b/.test(titleWithoutLevel);
+  const planHasGenericRole = roles.some((role) => /\b(?:software|backend|frontend|fullstack|platform|cloud) engineer\b/.test(normalizeTitle(role)));
+
+  if (isGenericSoftwareRole && planHasGenericRole) {
+    return true;
+  }
+
+  return false;
 }
 
 /**
@@ -119,5 +182,6 @@ export function jobMatchesPlan(job: { title: string; descriptionText?: string | 
  */
 const GENERIC_TITLE_TOKENS = new Set([
   'engineer', 'engineering', 'software', 'developer', 'senior', 'staff', 'lead',
-  'principal', 'junior', 'mid', 'level', 'ii', 'iii', 'iv',
+  'principal', 'junior', 'mid', 'level', 'ii', 'iii', 'iv', 'vp', 'manager',
+  'director', 'chief', 'cto', 'cio', 'head', 'founding', 'application',
 ]);

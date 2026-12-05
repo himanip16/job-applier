@@ -41,9 +41,9 @@ export function registerApplicationRoutes(app: FastifyInstance, requireProfile: 
     });
 
     // Already submitted - cannot re-apply
-    if (existing && existing.status === 'SUBMITTED') {
+    if (existing && (existing.status === 'SUBMITTED' || existing.submittedAt || existing.reconciliationRequired)) {
       return reply.code(409).send({
-        error: 'You already applied to this job.',
+        error: 'This application is running, submitted, or needs its submission outcome checked.',
         applicationId: existing.id,
         submittedAt: existing.submittedAt,
       });
@@ -119,7 +119,7 @@ export function registerApplicationRoutes(app: FastifyInstance, requireProfile: 
     return {
       application,
       atWall,
-      handoff: application.status === 'NEEDS_HUMAN' ? handoffKind(application, atWall) : null,
+      handoff: application.reconciliationRequired ? 'UNCONFIRMED' : application.status === 'NEEDS_HUMAN' ? handoffKind(application, atWall) : null,
       tabOpen: tabLeftOpen(application.id),
     };
   });
@@ -130,10 +130,10 @@ export function registerApplicationRoutes(app: FastifyInstance, requireProfile: 
     if (!(await ownedApplication(profile.id, req.params.id))) return reply.code(404).send(NOT_YOURS);
     // Re-queueing a submitted application applies to the same job twice.
     const requeued = await prisma.application.updateMany({
-      where: { id: req.params.id, status: { not: 'SUBMITTED' } },
+      where: { id: req.params.id, status: { in: ['QUEUED', 'FAILED', 'CANCELLED', 'NEEDS_INPUT', 'NEEDS_HUMAN'] }, reconciliationRequired: false },
       data: { status: 'QUEUED', blockedReason: null },
     });
-    if (requeued.count === 0) return reply.code(409).send({ error: 'You already applied to this job.' });
+    if (requeued.count === 0) return reply.code(409).send({ error: 'This application is running, submitted, or needs its submission outcome checked.' });
     // Unanswered questions belong to the run that died; the new one re-reads
     // the form and asks again. Answered ones are kept and reused.
     await prisma.pendingQuestion.deleteMany({ where: { applicationId: req.params.id, answeredAt: null } });
@@ -259,6 +259,8 @@ export function registerApplicationRoutes(app: FastifyInstance, requireProfile: 
       // nobody else will pick these answers up, so they go back in the queue.
       return { resumed: 'elsewhere' };
     }
+    const application = await prisma.application.findUnique({ where: { id: applicationId } });
+    if (application?.reconciliationRequired) return { resumed: 'waiting' };
     const open = await prisma.pendingQuestion.count({ where: { applicationId, answeredAt: null } });
     if (open > 0) return { resumed: 'waiting' };
     await prisma.application.update({
@@ -275,12 +277,13 @@ export function registerApplicationRoutes(app: FastifyInstance, requireProfile: 
     if (!profile) return;
     if (!(await ownedApplication(profile.id, req.params.id))) return reply.code(404).send(NOT_YOURS);
     const { submitted } = z.object({ submitted: z.boolean() }).parse(req.body);
-    await prisma.application.update({
-      where: { id: req.params.id },
+    const reconciled = await prisma.application.updateMany({
+      where: { id: req.params.id, status: 'NEEDS_HUMAN' },
       data: submitted
         ? { status: 'SUBMITTED', submittedAt: new Date(), confirmation: 'You confirmed it went through.', blockedReason: null }
-        : { status: 'FAILED', blockedReason: 'Not submitted - you checked. Resume to fill it in again.' },
+        : { status: 'FAILED', reconciliationRequired: false, blockedReason: 'Not submitted - you checked. Resume to fill it in again.' },
     });
+    if (!reconciled.count) return reply.code(409).send({ error: 'Only an application awaiting reconciliation can be resolved.' });
     await syncLead(req.params.id);
     return { ok: true };
   });

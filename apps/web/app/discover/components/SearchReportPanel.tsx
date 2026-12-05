@@ -96,7 +96,19 @@ export function SearchReportPanel({ report, onClose }: { report: SearchReport; o
                     : b.openings === 0
                       ? 'No openings'
                       : 'Nothing new';
-              const detail = b.error ?? (dryRun ? '' : [plural(b.openings, 'opening') + ' read', ...(b.warnings ?? [])].join(' · '));
+              // Build detail line with rejection breakdown
+              let detail = b.error ?? (dryRun ? '' : plural(b.openings, 'opening') + ' read');
+              if (!dryRun && !b.error && b.rejections && Object.keys(b.rejections).length > 0) {
+                const rejectionParts = Object.entries(b.rejections)
+                  .map(([reason, count]) => `${count} ${reason}`)
+                  .join(', ');
+                detail = `${detail}: ${rejectionParts}`;
+              } else if (!dryRun && !b.error) {
+                const warnings = b.warnings ?? [];
+                if (warnings.length > 0) {
+                  detail = [detail, ...warnings].join(' · ');
+                }
+              }
               return (
                 <div key={`${b.ats}:${b.slug}`} className={styles.row}>
                   <span className={`${styles.dot} ${tone ? styles[`dot${tone}`] : ''}`} aria-hidden="true" />

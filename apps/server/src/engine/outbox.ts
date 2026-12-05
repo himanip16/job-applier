@@ -1,3 +1,4 @@
+import type { FormField, ResolvedAnswer } from '@ja/shared';
 import { prisma, type Prisma } from '../lib/db.js';
 
 /**
@@ -168,6 +169,7 @@ export interface OutboxPayloads {
     timestamp: string;
   };
   'application.submitted': {
+    learned?: { fields: FormField[]; answers: [string, ResolvedAnswer][]; companyKey: string };
     applicationId: string;
     profileId: string;
     jobId: string;
@@ -488,6 +490,18 @@ async function deliverEvent(event: {
   entityId: string;
   entityType: string;
 }): Promise<void> {
+  // Bookkeeping has its own durable retry lifecycle. It must never re-run
+  // the browser submission, and must finish before the event is delivered.
+  if (event.eventType === 'application.submitted') {
+    const payload = event.payload as OutboxPayloads['application.submitted'];
+    const { markLeadApplied } = await import('./leadSync.js');
+    await markLeadApplied(payload.applicationId);
+    if (payload.learned) {
+      const { persistLearnedAnswers } = await import('./answerPersister.js');
+      await persistLearnedAnswers(payload.applicationId, payload.profileId,
+        payload.learned.fields, new Map(payload.learned.answers), payload.learned.companyKey);
+    }
+  }
   // Check if this event has already been processed (idempotency)
   if (isEventProcessed(event.id)) {
     console.log(`[Outbox] Event ${event.id} already processed, skipping`);

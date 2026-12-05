@@ -226,12 +226,12 @@ export async function checkDuplicateApplication(
 export async function scheduleRetry(applicationId: string, error: string): Promise<void> {
   const app = await prisma.application.findUnique({
     where: { id: applicationId },
-    select: { retryCount: true, status: true },
+    select: { retryCount: true, status: true, reconciliationRequired: true },
   });
 
   // Never retry anything that may already have been sent.
   const MAY_HAVE_SUBMITTED = new Set(['SUBMITTED', 'SUBMITTING', 'NEEDS_HUMAN']);
-  if (!app || MAY_HAVE_SUBMITTED.has(app.status)) {
+  if (!app || app.reconciliationRequired || MAY_HAVE_SUBMITTED.has(app.status)) {
     return;
   }
 

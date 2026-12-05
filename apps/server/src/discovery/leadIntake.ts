@@ -34,10 +34,27 @@ export const emptyTally = (): IntakeTally => ({
   saved: 0,
   relevant: 0,
   unknownLocation: 0,
-  rejected: { tooOld: 0, wrongDomain: 0, tooSenior: 0, tooJunior: 0, otherCountry: 0, offPlan: 0, alreadySeen: 0 },
-  examples: { tooOld: [], wrongDomain: [], tooSenior: [], tooJunior: [], otherCountry: [], offPlan: [], alreadySeen: [] },
+  rejected: { tooOld: 0, wrongDomain: 0, tooSenior: 0, tooJunior: 0, otherCountry: 0, offPlan: 0, alreadySeen: 0, scoreBelow40: 0, queueFull: 0 },
+  examples: { tooOld: [], wrongDomain: [], tooSenior: [], tooJunior: [], otherCountry: [], offPlan: [], alreadySeen: [], scoreBelow40: [], queueFull: [] },
   errors: [],
   fresh: [],
+});
+
+/** Rejection reasons tracked per company for reporting. */
+export interface CompanyRejectionBreakdown {
+  companyId: string;
+  companyName: string;
+  /** Count of rejections per reason. */
+  rejected: Record<Rejection, number>;
+  /** Example titles per rejection reason (up to 10). */
+  examples: Record<Rejection, string[]>;
+}
+
+export const emptyCompanyRejectionBreakdown = (companyId: string, companyName: string): CompanyRejectionBreakdown => ({
+  companyId,
+  companyName,
+  rejected: { tooOld: 0, wrongDomain: 0, tooSenior: 0, tooJunior: 0, otherCountry: 0, offPlan: 0, alreadySeen: 0, scoreBelow40: 0, queueFull: 0 },
+  examples: { tooOld: [], wrongDomain: [], tooSenior: [], tooJunior: [], otherCountry: [], offPlan: [], alreadySeen: [], scoreBelow40: [], queueFull: [] },
 });
 
 /**
@@ -156,25 +173,84 @@ export async function admitRanked(
   intake: Intake,
   batches: Array<{ company: { id: string; name: string }; jobs: DiscoveredJob[] }>,
   tally: IntakeTally,
-): Promise<Map<string, number>> {
+  trackCompanyRejections?: boolean,
+): Promise<{ kept: Map<string, number>; companyRejections?: Map<string, CompanyRejectionBreakdown> }> {
   const waiting = await prisma.jobLead.count({ where: { profileId: intake.profileId, status: 'NEW' } });
   const capacity = Math.max(0, 100 - waiting);
-  const candidates = batches.flatMap(({ company, jobs }) => jobs.map(job => ({ company, job })))
-    .filter(({ job }) => {
-      const rejection = screen(job, intake.rules);
-      if (rejection) { tally.rejected[rejection]++; noteExample(tally.examples[rejection], job.title); return false; }
-      const known = intake.known.has(postingUrlKey(job.url)) || intake.decidedJobs.has(postingUrlKey(job.url)) || (job.catalogId && intake.knownPostings.has(job.catalogId));
-      if (known) { tally.rejected.alreadySeen++; return false; }
-      return true;
-    })
-    .map(item => ({ ...item, score: scoreLexically(item.job, intake.scoring).unreadScore }))
-    .filter(item => item.score >= 40)
-    .sort((a, b) => b.score - a.score || a.job.url.localeCompare(b.job.url));
+
+  // Initialize company rejection tracking if requested
+  const companyRejections = trackCompanyRejections ? new Map<string, CompanyRejectionBreakdown>() : undefined;
+  if (trackCompanyRejections) {
+    for (const { company } of batches) {
+      companyRejections!.set(company.id, emptyCompanyRejectionBreakdown(company.id, company.name));
+    }
+  }
+
+  const scored = batches.flatMap(({ company, jobs }) => jobs.map(job => ({ company, job })))
+    .map(item => ({ ...item, score: scoreLexically(item.job, intake.scoring).unreadScore }));
+
+  const candidates: Array<{ company: { id: string; name: string }; job: DiscoveredJob; score: number }> = [];
+  const rejected: Array<{ company: { id: string; name: string }; job: DiscoveredJob; reason: Rejection }> = [];
+
+  for (const item of scored) {
+    const rejection = screen(item.job, intake.rules);
+    if (rejection) {
+      tally.rejected[rejection]++;
+      noteExample(tally.examples[rejection], item.job.title);
+      if (trackCompanyRejections) {
+        const breakdown = companyRejections!.get(item.company.id)!;
+        breakdown.rejected[rejection]++;
+        noteExample(breakdown.examples[rejection], item.job.title);
+      }
+      rejected.push({ company: item.company, job: item.job, reason: rejection });
+      continue;
+    }
+    const known = intake.known.has(postingUrlKey(item.job.url)) || intake.decidedJobs.has(postingUrlKey(item.job.url)) || (item.job.catalogId && intake.knownPostings.has(item.job.catalogId));
+    if (known) {
+      tally.rejected.alreadySeen++;
+      if (trackCompanyRejections) {
+        const breakdown = companyRejections!.get(item.company.id)!;
+        breakdown.rejected.alreadySeen++;
+        noteExample(breakdown.examples.alreadySeen, item.job.title);
+      }
+      rejected.push({ company: item.company, job: item.job, reason: 'alreadySeen' });
+      continue;
+    }
+    if (item.score < 40) {
+      tally.rejected.scoreBelow40++;
+      if (trackCompanyRejections) {
+        const breakdown = companyRejections!.get(item.company.id)!;
+        breakdown.rejected.scoreBelow40++;
+        noteExample(breakdown.examples.scoreBelow40, item.job.title);
+      }
+      rejected.push({ company: item.company, job: item.job, reason: 'scoreBelow40' });
+      continue;
+    }
+    candidates.push(item);
+  }
+
+  // Sort candidates by score
+  candidates.sort((a, b) => b.score - a.score || a.job.url.localeCompare(b.job.url));
+
+  // Track queue full rejections
+  if (candidates.length > capacity) {
+    const overflow = candidates.slice(capacity);
+    for (const item of overflow) {
+      tally.rejected.queueFull++;
+      if (trackCompanyRejections) {
+        const breakdown = companyRejections!.get(item.company.id)!;
+        breakdown.rejected.queueFull++;
+        noteExample(breakdown.examples.queueFull, item.job.title);
+      }
+    }
+  }
+
   const kept = new Map<string, number>();
   for (const { company, job } of candidates.slice(0, capacity)) {
     kept.set(company.id, (kept.get(company.id) ?? 0) + await admit(intake, company, [job], tally));
   }
-  return kept;
+
+  return { kept, companyRejections };
 }
 
 /**

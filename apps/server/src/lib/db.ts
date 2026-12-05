@@ -1,5 +1,6 @@
 import './env.js';
 import { PrismaClient } from '../../../../generated/prisma/index.js';
+import { applicationTransitions } from './applicationTransitions.js';
 import { catalogLeadView } from './catalogLeadView.js';
 
 /**
@@ -32,6 +33,6 @@ const client = process.env.VITEST
   ? new PrismaClient({ datasources: { db: { url: testDatabaseUrl() } } })
   : new PrismaClient();
 
-export const prisma = client.$extends(catalogLeadView);
+export const prisma = client.$extends(catalogLeadView).$extends(applicationTransitions);
 
 export * from '../../../../generated/prisma/index.js';

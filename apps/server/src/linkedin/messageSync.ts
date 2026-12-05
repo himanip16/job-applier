@@ -46,7 +46,7 @@ export async function syncMessages(profileId: string): Promise<{
 
   let page: Awaited<ReturnType<typeof linkedInPage>> | null = null;
   try {
-    page = await linkedInPage();
+    page = await linkedInPage(profileId);
     await openLinkedIn(page, 'https://www.linkedin.com/messaging/');
 
     await readConversations(page, {

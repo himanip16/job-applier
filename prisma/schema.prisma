@@ -91,6 +91,8 @@ enum WorkMode {
 }
 
 model Profile {
+  automationSchedule AutomationSchedule?
+  automationRuns AutomationRun[]
   id          String  @id @default(cuid())
   /// Null only for the single profile that predates sign-in; the adopt script
   /// attaches it to a user on first run.
@@ -305,6 +307,13 @@ model Job {
 }
 
 model Application {
+  executionRequested Boolean @default(false)
+  executionOwner String?
+  tailorRequested Boolean @default(false)
+  automationRunId String?
+  automationRun AutomationRun? @relation(fields: [automationRunId], references: [id], onDelete: SetNull)
+  commands ApplicationCommand[]
+  browserSessionId String?
   id        String  @id @default(cuid())
   profileId String
   profile   Profile @relation(fields: [profileId], references: [id], onDelete: Cascade)
@@ -329,6 +338,8 @@ model Application {
   resumeFileId     String?
 
   requiresReview Boolean   @default(true)
+  /// Submit may have reached the employer; only reconciliation can permit a retry.
+  reconciliationRequired Boolean @default(false)
   submittedAt    DateTime?
   confirmation   String?   @db.Text
 

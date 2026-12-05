@@ -34,3 +34,6 @@
 @import "./styles/misc.css";
 @import "./styles/pages/discover.css";
 @import "./styles/pages/outreach.css";
+@import "./styles/pages/digest.css";
+@import "./styles/pages/watchlist.css";
+@import "./styles/pages/home.css";

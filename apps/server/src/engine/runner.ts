@@ -62,7 +62,7 @@ export async function runApplication(applicationId: string): Promise<void> {
     }
 
     await closeLeftOpen(applicationId);
-    page = await newPage();
+    page = await newPage(app.profileId);
 
     // ---- 1. Reach the form --------------------------------------------------
     // A LinkedIn posting that is not Easy Apply hands off to the company's own
@@ -153,6 +153,14 @@ export async function runApplication(applicationId: string): Promise<void> {
       closePage = !err.keepPage;
       return;
     }
+    const current = await prisma.application.findUniqueOrThrow({ where: { id: applicationId } });
+    if (current.status === 'SUBMITTED') return;
+    if (current.reconciliationRequired || current.status === 'SUBMITTING') {
+      await setStatus(applicationId, 'NEEDS_HUMAN',
+        'Submit may have gone through. Check the employer site and record the outcome before retrying.',
+        { handoff: 'UNCONFIRMED' });
+      return;
+    }
     // A failure on a posting that has since closed is not worth keeping.
     if (err instanceof PostingGoneError || (await postingGone(page, app.job.url).catch(() => false))) {
       await removeDeadPosting(applicationId);
@@ -161,7 +169,7 @@ export async function runApplication(applicationId: string): Promise<void> {
     }
     const message = explainFailure(err, page);
     await prisma.application.update({
-      where: { id: applicationId },
+      where: { id: applicationId, reconciliationRequired: false },
       data: { status: 'FAILED', blockedReason: message, attempts: { increment: 1 } },
     });
     await bus.emitEvent(applicationId, 'ERROR', message, { stack: (err as Error).stack });

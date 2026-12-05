@@ -222,7 +222,7 @@ export function registerOutreachItemRoutes(app: FastifyInstance) {
 
     let page: Page | null = null;
     try {
-      page = await linkedInPage();
+      page = await linkedInPage(profile.id);
       await sendOutreach(page, {
         profileUrl: item.contact.profileUrl,
         channel: item.channel,

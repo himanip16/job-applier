@@ -1,7 +1,7 @@
 import type { Page } from 'playwright';
 import { prisma } from '../lib/db.js';
 import { bus } from '../lib/events.js';
-import { secret } from '../lib/secrets.js';
+import { applicationSecret } from '../lib/secrets.js';
 import { clearEmailVerification } from '../browser/emailCode.js';
 import type { Blocker } from '../browser/blockers.js';
 
@@ -12,7 +12,7 @@ import type { Blocker } from '../browser/blockers.js';
  */
 export async function enterEmailedCode(applicationId: string, page: Page, blocker: Blocker): Promise<boolean> {
   if (blocker.kind !== 'EMAIL_VERIFICATION') return false;
-  const appPassword = secret('EMAIL_APP_PASSWORD');
+  const appPassword = (await applicationSecret(applicationId, 'EMAIL_APP_PASSWORD'));
   if (!appPassword) {
     // Said out loud: a silent fall-through read as the code reader failing.
     await bus.emitEvent(

@@ -13,7 +13,7 @@ import { sendOutreach } from '../linkedin/send.js';
 import type { RequireProfile } from './types.js';
 
 // Store the active sign-in page for cleanup
-let signInPage: Page | null = null;
+const signInPages = new Map<string, Page>();
 
 /**
  * Register outreach and LinkedIn sync routes.
@@ -60,12 +60,14 @@ export function registerOutreachRoutes(app: FastifyInstance, requireProfile: Req
     const profile = await requireProfile(req, reply);
     if (!profile) return;
     
+    let signInPage = signInPages.get(profile.id);
     try {
       // Clean up any existing sign-in page
       if (signInPage && !signInPage.isClosed()) {
         await signInPage.close();
       }
-      signInPage = null;
+      signInPages.delete(profile.id);
+      signInPage = undefined;
 
       // Update status to WAITING_FOR_SIGN_IN
       await prisma.profile.update({
@@ -75,8 +77,9 @@ export function registerOutreachRoutes(app: FastifyInstance, requireProfile: Req
 
       // Launch browser and navigate to LinkedIn (without session check for manual sign-in)
       const { getContext } = await import('../browser/session.js');
-      const ctx = await getContext();
+      const ctx = await getContext(profile.id);
       signInPage = await ctx.newPage();
+      signInPages.set(profile.id, signInPage);
       await signInPage.goto('https://www.linkedin.com/mynetwork/invite-connect/connections/', { waitUntil: 'domcontentloaded', timeout: 45_000 });
 
       // Check if already logged in
@@ -88,7 +91,8 @@ export function registerOutreachRoutes(app: FastifyInstance, requireProfile: Req
           data: { linkedinConnectionStatus: 'CONNECTED' },
         });
         await signInPage.close();
-        signInPage = null;
+        signInPages.delete(profile.id);
+      signInPage = undefined;
         return reply.send({ status: 'CONNECTED', message: 'Already logged in to LinkedIn' });
       }
 
@@ -104,7 +108,8 @@ export function registerOutreachRoutes(app: FastifyInstance, requireProfile: Req
       if (signInPage && !signInPage.isClosed()) {
         await signInPage.close();
       }
-      signInPage = null;
+      signInPages.delete(profile.id);
+      signInPage = undefined;
       return reply.code(500).send({ error: 'Failed to open LinkedIn', details: error });
     }
   });
@@ -121,6 +126,7 @@ export function registerOutreachRoutes(app: FastifyInstance, requireProfile: Req
       return reply.code(404).send({ error: 'Profile not found' });
     }
 
+    let signInPage = signInPages.get(profile.id);
     // If status is WAITING_FOR_SIGN_IN, check if user has completed sign-in
     if (profileData.linkedinConnectionStatus === 'WAITING_FOR_SIGN_IN') {
       try {
@@ -134,13 +140,14 @@ export function registerOutreachRoutes(app: FastifyInstance, requireProfile: Req
               data: { linkedinConnectionStatus: 'CONNECTED' },
             });
             await signInPage.close();
-            signInPage = null;
+            signInPages.delete(profile.id);
+      signInPage = undefined;
             return reply.send({ status: 'CONNECTED' });
           }
         } else {
           // Sign-in page is closed - user either finished or abandoned
           // Fall back to cookie check to determine final status
-          const hasSession = await hasLinkedInSession();
+          const hasSession = await hasLinkedInSession(profile.id);
           if (hasSession) {
             await prisma.profile.update({
               where: { id: profile.id },
@@ -502,7 +509,7 @@ export function registerOutreachRoutes(app: FastifyInstance, requireProfile: Req
 
     let page: Page | null = null;
     try {
-      page = await linkedInPage();
+      page = await linkedInPage(profile.id);
       await sendOutreach(page, {
         profileUrl: item.contact.profileUrl,
         channel: item.channel,

@@ -95,7 +95,7 @@ export const linkedinAdapter: AtsAdapter = {
   },
 
   async openApplicationForm(page, url) {
-    if (!(await hasLinkedInSession())) throw new NeedsHumanError(SIGN_IN, 'LOGIN_REQUIRED');
+    if (!(await page.context().cookies('https://www.linkedin.com')).some((cookie) => cookie.name === 'li_at' && Boolean(cookie.value))) throw new NeedsHumanError(SIGN_IN, 'LOGIN_REQUIRED');
     try {
       await openLinkedIn(page, url);
     } catch (err) {

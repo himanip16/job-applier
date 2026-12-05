@@ -2,7 +2,7 @@ import type { Page } from 'playwright';
 import { prisma } from '../lib/db.js';
 import { bus } from '../lib/events.js';
 import { detectBlockers, type Blocker } from '../browser/blockers.js';
-import { secret } from '../lib/secrets.js';
+import { applicationSecret } from '../lib/secrets.js';
 import { signInOrRegister } from '../browser/accountWall.js';
 import { nationalNumber } from './resolver.js';
 import { onAppleSignIn, signInWithAppleId } from '../browser/appleId.js';
@@ -35,7 +35,7 @@ export async function signInWithSavedAccount(
   blocker: Blocker,
 ): Promise<boolean> {
   if (!isAccountWall(blocker)) return false;
-  const password = secret('JOB_SITE_PASSWORD');
+  const password = (await applicationSecret(applicationId, 'JOB_SITE_PASSWORD'));
   if (!password) return false;
   const app = await prisma.application.findUnique({
     where: { id: applicationId },
@@ -87,9 +87,9 @@ export async function signInWithSavedAccount(
  */
 export async function signInWithSavedAppleId(applicationId: string, page: Page, blocker: Blocker): Promise<boolean> {
   if (blocker.kind !== 'LOGIN_REQUIRED' || !onAppleSignIn(page)) return false;
-  const password = secret('APPLE_ID_PASSWORD');
+  const password = (await applicationSecret(applicationId, 'APPLE_ID_PASSWORD'));
   if (!password) return false;
-  let appleId = secret('APPLE_ID');
+  let appleId = (await applicationSecret(applicationId, 'APPLE_ID'));
   if (!appleId) {
     const app = await prisma.application.findUnique({
       where: { id: applicationId },
@@ -121,8 +121,8 @@ export async function signInWithSavedAppleId(applicationId: string, page: Page, 
  * native account creation (handled by the standard account wall handler).
  */
 export async function signInWithSavedMicrosoftAccount(applicationId: string, page: Page): Promise<boolean> {
-  const password = secret('MICROSOFT_ACCOUNT_PASSWORD');
-  let email = secret('MICROSOFT_ACCOUNT');
+  const password = (await applicationSecret(applicationId, 'MICROSOFT_ACCOUNT_PASSWORD'));
+  let email = (await applicationSecret(applicationId, 'MICROSOFT_ACCOUNT'));
   if (!email) {
     const app = await prisma.application.findUnique({
       where: { id: applicationId },

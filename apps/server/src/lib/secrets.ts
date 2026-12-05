@@ -106,6 +106,29 @@ export const NAMED_API_KEY_ACTIVE_KEYS = {
   gemini: 'GEMINI_API_KEY_ACTIVE',
 } as const;
 
+export const PERSONAL_SETTINGS = new Set<string>([
+  'JOB_SITE_PASSWORD', 'EMAIL_APP_PASSWORD', 'APPLE_ID', 'APPLE_ID_PASSWORD',
+  'MICROSOFT_ACCOUNT', 'MICROSOFT_ACCOUNT_PASSWORD',
+]);
+
+function storageKey(key: string, profileId?: string): string {
+  if (!PERSONAL_SETTINGS.has(key)) return key;
+  if (!profileId) throw new Error('A profile is required for personal credentials.');
+  return `profile:${profileId}:${key}`;
+}
+
+/** Personal credentials never fall back to another profile, global settings, or .env. */
+export async function profileSecret(profileId: string, key: string): Promise<string> {
+  if (!PERSONAL_SETTINGS.has(key)) throw new Error('Not a personal credential');
+  const row = await prisma.setting.findUnique({ where: { key: storageKey(key, profileId) } });
+  return row?.value ?? '';
+}
+
+export async function applicationSecret(applicationId: string, key: string): Promise<string> {
+  const app = await prisma.application.findUnique({ where: { id: applicationId }, select: { profileId: true } });
+  return app ? profileSecret(app.profileId, key) : '';
+}
+
 const cache = new Map<string, string>();
 let loaded = false;
 
@@ -320,6 +343,7 @@ function activeNamedApiKeyValueForKey(key: string): string | undefined {
 }
 
 export function secret(key: string, ...envFallbacks: string[]): string {
+  if (PERSONAL_SETTINGS.has(key)) return '';
   const activeNamed = activeNamedApiKeyValueForKey(key);
   if (activeNamed) return activeNamed;
   const stored = cache.get(key);
@@ -333,6 +357,7 @@ export function secret(key: string, ...envFallbacks: string[]): string {
 
 /** Where a value is coming from, so the UI can say so rather than guess. */
 export function secretOrigin(key: string, ...envFallbacks: string[]): 'saved' | 'env' | 'unset' {
+  if (PERSONAL_SETTINGS.has(key)) return 'unset';
   if (key === 'ANTHROPIC_API_KEY' && readNamedApiKeys('anthropic').length) return 'saved';
   if (key === 'GEMINI_API_KEY' && readNamedApiKeys('gemini').length) return 'saved';
   if (cache.get(key)) return 'saved';
@@ -340,9 +365,10 @@ export function secretOrigin(key: string, ...envFallbacks: string[]): 'saved' | 
   return 'unset';
 }
 
-export async function setSetting(key: string, value: string): Promise<void> {
+export async function setSetting(key: string, value: string, profileId?: string): Promise<void> {
   const trimmed = value.trim();
-  if (!trimmed) return clearSetting(key);
+  if (!trimmed) return clearSetting(key, profileId);
+  key = storageKey(key, profileId);
   await prisma.$transaction(async (tx) => {
     await tx.setting.upsert({
       where: { key },
@@ -361,7 +387,8 @@ export async function setSetting(key: string, value: string): Promise<void> {
  * key you typed into the UI should not also disable one that was already in
  * .env, and the settings page says which is in force.
  */
-export async function clearSetting(key: string): Promise<void> {
+export async function clearSetting(key: string, profileId?: string): Promise<void> {
+  key = storageKey(key, profileId);
   await prisma.$transaction(async (tx) => {
     await tx.setting.deleteMany({ where: { key } });
   });

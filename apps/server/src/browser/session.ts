@@ -3,38 +3,43 @@ import path from 'node:path';
 import { chromium, type BrowserContext, type Page } from 'playwright';
 import { config, artifactsDir } from '../lib/config.js';
 
-/**
- * One persistent Chromium profile, reused across every run.
- *
- * This is deliberate, not laziness. A throwaway headless context is the single
- * strongest bot signal there is: no history, no cookies, no prior interaction,
- * and an automation-flagged user agent. A long-lived profile that has actually
- * been driven by a human accumulates the reputation that invisible reCAPTCHA
- * and similar score-based challenges are measuring, which is the difference
- * between a form that submits silently and one that throws up a challenge.
- */
-let ctx: BrowserContext | null = null;
+// Persistent cookies belong to a profile. Unauthenticated crawlers use a
+// separate public context; the old shared directory is never adopted.
+const contexts = new Map<string, BrowserContext>();
+const launching = new Map<string, Promise<BrowserContext>>();
 
-/**
- * The live context, without creating one.
- *
- * For callers that want to look at the page a run is parked on rather than
- * start a browser — the tests that stand in for a human clicking "Sign In".
- */
-export function getContextSync(): BrowserContext | null {
-  return ctx;
+export function getContextSync(profileId?: string): BrowserContext | null {
+  return contexts.get(contextKey(profileId)) ?? null;
 }
 
-export async function getContext(): Promise<BrowserContext> {
-  if (ctx) return ctx;
-  await fs.mkdir(config.browserProfileDir, { recursive: true });
+function contextKey(profileId?: string): string {
+  if (profileId === undefined) return 'public';
+  if (!profileId || !/^[a-zA-Z0-9_-]+$/.test(profileId)) throw new Error('Invalid browser profile ID');
+  return `profile-${profileId}`;
+}
+
+export async function getContext(profileId?: string): Promise<BrowserContext> {
+  const key = contextKey(profileId);
+  const existing = contexts.get(key);
+  if (existing) return existing;
+  const pending = launching.get(key);
+  if (pending) return pending;
+  const promise = createContext(key).finally(() => launching.delete(key));
+  launching.set(key, promise);
+  return promise;
+}
+
+async function createContext(key: string): Promise<BrowserContext> {
+  const directory = path.join(config.browserProfileDir, key);
+  await fs.mkdir(directory, { recursive: true });
+  let ctx: BrowserContext;
   // If a previous context died (crash, someone closed the window, the machine
   // slept), the cached handle would otherwise be handed out forever and every
   // run would fail with "browser has been closed".
 
 
   try {
-    ctx = await launch();
+    ctx = await launch(directory);
   } catch (err) {
     const msg = (err as Error).message;
     if (/Executable doesn't exist|playwright install/i.test(msg)) {
@@ -96,12 +101,13 @@ export async function getContext(): Promise<BrowserContext> {
 
   ctx.setDefaultTimeout(20_000);
   ctx.setDefaultNavigationTimeout(45_000);
-  ctx.once('close', () => { ctx = null; });
+  contexts.set(key, ctx);
+  ctx.once('close', () => { if (contexts.get(key) === ctx) contexts.delete(key); });
   return ctx;
 }
 
-function launch() {
-  return chromium.launchPersistentContext(config.browserProfileDir, {
+function launch(directory: string) {
+  return chromium.launchPersistentContext(directory, {
     headless: config.headless,
     ...(config.chromiumExecutablePath ? { executablePath: config.chromiumExecutablePath } : {}),
     viewport: { width: 1440, height: 900 },
@@ -118,13 +124,21 @@ function launch() {
   });
 }
 
-export async function closeContext(): Promise<void> {
-  await ctx?.close();
-  ctx = null;
+export async function closeContext(profileId?: string): Promise<void> {
+  if (profileId !== undefined) {
+    const key = contextKey(profileId);
+    const ctx = contexts.get(key) ?? await launching.get(key);
+    await ctx?.close();
+    contexts.delete(key);
+    return;
+  }
+  await Promise.allSettled([...launching.values()]);
+  await Promise.all([...contexts.values()].map((ctx) => ctx.close()));
+  contexts.clear();
 }
 
-export async function newPage(): Promise<Page> {
-  const c = await getContext();
+export async function newPage(profileId?: string): Promise<Page> {
+  const c = await getContext(profileId);
   const page = await c.newPage();
   // navigator.webdriver is true under automation. Not a magic cloak, but
   // removing the obvious tell costs nothing.

@@ -1,5 +1,5 @@
 import type { Page } from 'playwright';
-import { secret } from '../lib/secrets.js';
+import { applicationSecret } from '../lib/secrets.js';
 import type { Blocker } from '../browser/blockers.js';
 import { signInWithSavedAccount, signInWithSavedMicrosoftAccount } from './authHandlers.js';
 
@@ -15,8 +15,8 @@ export function signInToMicrosoftOnceSaved(
   stopped: AbortSignal,
 ): Promise<{ carryOn: boolean; note?: string }> {
   return new Promise((resolve) => {
-    const timer = setInterval(() => {
-      if (stopped.aborted || !secret('MICROSOFT_ACCOUNT_PASSWORD')) return;
+    const timer = setInterval(async () => {
+      if (stopped.aborted || !(await applicationSecret(applicationId, 'MICROSOFT_ACCOUNT_PASSWORD').catch(() => ''))) return;
       clearInterval(timer);
       void signInWithSavedMicrosoftAccount(applicationId, page).then((ok) => {
         if (ok && !stopped.aborted) resolve({ carryOn: true });
@@ -38,8 +38,8 @@ export function signInOnceSaved(
   stopped: AbortSignal,
 ): Promise<{ carryOn: boolean; note?: string }> {
   return new Promise((resolve) => {
-    const timer = setInterval(() => {
-      if (stopped.aborted || !secret('JOB_SITE_PASSWORD')) return;
+    const timer = setInterval(async () => {
+      if (stopped.aborted || !(await applicationSecret(applicationId, 'JOB_SITE_PASSWORD').catch(() => ''))) return;
       clearInterval(timer);
       void signInWithSavedAccount(applicationId, page, blocker).then((ok) => {
         if (ok && !stopped.aborted) resolve({ carryOn: true });
