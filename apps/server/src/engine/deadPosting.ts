@@ -33,11 +33,11 @@ export async function postingGone(page: Page | null, url: string): Promise<boole
 export async function removeDeadPosting(applicationId: string): Promise<void> {
   const app = await prisma.application.findUnique({
     where: { id: applicationId },
-    select: { profileId: true, jobId: true, job: { select: { url: true } } },
+    select: { status: true, reconciliationRequired: true, submittedAt: true, profileId: true, jobId: true, job: { select: { url: true } } },
   });
-  if (!app) return;
+  if (!app || app.status === 'SUBMITTED' || app.submittedAt || app.reconciliationRequired) return;
   await prisma.jobLead.deleteMany({ where: { profileId: app.profileId, url: app.job.url, status: { not: 'APPLIED' } } });
-  await prisma.application.delete({ where: { id: applicationId } });
+  await prisma.application.deleteMany({ where: { id: applicationId, status: { not: 'SUBMITTED' }, submittedAt: null, reconciliationRequired: false } });
   // An earlier submitted application to the same posting keeps its job.
   await prisma.job.deleteMany({ where: { id: app.jobId, applications: { none: {} } } });
   console.log(`[runner] removed ${app.job.url}: the posting no longer exists`);

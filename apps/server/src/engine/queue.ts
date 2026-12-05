@@ -1,243 +1,106 @@
 import { prisma } from '../lib/db.js';
-import { bus } from '../lib/events.js';
 import { runApplication } from './runner.js';
-import { markLeadProcessing, syncLead } from './leadSync.js';
-import { give, tryTake, whenSlotFrees } from './slots.js';
-import { tailorForApplication, wantedTailoring } from './tailorForApplication.js';
-import { scheduleRetry, getApplicationsReadyForRetry } from './applicationReliability.js';
-import { writeOutboxEvent, deliverOutboxEvents, cleanupOldOutboxEvents } from './outbox.js';
-import { bestEffort, BestEffortError, RecoverableError, ErrorSeverity } from '../lib/errorHandler.js';
-import { logger, createApplicationLogger } from '../lib/logger.js';
+import { syncLead } from './leadSync.js';
+import { give, tryTake, CONCURRENCY } from './slots.js';
+import { tailorForApplication } from './tailorForApplication.js';
+import { scheduleRetry } from './applicationReliability.js';
+import { logger } from '../lib/logger.js';
+import { assertWorker, workerId } from '../automation/workerLease.js';
+import { retryableFailure } from '../automation/policy.js';
 
-/**
- * A deliberately small in-process queue.
- *
- * Runs are long-lived and interactive - one can sit parked for an hour waiting
- * for you to answer a question - so the usual Redis/BullMQ shape buys nothing
- * here: there is no throughput problem to solve, and a job that blocks on human
- * input is a poor fit for a visibility-timeout model. Postgres holds the state,
- * this holds the concurrency limit, and there is one less service to run.
- *
- * Several forms fill at once, each in its own tab (RUN_CONCURRENCY, default
- * 5). See slots.ts for why a run waiting on you does not count against that.
- */
-const queued: string[] = [];
-/** Every run in flight, including ones parked on you. */
+// Postgres owns the queue. Memory only tracks browser work in the leased worker.
 const active = new Set<string>();
-/**
- * Runs that tailor the resume once they get a slot, not when they are queued.
- * A bulk apply queues everything at once; tailoring all of it up front would
- * spend minutes of model calls before the first form opened.
- */
-const tailorFirst = new Set<string>();
+const profiles = new Set<string>();
+let pumping = false;
 
-whenSlotFrees(() => pump());
+export async function enqueue(applicationId: string, opts: { tailor?: boolean } = {}): Promise<void> {
+  await prisma.application.updateMany({
+    where: { id: applicationId, status: 'QUEUED', reconciliationRequired: false, submittedAt: null, executionOwner: null },
+    data: { executionRequested: true, tailorRequested: opts.tailor ?? false },
+  });
+}
 
-/**
- * Process applications ready for retry.
- *
- * Periodically checks for applications whose nextRetryAt has passed and
- * re-queues them for processing.
- */
-setInterval(async () => {
+export function queuedRuns(): string[] { return []; }
+export function activeRuns(): string[] { return [...active]; }
+
+/** Called only by the dedicated worker. One active application per person. */
+export async function pumpQueue(): Promise<void> {
+  if (pumping || active.size >= CONCURRENCY) return;
+  pumping = true;
   try {
-    const readyForRetry = await getApplicationsReadyForRetry();
-    for (const id of readyForRetry) {
-      if (!active.has(id) && !queued.includes(id)) {
-        enqueue(id);
+    await assertWorker();
+    const candidates = await prisma.application.findMany({
+      where: { status: 'QUEUED', executionRequested: true, executionOwner: null,
+        reconciliationRequired: false, submittedAt: null, deadLettered: false,
+        profileId: { notIn: [...profiles] },
+        OR: [{ nextRetryAt: null }, { nextRetryAt: { lte: new Date() } }],
+      }, orderBy: { updatedAt: 'asc' }, take: 100,
+    });
+    for (const app of candidates) {
+      if (active.size >= CONCURRENCY) break;
+      if (profiles.has(app.profileId) || !tryTake(app.id)) continue;
+      const claim = await prisma.application.updateMany({
+        where: { id: app.id, status: 'QUEUED', executionOwner: null, executionRequested: true },
+        data: { executionOwner: workerId, nextRetryAt: null },
+      });
+      if (!claim.count) { give(app.id); continue; }
+      active.add(app.id);
+      profiles.add(app.profileId);
+      void execute(app).catch(error => logger.error({ error, applicationId: app.id }, 'Application execution failed'));
+    }
+  } finally { pumping = false; }
+}
+
+async function execute(app: { id: string; profileId: string; tailorRequested: boolean }) {
+  try {
+    if (app.tailorRequested) await tailorForApplication(app.id);
+    await assertWorker();
+    await runApplication(app.id);
+    // The runner records expected failures and may resolve normally.
+    const result = await prisma.application.findUnique({ where: { id: app.id } });
+    if (result?.status === 'FAILED' && !result.reconciliationRequired && retryableFailure(result.blockedReason ?? '')) {
+      await scheduleRetry(app.id, result.blockedReason ?? 'Transient failure');
+    }
+  } catch (error) {
+    const current = await prisma.application.findUnique({ where: { id: app.id } });
+    if (current && current.status !== 'SUBMITTED') {
+      if (current.reconciliationRequired || current.status === 'SUBMITTING') {
+        await prisma.application.updateMany({ where: { id: app.id, executionOwner: workerId },
+          data: { status: 'NEEDS_HUMAN', blockedReason: 'Submission may have completed. Confirm the outcome before retrying.' } });
+      } else {
+        await prisma.application.updateMany({ where: { id: app.id, executionOwner: workerId }, data: { status: 'FAILED', blockedReason: String(error) } });
+        if (retryableFailure(String(error))) await scheduleRetry(app.id, String(error));
       }
     }
-  } catch (err) {
-    logger.error({ err }, '[queue] Failed to process retry queue');
-  }
-}, 60 * 1000); // Check every minute
-
-/**
- * Process outbox events.
- *
- * Periodically delivers pending outbox events to ensure reliable event delivery.
- */
-setInterval(async () => {
-  try {
-    const { delivered, failed, deadLettered } = await deliverOutboxEvents();
-    if (delivered > 0 || failed > 0 || deadLettered > 0) {
-      logger.info({ delivered, failed, deadLettered }, '[outbox] Delivered events');
-    }
-  } catch (err) {
-    logger.error({ err }, '[outbox] Failed to deliver events');
-  }
-}, 30 * 1000); // Check every 30 seconds
-
-/**
- * Clean up old outbox events.
- *
- * Runs once per hour to remove delivered events older than 7 days.
- */
-setInterval(async () => {
-  try {
-    const deleted = await cleanupOldOutboxEvents(7);
-    if (deleted > 0) {
-      logger.info({ deleted }, '[outbox] Cleaned up old events');
-    }
-  } catch (err) {
-    logger.error({ err }, '[outbox] Failed to cleanup old events');
-  }
-}, 60 * 60 * 1000); // Run every hour
-
-export function enqueue(applicationId: string, opts: { tailor?: boolean } = {}): void {
-  if (active.has(applicationId) || queued.includes(applicationId)) return;
-  if (opts.tailor) tailorFirst.add(applicationId);
-  queued.push(applicationId);
-  void bestEffort(
-    () => markLeadProcessing(applicationId),
-    { operation: 'markLeadProcessing', entityId: applicationId },
-  );
-  pump();
-}
-
-/** Where each waiting run stands in line, 1 being next. */
-export function queuedRuns(): string[] {
-  return [...queued];
-}
-
-export function activeRuns(): string[] {
-  return [...active];
-}
-
-function pump(): void {
-  while (queued.length && tryTake(queued[0]!)) {
-    const id = queued.shift()!;
-    active.add(id);
-    const tailor = tailorFirst.delete(id);
-    void (async () => {
-      if (tailor) await tailorForApplication(id);
-      await runApplication(id);
-    })()
-      .catch(async (err: unknown) => {
-        const errorMessage = (err as Error).message;
-        await bestEffort(
-          () => bus.emitEvent(id, 'ERROR', `Run crashed: ${errorMessage}`),
-          { operation: 'emitEvent', entityId: id },
-        );
-
-        // Schedule retry for transient failures
-        await bestEffort(
-          () => scheduleRetry(id, errorMessage),
-          { operation: 'scheduleRetry', entityId: id },
-        );
-
-        // Write outbox event for failure
-        await bestEffort(async () => {
-          const app = await prisma.application.findUnique({
-            where: { id },
-            select: { profileId: true, jobId: true },
-          });
-          if (app) {
-            await writeOutboxEvent('application.failed', id, 'application', {
-              applicationId: id,
-              profileId: app.profileId,
-              jobId: app.jobId,
-              error: errorMessage,
-              timestamp: new Date().toISOString(),
-            });
-          }
-        }, { operation: 'writeOutboxEvent', entityId: id });
-      })
-      .finally(() => {
-        active.delete(id);
-        give(id);
-        // Submitted -> Applied, failed -> back to For you, waiting on you -> stays Processing.
-        void bestEffort(
-          () => syncLead(id),
-          { operation: 'syncLead', entityId: id },
-        );
-      });
+    logger.error({ error, applicationId: app.id }, 'Application failed');
+  } finally {
+    const result = await prisma.application.findUnique({ where: { id: app.id } });
+    await prisma.application.updateMany({ where: { id: app.id, executionOwner: workerId },
+      data: { executionOwner: null, executionRequested: result?.status === 'QUEUED' && !!result.nextRetryAt } });
+    active.delete(app.id);
+    profiles.delete(app.profileId);
+    give(app.id);
+    await syncLead(app.id).catch(error => logger.error({ error }, 'Lead reconciliation failed'));
   }
 }
 
-/**
- * On boot, anything left mid-flight from a previous process is unrecoverable -
- * its browser page and its parked promise died with the process. Put those
- * back in the queue rather than leaving them stuck in a status that will never
- * change.
- */
+/** Recovery belongs to the elected worker, never to an API startup. */
 export async function recoverInterruptedRuns(): Promise<number> {
-  // Waiting for you at a wall needs the browser page, and that died with the
-  // old process. Nothing is waiting any more, so say it stopped - unless a
-  // submit may have landed, which a person has to check.
-  const orphaned = await prisma.application.findMany({
-    where: { status: 'NEEDS_HUMAN', reconciliationRequired: false },
-    select: { id: true, blockedReason: true },
-  });
-  for (const app of orphaned) {
-    if (/Submit was pressed|mid-submit|may have gone through/i.test(app.blockedReason ?? '')) continue;
-    const interrupted = /Auto-apply was interrupted/i.test(app.blockedReason ?? '');
-    await prisma.application.update({
-      where: { id: app.id },
-      data: {
-        status: 'FAILED',
-        blockedReason: interrupted
-          ? 'Auto-apply was interrupted by a server restart. Review is back on; retry it if you still want it.'
-          : `Stopped by a server restart while it was waiting for you (${(app.blockedReason ?? 'in the browser').slice(0, 160)}). Retry it.`,
-      },
-    });
-    await syncLead(app.id);
+  await assertWorker();
+  const rows = await prisma.application.findMany({ where: { executionOwner: { not: null } } });
+  for (const app of rows) {
+    const uncertain = app.reconciliationRequired || app.status === 'SUBMITTING';
+    const terminal = ['SUBMITTED', 'CANCELLED', 'FAILED'].includes(app.status);
+    const blocked = ['NEEDS_INPUT', 'NEEDS_HUMAN', 'REVIEW'].includes(app.status);
+    await prisma.application.updateMany({ where: { id: app.id, executionOwner: app.executionOwner }, data: {
+      executionOwner: null, browserSessionId: null,
+      executionRequested: !terminal && !uncertain && !blocked,
+      ...(!terminal ? { status: uncertain || blocked ? 'NEEDS_HUMAN' as const : 'QUEUED' as const,
+        blockedReason: uncertain ? 'Worker stopped mid-submit. Confirm the outcome before retrying.'
+          : blocked ? 'Browser session ended after a worker restart. Resume this application to continue.' : 'Resuming after worker restart.' } : {}),
+    } });
   }
-
-  const stuck = await prisma.application.findMany({
-    // QUEUED too: the queue is in memory, so a run waiting its turn when the
-    // process died is as orphaned as one that was mid-fill.
-    where: { status: { in: ['QUEUED', 'PREPARING', 'FILLING', 'NEEDS_INPUT', 'REVIEW', 'SUBMITTING'] } },
-    select: { id: true, status: true, requiresReview: true },
-    // Back in line in the order they were queued.
-    orderBy: { updatedAt: 'asc' },
-  });
-  for (const app of stuck) {
-    // Autopilot never parks on questions: it set this aside and ended the run,
-    // so nothing died with the process. Answering still restarts it.
-    if (app.status === 'NEEDS_INPUT' && !app.requiresReview) continue;
-    // Still waiting its turn: it never opened a page, so starting it now is
-    // the same as starting it late. This is what keeps a bulk apply going
-    // through a restart instead of failing the whole backlog.
-    if (app.status === 'QUEUED') {
-      enqueue(app.id, { tailor: await wantedTailoring(app.id) });
-      continue;
-    }
-    // Auto-apply submits without asking, so a run it was part-way through never
-    // resumes unattended after a restart: review goes back on and it waits for
-    // you to start it again.
-    if (!app.requiresReview) {
-      await prisma.application.update({
-        where: { id: app.id },
-        data: {
-          status: app.status === 'SUBMITTING' ? 'NEEDS_HUMAN' : 'FAILED',
-          requiresReview: true,
-          blockedReason:
-            app.status === 'SUBMITTING'
-              ? 'The server restarted mid-submit. Check the job board before retrying - it may have gone through.'
-              : 'Auto-apply was interrupted by a server restart. Review is back on; retry it if you still want it.',
-        },
-      });
-      await prisma.pendingQuestion.deleteMany({ where: { applicationId: app.id, answeredAt: null } });
-      continue;
-    }
-    // SUBMITTING is the dangerous one: the click may have landed. Never retry
-    // it automatically - a duplicate application is worse than a stalled one.
-    const status = app.status === 'SUBMITTING' ? 'NEEDS_HUMAN' : 'QUEUED';
-    await prisma.application.update({
-      where: { id: app.id },
-      data: {
-        status,
-        blockedReason:
-          status === 'NEEDS_HUMAN'
-            ? 'The server restarted mid-submit. Check the job board before retrying - it may have gone through.'
-            : 'Restarted after a server restart.',
-      },
-    });
-    // Clear stale questions; they will be re-asked against the fresh page.
-    await prisma.pendingQuestion.deleteMany({ where: { applicationId: app.id, answeredAt: null } });
-    // Marking it QUEUED is not the same as queueing it.
-    if (status === 'QUEUED') enqueue(app.id);
-  }
-  return stuck.length;
+  await prisma.applicationCommand.updateMany({ where: { status: { in: ['PENDING', 'RUNNING'] } }, data: { status: 'FAILED', error: 'Worker restarted; command was not replayed.' } });
+  await prisma.automationRun.updateMany({ where: { status: 'RUNNING' }, data: { status: 'QUEUED', startedAt: null } });
+  return rows.length;
 }

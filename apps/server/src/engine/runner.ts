@@ -19,6 +19,7 @@ import { isLinkedInJob, resolveApplyUrl } from '../linkedin/jobs.js';
 import { handleOpenFailure, pauseForHuman, SetAsideError } from './humanGate.js';
 import { artifact, setStatus } from './runLog.js';
 import { walkApplication } from './wizard.js';
+import { SubmissionPersistenceError } from './applicationStatus.js';
 import { finishApplication } from './submission.js';
 import { abandon, release, questionsKey, reviewKey, blockerKey } from './waiters.js';
 import { watchLeftOpenTab } from './manualSubmit.js';
@@ -49,14 +50,21 @@ export async function runApplication(applicationId: string): Promise<void> {
     include: { job: true, profile: { include: { facts: true, resumes: true } } },
   });
 
+  if (app.status !== 'QUEUED' || app.reconciliationRequired || app.submittedAt) return;
+
   let adapter = adapterFor(app.job.url);
   let formUrl = app.job.url;
   let page: Page | null = null;
   let closePage = false;
   let edits: BrowserEdits | null = null;
 
+  // Claim before the error handler: losing a concurrent claim is not a run failure.
+  const claimed = await prisma.application.updateMany({
+    where: { id: applicationId, status: 'QUEUED', reconciliationRequired: false },
+    data: { status: 'PREPARING', blockedReason: `Using the ${adapter.id} adapter.` },
+  });
+  if (!claimed.count) return;
   try {
-    await setStatus(applicationId, 'PREPARING', `Using the ${adapter.id} adapter.`);
     for (const note of adapter.notes) {
       await bus.emitEvent(applicationId, 'LOG', `${adapter.id}: ${note}`);
     }
@@ -155,7 +163,8 @@ export async function runApplication(applicationId: string): Promise<void> {
     }
     const current = await prisma.application.findUniqueOrThrow({ where: { id: applicationId } });
     if (current.status === 'SUBMITTED') return;
-    if (current.reconciliationRequired || current.status === 'SUBMITTING') {
+    if (current.reconciliationRequired || current.status === 'SUBMITTING' || err instanceof SubmissionPersistenceError) {
+      await prisma.application.updateMany({ where: { id: applicationId, status: { not: 'SUBMITTED' } }, data: { reconciliationRequired: true } });
       await setStatus(applicationId, 'NEEDS_HUMAN',
         'Submit may have gone through. Check the employer site and record the outcome before retrying.',
         { handoff: 'UNCONFIRMED' });

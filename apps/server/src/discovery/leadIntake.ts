@@ -153,7 +153,7 @@ export async function admit(
         descriptionText: job.catalogId ? null : job.descriptionText,
         // Only the date the source gave; never a guess.
         postedAt: !job.catalogId && job.postedAt && !Number.isNaN(job.postedAt.getTime()) ? job.postedAt : null,
-        score: lex.unreadScore,
+        score: lex.score,
         scoreReasons: serialiseReasons(lex, null),
         scoredAt: new Date(),
         deepScored: false,
@@ -187,7 +187,7 @@ export async function admitRanked(
   }
 
   const scored = batches.flatMap(({ company, jobs }) => jobs.map(job => ({ company, job })))
-    .map(item => ({ ...item, score: scoreLexically(item.job, intake.scoring).unreadScore }));
+    .map(item => ({ ...item, score: scoreLexically(item.job, intake.scoring).score }));
 
   const candidates: Array<{ company: { id: string; name: string }; job: DiscoveredJob; score: number }> = [];
   const rejected: Array<{ company: { id: string; name: string }; job: DiscoveredJob; reason: Rejection }> = [];

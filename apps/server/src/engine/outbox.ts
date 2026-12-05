@@ -400,7 +400,9 @@ class LoggingAdapter implements DeliveryAdapter {
     // Idempotent: logging is naturally idempotent
     console.log(`[Outbox] ${event.eventType} for ${event.entityType}:${event.entityId}`, {
       eventId: event.id,
-      payload: event.payload,
+      payload: event.eventType === 'application.submitted'
+        ? { ...(event.payload as OutboxPayloads['application.submitted']), learned: undefined }
+        : event.payload,
     });
   }
 }

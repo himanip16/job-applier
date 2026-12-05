@@ -40,6 +40,19 @@
 .toolbar-note { font-size: var(--fs-sm); color: var(--muted); white-space: nowrap; }
 .toolbar-sep { flex: 1 1 auto; }
 
+/* Compact toolbar: single line with inline labels, no caption-over-control */
+.toolbar-compact {
+  display: flex; flex-wrap: wrap; align-items: center;
+  gap: 0.5rem 0.6rem;
+  padding: 0.5rem 0.7rem;
+  background: var(--panel-2); border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.toolbar-compact input, .toolbar-compact select {
+  padding: 0.35rem 0.55rem;
+  font-size: var(--fs-sm);
+}
+
 /* A segmented control: every option looks like an option, not just the chosen one. */
 .tabs {
   display: inline-flex; gap: 2px; padding: 3px;

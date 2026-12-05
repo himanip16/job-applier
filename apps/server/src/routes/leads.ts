@@ -25,6 +25,9 @@ import {
 } from '../engine/applicationReliability.js';
 import { validateApplicationEligibility } from '../engine/validation/index.js';
 import { writeOutboxEvent } from '../engine/outbox.js';
+import { companyDirectory } from '../discovery/topCompanies.js';
+import { leetcodeReports } from '../discovery/leetcode/store.js';
+import { formatLeads } from '../discovery/leadPresentation.js';
 
 /**
  * How many leads one "rescore selected" press may read.
@@ -193,54 +196,64 @@ export function registerLeadRoutes(app: FastifyInstance, requireProfile: Require
    * Used for auto-apply when jobs are selected across multiple pages.
    */
   app.post('/api/leads/by-ids', async (req, reply) => {
-    const profile = await requireProfile(req, reply);
-    if (!profile) return;
-    const { ids } = z
-      .object({ ids: z.array(z.string().min(1)).min(1).max(MAX_APPLY_BATCH) })
-      .parse(req.body ?? {});
+    try {
+      const profile = await requireProfile(req, reply);
+      if (!profile) return;
+      const { ids } = z
+        .object({ ids: z.array(z.string().min(1)).min(1).max(MAX_APPLY_BATCH) })
+        .parse(req.body ?? {});
 
-    const { companyDirectory } = await import('../discovery/topCompanies.js');
-    const { leetcodeReports } = await import('../discovery/leetcode/store.js');
-    const { formatLeads } = await import('../discovery/leadPresentation.js');
+      const leads = await prisma.jobLead.findMany({
+        where: { id: { in: ids }, profileId: profile.id },
+      });
+      req.log.info({ count: leads.length }, 'by-ids: leads loaded');
 
-    const leads = await prisma.jobLead.findMany({
-      where: { id: { in: ids }, profileId: profile.id },
-    });
+      const directory = companyDirectory();
+      req.log.info('by-ids: directory ok');
 
-    const directory = companyDirectory();
-    const reports = leetcodeReports();
-    const formattedLeads = formatLeads(leads as any, directory, reports);
+      const reports = leetcodeReports();
+      req.log.info('by-ids: reports ok');
 
-    // Merge the formatted leads with the original leads to get all fields
-    const fullLeads = leads.map((lead) => {
-      const formatted = formattedLeads.find((f) => f.id === lead.id);
-      return {
-        id: lead.id,
-        url: lead.url,
-        ats: lead.ats,
-        title: lead.title,
-        companyName: lead.companyName,
-        location: lead.location,
-        postedAt: lead.postedAt?.toISOString() ?? null,
-        discoveredAt: lead.discoveredAt.toISOString(),
-        remote: lead.remote,
-        descriptionText: lead.descriptionText,
-        score: lead.score,
-        deepScored: lead.deepScored,
-        scoreReasons: lead.scoreReasons,
-        status: lead.status,
-        applicationId: lead.applicationId,
-        // Computed fields from formatLeads
-        tier: formatted?.tier ?? null,
-        autoApply: formatted?.autoApply ?? false,
-        experience: formatted?.experience ?? null,
-        pay: formatted?.pay ?? null,
-        interviews90d: formatted?.interviews90d ?? 0,
-        leetcode: formatted?.leetcode ?? [],
-      };
-    });
+      const formattedLeads = formatLeads(leads as any, directory, reports);
+      req.log.info('by-ids: formatted ok');
 
-    return { leads: fullLeads };
+      // Merge the formatted leads with the original leads to get all fields
+      const fullLeads = leads.map((lead) => {
+        const formatted = formattedLeads.find((f) => f.id === lead.id);
+        return {
+          id: lead.id,
+          url: lead.url,
+          ats: lead.ats,
+          title: lead.title,
+          companyName: lead.companyName,
+          location: lead.location,
+          postedAt: lead.postedAt?.toISOString() ?? null,
+          discoveredAt: lead.discoveredAt.toISOString(),
+          remote: lead.remote,
+          descriptionText: lead.descriptionText,
+          score: lead.score,
+          deepScored: lead.deepScored,
+          scoreReasons: lead.scoreReasons,
+          status: lead.status,
+          applicationId: lead.applicationId,
+          // Computed fields from formatLeads
+          tier: formatted?.tier ?? null,
+          autoApply: formatted?.autoApply ?? false,
+          experience: formatted?.experience ?? null,
+          pay: formatted?.pay ?? null,
+          interviews90d: formatted?.interviews90d ?? 0,
+          leetcode: formatted?.leetcode ?? [],
+        };
+      });
+
+      return { leads: fullLeads };
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return reply.code(400).send({ error: 'Invalid request', details: error.issues });
+      }
+      req.log.error({ err: error }, 'Error in /api/leads/by-ids');
+      return reply.code(500).send({ error: (error as Error).message });
+    }
   });
 
   /**
@@ -532,7 +545,7 @@ export function registerLeadRoutes(app: FastifyInstance, requireProfile: Require
     // One job: tailor now, so the tab that opens shows the run with its resume.
     const tailoredResumeId = autoTailorResume ? await tailorForApplication(prepared.applicationId) : null;
 
-    enqueue(prepared.applicationId);
+    await enqueue(prepared.applicationId);
     return { applicationId: prepared.applicationId, tailoredResumeId };
   });
 
@@ -560,7 +573,7 @@ export function registerLeadRoutes(app: FastifyInstance, requireProfile: Require
         }
         if (!prepared.alreadyRunning) {
           if (autoTailorResume) await bus.emitEvent(prepared.applicationId, 'LOG', TAILOR_LATER_NOTE);
-          enqueue(prepared.applicationId, { tailor: autoTailorResume });
+          await enqueue(prepared.applicationId, { tailor: autoTailorResume });
         }
         queued.push({ id, applicationId: prepared.applicationId });
       } catch (err) {

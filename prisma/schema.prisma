@@ -1698,3 +1698,54 @@ model JobFingerprint {
   @@index([lastChangedAt])
   @@map("job_fingerprints")
 }
+
+model AutomationSchedule {
+  profileId String @id
+  profile Profile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  enabled Boolean @default(false)
+  allowSubmit Boolean @default(false)
+  cadenceMinutes Int @default(720)
+  timezone String @default("UTC")
+  minScore Float @default(70)
+  maxPerRun Int @default(5)
+  dailyLimit Int @default(20)
+  version Int @default(0)
+  nextRunAt DateTime?
+  updatedAt DateTime @updatedAt
+  @@index([enabled, nextRunAt])
+}
+
+model AutomationRun {
+  id String @id @default(cuid())
+  profileId String
+  profile Profile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  source String
+  status String @default("QUEUED")
+  idempotencyKey String @unique
+  activeKey String? @unique
+  policyVersion Int
+  scheduledFor DateTime @default(now())
+  startedAt DateTime?
+  finishedAt DateTime?
+  error String?
+  queuedCount Int @default(0)
+  applications Application[]
+  createdAt DateTime @default(now())
+  @@index([status, createdAt])
+  @@index([profileId, createdAt])
+}
+
+model ApplicationCommand {
+  id String @id @default(cuid())
+  applicationId String
+  application Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  sessionId String
+  kind String
+  payload Json
+  result Json?
+  error String?
+  status String @default("PENDING")
+  createdAt DateTime @default(now())
+  expiresAt DateTime
+  @@index([status, createdAt])
+}

@@ -1,6 +1,7 @@
 'use client';
 
 import { use, useCallback, useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
 import { API, api } from '../../../lib/api';
 import { Loading } from '../../../components/Loading';
 import {
@@ -28,7 +29,17 @@ interface AppDetail {
   coverLetter: string | null;
   fieldPlan: PlanRow[] | null;
   confirmation: string | null;
-  job: { url: string; company: string; title: string; ats: string };
+  job: {
+    url: string;
+    company: string;
+    title: string;
+    ats: string;
+    location?: string | null;
+    salaryMin?: number | null;
+    salaryMax?: number | null;
+    workMode?: string | null;
+    discoveredAt: string;
+  };
   pending: PendingQuestion[];
   artifacts: { id: string; kind: string; label: string; path: string; createdAt: string }[];
 }
@@ -51,6 +62,7 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
   // the same unanswered questions put the popup straight back. Keyed by ids so
   // a new question still opens it.
   const [closedOn, setClosedOn] = useState<string | null>(null);
+  const [workerTimeout, setWorkerTimeout] = useState(false);
   const logRef = useRef<HTMLDivElement>(null);
 
   const refresh = useCallback(
@@ -81,11 +93,28 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
     es.onmessage = (m) => {
       const evt = JSON.parse(m.data) as Evt;
       setEvents((prev) => [...prev, evt]);
+      setWorkerTimeout(false); // Reset timeout on any event
       if (['STATUS', 'QUESTION_ASKED', 'BLOCKED', 'ERROR'].includes(evt.type)) refresh();
     };
     es.onerror = () => es.close();
     return () => es.close();
   }, [id, refresh]);
+
+  // Show timeout error if no events for 30 seconds while running
+  useEffect(() => {
+    if (!detail || !['QUEUED', 'PREPARING', 'FILLING', 'SUBMITTING'].includes(detail.status)) {
+      setWorkerTimeout(false);
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      if (events.length === 0) {
+        setWorkerTimeout(true);
+      }
+    }, 30000);
+
+    return () => clearTimeout(timer);
+  }, [detail, events]);
 
   useEffect(() => {
     logRef.current?.scrollTo({ top: logRef.current.scrollHeight });
@@ -97,22 +126,87 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
   const open = detail.pending.filter((q) => !q.answeredAt);
   const openKey = open.map((q) => q.id).join(',');
 
+  // Determine if the application is actively running
+  const isRunning = ['QUEUED', 'PREPARING', 'FILLING', 'SUBMITTING', 'NEEDS_INPUT', 'REVIEW'].includes(detail.status);
+  const canStart = ['FAILED', 'CANCELLED', 'QUEUED'].includes(detail.status);
+  const canCancel = ['QUEUED', 'PREPARING', 'FILLING', 'SUBMITTING', 'NEEDS_INPUT', 'REVIEW'].includes(detail.status);
+
+  // Format salary if available
+  const formatSalary = (min?: number | null, max?: number | null) => {
+    if (!min && !max) return null;
+    if (min && max && min === max) return `$${min.toLocaleString()}`;
+    if (min && max) return `$${min.toLocaleString()} - $${max.toLocaleString()}`;
+    if (min) return `$${min.toLocaleString()}+`;
+    if (max) return `Up to $${max.toLocaleString()}`;
+    return null;
+  };
+
+  const salary = formatSalary(detail.job.salaryMin, detail.job.salaryMax);
+
   return (
     <>
+      {/* Back link */}
+      <div style={{ marginBottom: '1rem' }}>
+        <Link href="/runs" className="btn ghost" style={{ fontSize: '.9rem', padding: '.4rem .8rem' }}>
+          ← Applications
+        </Link>
+      </div>
+
       <div className="panel">
         <div className="spread">
-          <div>
-            <h2>{detail.job.title === 'pending' ? 'Reading the posting…' : detail.job.title}</h2>
-            <p className="sub" style={{ margin: 0 }}>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <h2 style={{ marginBottom: '.4rem' }}>{detail.job.title === 'pending' ? 'Reading the posting…' : detail.job.title}</h2>
+            <p className="sub" style={{ margin: 0, marginBottom: '.6rem' }}>
               {detail.job.company} · <a href={detail.job.url} target="_blank" rel="noreferrer">{detail.job.ats}</a>
             </p>
+
+            {/* Job details */}
+            <div className="row" style={{ gap: '1rem', flexWrap: 'wrap', fontSize: '.85rem', color: 'var(--text-dim)' }}>
+              {detail.job.location && (
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '.3rem' }}>
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/>
+                    <circle cx="12" cy="10" r="3"/>
+                  </svg>
+                  {detail.job.location}
+                </span>
+              )}
+              {salary && (
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '.3rem' }}>
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <rect x="2" y="6" width="20" height="12" rx="2"/>
+                    <circle cx="12" cy="12" r="2"/>
+                    <path d="M6 12h.01M18 12h.01"/>
+                  </svg>
+                  {salary}
+                </span>
+              )}
+              {detail.job.workMode && (
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '.3rem' }}>
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
+                    <polyline points="9 22 9 12 15 12 15 22"/>
+                  </svg>
+                  {detail.job.workMode.replace('_', ' ')}
+                </span>
+              )}
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '.3rem' }}>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <circle cx="12" cy="12" r="10"/>
+                  <polyline points="12 6 12 12 16 14"/>
+                </svg>
+                Posted {new Date(detail.job.discoveredAt).toLocaleDateString()}
+              </span>
+            </div>
           </div>
-          <div className="row" style={{ gap: '.5rem', alignItems: 'center' }}>
+
+          <div className="row" style={{ gap: '.5rem', alignItems: 'center', flex: 'none' }}>
             <span className={`pill ${detail.status}`}>{detail.status.replace('_', ' ')}</span>
-            {/* For an application finished by hand, outside the run - at any point. */}
+
+            {/* Action buttons */}
             {detail.status !== 'SUBMITTED' && (
               <button
-                className="ghost"
+                className="primary"
                 onClick={async () => {
                   if (!window.confirm(`Mark ${detail.job.company} as submitted?`)) return;
                   setActionError(null);
@@ -126,12 +220,13 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
                     setActionError(`Could not mark it as submitted: ${(e as Error).message}. Try again in a moment.`);
                   }
                 }}
-                style={{ fontSize: '.85rem', padding: '.3rem .6rem' }}
+                style={{ fontSize: '.9rem', padding: '.5rem 1rem' }}
               >
                 Mark as submitted
               </button>
             )}
-            {detail.status === 'FAILED' && (
+
+            {canStart && (
               <button
                 className="primary"
                 onClick={async () => {
@@ -140,14 +235,37 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
                     await api(`/api/applications/${id}/start`, { method: 'POST' });
                     await refresh();
                   } catch (e) {
-                    setActionError(`Could not resume: ${(e as Error).message}. Try again in a moment.`);
+                    setActionError(`Could not start: ${(e as Error).message}. Try again in a moment.`);
                   }
                 }}
-                style={{ fontSize: '.85rem', padding: '.3rem .6rem' }}
+                style={{ fontSize: '.9rem', padding: '.5rem 1rem' }}
               >
-                Resume
+                {detail.status === 'QUEUED' ? 'Run now' : 'Resume'}
               </button>
             )}
+
+            {canCancel && (
+              <button
+                className="ghost"
+                onClick={async () => {
+                  if (!window.confirm('Cancel this application?')) return;
+                  try {
+                    setActionError(null);
+                    await api(`/api/applications/${id}/outcome`, {
+                      method: 'POST',
+                      body: JSON.stringify({ submitted: false }),
+                    });
+                    await refresh();
+                  } catch (e) {
+                    setActionError(`Could not cancel: ${(e as Error).message}. Try again in a moment.`);
+                  }
+                }}
+                style={{ fontSize: '.9rem', padding: '.5rem 1rem' }}
+              >
+                Cancel
+              </button>
+            )}
+
             {(detail.status === 'FAILED' || detail.status === 'CANCELLED') && (
               <button
                 className="ghost"
@@ -161,7 +279,7 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
                     setActionError(`Could not restart: ${(e as Error).message}. Try again in a moment.`);
                   }
                 }}
-                style={{ fontSize: '.85rem', padding: '.3rem .6rem' }}
+                style={{ fontSize: '.9rem', padding: '.5rem 1rem' }}
                 title="Start fresh from the beginning, clearing this run's progress"
               >
                 Restart
@@ -169,6 +287,29 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
             )}
           </div>
         </div>
+
+        {/* Live status indicator */}
+        {isRunning && (
+          <div className="row" style={{ gap: '.5rem', alignItems: 'center', marginTop: '.8rem', padding: '.6rem .8rem', background: 'var(--panel-2)', borderRadius: '8px' }}>
+            <div className="spin" style={{ width: '16px', height: '16px', border: '2px solid var(--accent)', borderTopColor: 'transparent', borderRadius: '50%' }}></div>
+            <span style={{ fontSize: '.9rem', color: 'var(--text-dim)' }}>
+              {detail.status === 'QUEUED' && 'Waiting to start…'}
+              {detail.status === 'PREPARING' && 'Preparing application…'}
+              {detail.status === 'FILLING' && 'Filling in the form…'}
+              {detail.status === 'SUBMITTING' && 'Submitting…'}
+              {detail.status === 'NEEDS_INPUT' && `${open.length} question${open.length === 1 ? '' : 's'} waiting for your input`}
+              {detail.status === 'REVIEW' && 'Ready for your review'}
+            </span>
+          </div>
+        )}
+
+        {/* Worker timeout warning */}
+        {workerTimeout && (
+          <div className="notice bad" style={{ marginTop: '.9rem' }}>
+            Worker not responding. The application may be stuck. Check your server status or try refreshing the page.
+          </div>
+        )}
+
         {actionError && <div className="notice bad" style={{ marginTop: '.9rem' }}>{actionError}</div>}
         {/* NEEDS_HUMAN explains itself in its own panel below; saying it twice is noise. */}
         {detail.blockedReason && detail.status !== 'NEEDS_HUMAN' && (
@@ -226,14 +367,25 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
 
       <div className="panel">
         <h2>Run log</h2>
-        <div className="log" ref={logRef}>
+        <div className="log application-log" ref={logRef} style={{ minHeight: '400px', maxHeight: '600px' }}>
           {events.map((e, i) => (
             <div className="line" key={i}>
               <span className="t">{new Date(e.at).toLocaleTimeString()}</span>
-              <span className={e.type}>{e.message}</span>
+              <span className={`log-${e.type.toLowerCase()}`}>{e.message}</span>
             </div>
           ))}
-          {events.length === 0 && <span className="muted">waiting…</span>}
+          {events.length === 0 && (
+            <div style={{ padding: '2rem', textAlign: 'center', color: 'var(--muted)' }}>
+              {isRunning ? (
+                <>
+                  <div className="spin" style={{ width: '24px', height: '24px', border: '3px solid var(--accent)', borderTopColor: 'transparent', borderRadius: '50%', margin: '0 auto 1rem' }}></div>
+                  <p>Starting up…</p>
+                </>
+              ) : (
+                <p>No log entries yet. The application will start soon.</p>
+              )}
+            </div>
+          )}
         </div>
       </div>
 

@@ -32,36 +32,51 @@ export async function configureHttp(app: FastifyInstance) {
   await app.register(multipart, { limits: { fileSize: 15 * 1024 * 1024 } });
 
   app.addHook('onRequest', async (req) => {
-    const requestId = randomUUID();
-    const correlationId = (req.headers['correlation-id'] as string) || requestId;
+    try {
+      const requestId = randomUUID();
+      const correlationId = (req.headers['correlation-id'] as string) || requestId;
 
-    req.id = requestId;
-    (req as any).correlationId = correlationId;
-    (req as any).log = createRequestLogger(requestId, correlationId);
+      req.id = requestId;
+      (req as any).correlationId = correlationId;
+      (req as any).log = createRequestLogger(requestId, correlationId);
+    } catch (error) {
+      console.error('[onRequest hook error]', error);
+      throw error;
+    }
   });
 
   // Route matching and wildcard decoding must precede ownership checks. This
   // also covers HEAD/range requests and encoded filenames.
   app.addHook('preHandler', async (req, reply) => {
-    const route = req.routeOptions.url;
-    const kind = route === '/artifacts/*' ? 'artifact' : route === '/files/resumes/*' ? 'resume' : null;
-    if (!kind) return;
-    const user = await currentUser(req);
-    if (!user) return reply.code(401).send({ error: 'Sign in to use this.', code: 'AUTH_REQUIRED' });
-    reply.header('Cache-Control', 'private, no-store');
-    const relative = (req.params as { '*': string })['*'];
-    if (!await ownsStaticFile(user.id, kind, relative)) {
-      return reply.code(404).send({ error: 'Not found' });
+    try {
+      const route = req.routeOptions.url;
+      const kind = route === '/artifacts/*' ? 'artifact' : route === '/files/resumes/*' ? 'resume' : null;
+      if (!kind) return;
+      const user = await currentUser(req);
+      if (!user) return reply.code(401).send({ error: 'Sign in to use this.', code: 'AUTH_REQUIRED' });
+      reply.header('Cache-Control', 'private, no-store');
+      const relative = (req.params as { '*': string })['*'];
+      if (!await ownsStaticFile(user.id, kind, relative)) {
+        return reply.code(404).send({ error: 'Not found' });
+      }
+    } catch (error) {
+      console.error('[preHandler static file error]', error);
+      throw error;
     }
   });
 
   // Routes are protected by default; only authentication and health endpoints
   // are deliberately public.
   app.addHook('preHandler', async (req, reply) => {
-    const path = req.url.split('?')[0] ?? '';
-    if (!path.startsWith('/api/') || PUBLIC_API.has(path)) return;
-    if (await currentUser(req)) return;
-    return reply.code(401).send({ error: 'Sign in to use this.', code: 'AUTH_REQUIRED' });
+    try {
+      const path = req.url.split('?')[0] ?? '';
+      if (!path.startsWith('/api/') || PUBLIC_API.has(path)) return;
+      if (await currentUser(req)) return;
+      return reply.code(401).send({ error: 'Sign in to use this.', code: 'AUTH_REQUIRED' });
+    } catch (error) {
+      console.error('[preHandler auth error]', error);
+      throw error;
+    }
   });
 
   await mkdir(artifactsDir, { recursive: true });

@@ -35,7 +35,7 @@ export async function rescoreLexically(profileId: string): Promise<number> {
     await prisma.jobLead.update({
       where: { id: lead.id },
       data: {
-        score: lex.unreadScore,
+        score: lex.score,
         scoreReasons: serialiseReasons(lex, null),
         deepScored: false,
         scoredAt: new Date(),

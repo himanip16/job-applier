@@ -83,7 +83,7 @@ export function registerApplicationRoutes(app: FastifyInstance, requireProfile: 
       await prisma.pendingQuestion.deleteMany({ where: { applicationId: existing.id, answeredAt: null } });
     }
 
-    if (autoStart) enqueue(application.id);
+    if (autoStart) await enqueue(application.id);
     return { applicationId: application.id, ats: adapter.id, notes: adapter.notes };
   });
 
@@ -137,7 +137,7 @@ export function registerApplicationRoutes(app: FastifyInstance, requireProfile: 
     // Unanswered questions belong to the run that died; the new one re-reads
     // the form and asks again. Answered ones are kept and reused.
     await prisma.pendingQuestion.deleteMany({ where: { applicationId: req.params.id, answeredAt: null } });
-    enqueue(req.params.id);
+    await enqueue(req.params.id);
     return { ok: true };
   });
 
@@ -165,7 +165,7 @@ export function registerApplicationRoutes(app: FastifyInstance, requireProfile: 
     await prisma.applicationEvent.deleteMany({ where: { applicationId: req.params.id } });
     await prisma.artifact.deleteMany({ where: { applicationId: req.params.id } });
     
-    enqueue(req.params.id);
+    await enqueue(req.params.id);
     return { ok: true };
   });
 
@@ -267,7 +267,7 @@ export function registerApplicationRoutes(app: FastifyInstance, requireProfile: 
       where: { id: applicationId },
       data: { status: 'QUEUED', blockedReason: 'Back in the queue with your answers.' },
     });
-    enqueue(applicationId);
+    await enqueue(applicationId);
     return { resumed: 'restarted' };
   }
 

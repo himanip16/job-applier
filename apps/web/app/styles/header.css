@@ -38,14 +38,15 @@ header.top nav {
   align-items: center; flex-wrap: nowrap;
   min-width: 0; overflow-x: auto; overflow-y: hidden;
   scrollbar-width: none;
-  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent);
-  mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent);
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 30px), transparent);
+  mask-image: linear-gradient(to right, #000 calc(100% - 30px), transparent);
+  scroll-padding-right: 30px;
 }
 header.top nav::-webkit-scrollbar { display: none; }
 header.top nav a {
   color: var(--muted); text-decoration: none;
-  padding: 0.38rem 0.6rem; border-radius: var(--radius-sm);
-  display: inline-flex; align-items: center; gap: 0.38rem;
+  padding: 0.38rem 0.55rem; border-radius: var(--radius-sm);
+  display: inline-flex; align-items: center; gap: 0.35rem;
   white-space: nowrap; flex: none;
   transition: color var(--fast) var(--ease), background var(--fast) var(--ease);
   position: relative;

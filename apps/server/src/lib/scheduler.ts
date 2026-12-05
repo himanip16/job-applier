@@ -5,7 +5,6 @@ import cron from 'node-cron';
 import { prisma } from './db.js';
 import { findJobs } from '../discovery/findJobs.js';
 import { config } from './config.js';
-import { enqueue } from '../engine/queue.js';
 import { adapterFor } from '../ats/registry.js';
 import { learnFromDecision } from '../discovery/signalLearning.js';
 import { API_SOURCES } from '../discovery/sources/index.js';
@@ -239,6 +238,8 @@ async function autoApplyToHighScoringJobs(profileId: string, email: string): Pro
           requiresReview: false, // Auto-apply: no review gate
           writeCoverLetter: false,
           dryRun: eligibilityCheck.isDryRun,
+          executionRequested: true,
+          tailorRequested: false,
         },
         update: {
           status: 'QUEUED',
@@ -246,6 +247,10 @@ async function autoApplyToHighScoringJobs(profileId: string, email: string): Pro
           requiresReview: false,
           writeCoverLetter: false,
           dryRun: eligibilityCheck.isDryRun,
+          executionRequested: true,
+          tailorRequested: false,
+          deadLettered: false,
+          nextRetryAt: null,
         },
       });
 
@@ -273,9 +278,6 @@ async function autoApplyToHighScoringJobs(profileId: string, email: string): Pro
         }),
         { operation: 'learnFromDecision', entityId: profileId, jobId: job.id },
       );
-
-      // Enqueue for processing
-      enqueue(application.id);
 
       // Record the auto-apply decision (approved)
       await prisma.autoApplyDecision.create({

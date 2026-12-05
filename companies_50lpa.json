@@ -146,16 +146,16 @@
   {
     "company": "LinkedIn",
     "domain": "linkedin.com",
-    "source": "linkedin-company",
-    "handle": "1337",
+    "source": "smartrecruiters",
+    "handle": "LinkedIn3",
     "tier": "bigtech",
     "sde2_ctc_lpa": "65-95"
   },
   {
     "company": "Uber",
     "domain": "uber.com",
-    "source": "linkedin-company",
-    "handle": "1815218",
+    "source": "careers-page",
+    "handle": "https://www.uber.com/careers",
     "tier": "bigtech",
     "sde2_ctc_lpa": "65-95"
   },
@@ -792,172 +792,12 @@
     "sde2_ctc_lpa": "40-60"
   },
   {
-    "company": "Expedia Group",
-    "domain": "expediagroup.com",
-    "source": "workday",
-    "handle": "expedia.wd108/search",
-    "tier": "finance-gcc",
-    "sde2_ctc_lpa": "45-70"
-  },
-  {
-    "company": "Qualcomm",
-    "domain": "qualcomm.com",
-    "source": "eightfold",
-    "handle": "qualcomm.eightfold.ai|qualcomm.com",
-    "tier": "bigtech",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Intel",
-    "domain": "intel.com",
-    "source": "workday",
-    "handle": "intel.wd1/External",
-    "tier": "bigtech",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Micron",
-    "domain": "micron.com",
-    "source": "workday",
-    "handle": "micron.wd1/External",
-    "tier": "bigtech",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "HP",
-    "domain": "hp.com",
-    "source": "workday",
-    "handle": "hp.wd5/ExternalCareerSite",
-    "tier": "bigtech",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Hewlett Packard Enterprise",
-    "domain": "hpe.com",
-    "source": "workday",
-    "handle": "hpe.wd5/ACJobSite",
-    "tier": "bigtech",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Autodesk",
-    "domain": "autodesk.com",
-    "source": "workday",
-    "handle": "autodesk.wd1/Ext",
-    "tier": "bigtech",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Cadence",
-    "domain": "cadence.com",
-    "source": "workday",
-    "handle": "cadence.wd1/External_Careers",
-    "tier": "bigtech",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Workday",
-    "domain": "workday.com",
-    "source": "workday",
-    "handle": "workday.wd5/Workday",
-    "tier": "infra-saas",
-    "sde2_ctc_lpa": ""
-  },
-  {
     "company": "eBay",
     "domain": "ebay.com",
     "source": "workday",
     "handle": "ebay.wd5/apply",
     "tier": "bigtech",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "KLA",
-    "domain": "kla.com",
-    "source": "workday",
-    "handle": "kla.wd1/Search",
-    "tier": "bigtech",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Analog Devices",
-    "domain": "analog.com",
-    "source": "workday",
-    "handle": "analogdevices.wd1/External",
-    "tier": "bigtech",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "NXP Semiconductors",
-    "domain": "nxp.com",
-    "source": "workday",
-    "handle": "nxp.wd3/careers",
-    "tier": "bigtech",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Philips",
-    "domain": "philips.com",
-    "source": "workday",
-    "handle": "philips.wd3/jobs-and-careers",
-    "tier": "bigtech",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Disney",
-    "domain": "disney.com",
-    "source": "workday",
-    "handle": "disney.wd5/disneycareer",
-    "tier": "bigtech",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Warner Bros. Discovery",
-    "domain": "wbd.com",
-    "source": "workday",
-    "handle": "warnerbros.wd5/global",
-    "tier": "bigtech",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Zendesk",
-    "domain": "zendesk.com",
-    "source": "workday",
-    "handle": "zendesk.wd1/zendesk",
-    "tier": "infra-saas",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Citi",
-    "domain": "citi.com",
-    "source": "workday",
-    "handle": "citi.wd5/2",
-    "tier": "finance-gcc",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "LSEG",
-    "domain": "lseg.com",
-    "source": "workday",
-    "handle": "lseg.wd3/Careers",
-    "tier": "finance-gcc",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "State Street",
-    "domain": "statestreet.com",
-    "source": "workday",
-    "handle": "statestreet.wd1/Global",
-    "tier": "finance-gcc",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Fidelity Investments",
-    "domain": "fidelity.com",
-    "source": "workday",
-    "handle": "fmr.wd1/FidelityCareers",
-    "tier": "finance-gcc",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "45-53"
   },
   {
     "company": "Twilio",
@@ -965,15 +805,7 @@
     "source": "greenhouse",
     "handle": "twilio",
     "tier": "infra-saas",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Elastic",
-    "domain": "elastic.co",
-    "source": "greenhouse",
-    "handle": "elastic",
-    "tier": "infra-saas",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "40-48"
   },
   {
     "company": "GitLab",
@@ -981,15 +813,7 @@
     "source": "greenhouse",
     "handle": "gitlab",
     "tier": "infra-saas",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Datadog",
-    "domain": "datadoghq.com",
-    "source": "greenhouse",
-    "handle": "datadog",
-    "tier": "infra-saas",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "62-73"
   },
   {
     "company": "Pure Storage",
@@ -997,23 +821,7 @@
     "source": "greenhouse",
     "handle": "purestorage",
     "tier": "infra-saas",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Druva",
-    "domain": "druva.com",
-    "source": "greenhouse",
-    "handle": "druva",
-    "tier": "infra-saas",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "HighRadius",
-    "domain": "highradius.com",
-    "source": "greenhouse",
-    "handle": "highradius",
-    "tier": "infra-saas",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "45-60"
   },
   {
     "company": "Samsara",
@@ -1021,15 +829,7 @@
     "source": "greenhouse",
     "handle": "samsara",
     "tier": "infra-saas",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Toast",
-    "domain": "toasttab.com",
-    "source": "greenhouse",
-    "handle": "toast",
-    "tier": "infra-saas",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "45-53"
   },
   {
     "company": "Roblox",
@@ -1037,15 +837,7 @@
     "source": "greenhouse",
     "handle": "roblox",
     "tier": "bigtech",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Sigmoid",
-    "domain": "sigmoid.com",
-    "source": "greenhouse",
-    "handle": "sigmoid",
-    "tier": "india-product",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "42-59"
   },
   {
     "company": "Observe.AI",
@@ -1053,23 +845,7 @@
     "source": "greenhouse",
     "handle": "observeai",
     "tier": "india-product",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Freshworks",
-    "domain": "freshworks.com",
-    "source": "smartrecruiters",
-    "handle": "Freshworks",
-    "tier": "infra-saas",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Tekion",
-    "domain": "tekion.com",
-    "source": "ashby",
-    "handle": "tekion",
-    "tier": "infra-saas",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "40-55"
   },
   {
     "company": "Sarvam AI",
@@ -1077,103 +853,7 @@
     "source": "ashby",
     "handle": "sarvam",
     "tier": "india-product",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Paytm",
-    "domain": "paytm.com",
-    "source": "lever",
-    "handle": "paytm",
-    "tier": "india-product",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Hevo Data",
-    "domain": "hevodata.com",
-    "source": "lever",
-    "handle": "hevodata",
-    "tier": "infra-saas",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Mindtickle",
-    "domain": "mindtickle.com",
-    "source": "lever",
-    "handle": "mindtickle",
-    "tier": "infra-saas",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Nium",
-    "domain": "nium.com",
-    "source": "lever",
-    "handle": "nium",
-    "tier": "india-product",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Pocket FM",
-    "domain": "pocketfm.com",
-    "source": "lever",
-    "handle": "pocketfm",
-    "tier": "india-product",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Even",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "42759405",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Setu",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "14601155",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Alaan",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "93787057",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Proofpoint",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "11681",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "GoSats",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "67077254",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Astra Security",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "3584968",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Endor Labs",
-    "domain": "",
-    "source": "greenhouse",
-    "handle": "endorlabs",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "45-55"
   },
   {
     "company": "Abnormal AI",
@@ -1181,319 +861,15 @@
     "source": "greenhouse",
     "handle": "abnormalsecurity",
     "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "PayU",
-    "domain": "payu.in",
-    "source": "successfactors",
-    "handle": "careers.payu.in",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Eightfold AI",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "5015790",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "iTCart",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "74742649",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Testsigma",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "13359845",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "7-Eleven Global Solution Center",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "103349190",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Zenskar",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "83495951",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "nference",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "6439479",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "hosted·ai",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "104354764",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Quest Global",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "222111",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "49-60"
   },
   {
     "company": "Spectro Cloud",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "36114581",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Portcast",
-    "domain": "",
-    "source": "lever",
-    "handle": "portcast",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Nightfall AI",
-    "domain": "",
-    "source": "ashby",
-    "handle": "nightfall-ai",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "IDfy",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "2496495",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Cargill",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "2678",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Think41",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "102016426",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Zinier",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "9192100",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Pineswift Technologies",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "100519214",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Proximity Works",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "80998034",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Aarushi Infotech",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "33618856",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Verloop.io",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "13283350",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Infinite Convergence Solutions",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "2243321",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Kinexcs",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "13470976",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "SolarWinds",
-    "domain": "",
-    "source": "greenhouse",
-    "handle": "solarwinds",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "NetSfere",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "3857529",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Commvault",
-    "domain": "",
-    "source": "greenhouse",
-    "handle": "commvault",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Armada",
-    "domain": "",
-    "source": "greenhouse",
-    "handle": "armada",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Explorex Technologies",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "26083614",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Altimate AI",
-    "domain": "",
-    "source": "ashby",
-    "handle": "altimate",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Arctic Wolf",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "2760138",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Eloelo",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "28329842",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Livspace",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "2963287",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Botsync",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "13654503",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Osfin.ai",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "90411097",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Oolka",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "99358195",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Kaleidofin",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "13370098",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "WeRize",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "14560906",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "WEX",
-    "domain": "",
-    "source": "workday",
-    "handle": "wexinc.wd5/WEXInc",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Amagi",
-    "domain": "",
+    "domain": "spectrocloud.com",
     "source": "careers-page",
-    "handle": "https://www.amagi.com/careers/open-roles",
+    "handle": "https://www.spectrocloud.com/careers",
     "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Zoca",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "69353187",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "40-48"
   },
   {
     "company": "Apollo.io",
@@ -1501,7 +877,7 @@
     "source": "greenhouse",
     "handle": "apolloio",
     "tier": "shortlist",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "50-58"
   },
   {
     "company": "Glean",
@@ -1509,143 +885,23 @@
     "source": "greenhouse",
     "handle": "gleanwork",
     "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Scalio",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "2500569",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Skit.ai",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "13258533",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Motorola Solutions",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "1771432",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "TELUS Digital",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "1258653",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "65-115"
   },
   {
     "company": "Warner Music Group",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "4781",
+    "domain": "wmg.com",
+    "source": "careers-page",
+    "handle": "https://www.wmg.com/careers",
     "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Stronghold Investment Management",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "3203396",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "45-56"
   },
   {
     "company": "Zamp",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "9936542",
+    "domain": "zamp.ai",
+    "source": "careers-page",
+    "handle": "https://www.zamp.ai/careers",
     "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Safe Security",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "2233177",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Zeta Global",
-    "domain": "",
-    "source": "greenhouse",
-    "handle": "zetaglobal",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Ciroos",
-    "domain": "",
-    "source": "ashby",
-    "handle": "ciroos",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Aivar Innovations",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "105355882",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Uplabh",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "13248266",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "SourceFuse",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "266841",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Impact Analytics",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "4867362",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Gateworth Group",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "135156227",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "talabat",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "3604171",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Scarlet",
-    "domain": "",
-    "source": "ashby",
-    "handle": "scarlet",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "40-54"
   },
   {
     "company": "1inch",
@@ -1653,247 +909,15 @@
     "source": "lever",
     "handle": "1inch",
     "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Fuse Energy",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "52116631",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Edenred UAE",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "365357",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "DT One",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "52120755",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Murphy AI",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "105466491",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Infinite Computer Solutions",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "11115",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "DATAMAZE.AI",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "101064975",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Sokin",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "6868854",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "PCS Gulf",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "93315373",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "55-90 (remote)"
   },
   {
     "company": "ByteDance",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "6575553",
+    "domain": "bytedance.com",
+    "source": "careers-page",
+    "handle": "https://jobs.bytedance.com",
     "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "BBGC",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "85617195",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "D4 Insight",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "13416992",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "PRYPCO",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "83937518",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "AlgoDriven",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "13218845",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "BlackStone eIT",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "11203127",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "dubizzle",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "13259507",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Marcura",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "203605",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Sharkhood Tech",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "111721973",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Chalhoub Group",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "950185",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Location Solutions",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "2565888",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Raw Ventures",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "86302671",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "MyPT",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "80323044",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Devandgo",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "73003437",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Techwaresoft",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "101784931",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "HTC Global Services",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "201351",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Syscort Technologies",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "13245166",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "LTC Group",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "3667843",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Wipro",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "1318",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Maaloomatiia Academy",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "2724279",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "SEO Grid",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "107189444",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Emirates",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "5042",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "65-110 (offshore)"
   },
   {
     "company": "Qube Research & Technologies",
@@ -1901,79 +925,7 @@
     "source": "greenhouse",
     "handle": "quberesearchandtechnologies",
     "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "LYSoftwares",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "79967777",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "ValueLabs",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "13489",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Dicetek",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "1649318",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "OWNRSCLB",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "105523413",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Al Marwan Group",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "2568894",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Evollabs Tech",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "106102687",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Omnix International",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "39327",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Mediclinic Middle East",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "402694",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "spiderSilk",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "14579988",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "65-120"
   },
   {
     "company": "Geotab",
@@ -1981,15 +933,7 @@
     "source": "greenhouse",
     "handle": "geotab",
     "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Xapien",
-    "domain": "",
-    "source": "ashby",
-    "handle": "xapien",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "50-75 (offshore)"
   },
   {
     "company": "Deliveroo",
@@ -1997,15 +941,7 @@
     "source": "greenhouse",
     "handle": "deliveroo",
     "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Lloyds Banking Group",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "417361",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "45-65"
   },
   {
     "company": "Just Eat Takeaway.com",
@@ -2013,7 +949,7 @@
     "source": "careers-page",
     "handle": "https://careers.justeattakeaway.com/global/en/search-results",
     "tier": "shortlist",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "55-80 (offshore)"
   },
   {
     "company": "Tripadvisor",
@@ -2021,7 +957,7 @@
     "source": "greenhouse",
     "handle": "tripadvisor",
     "tier": "shortlist",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "60-90 (offshore)"
   },
   {
     "company": "InfoSum",
@@ -2029,7 +965,7 @@
     "source": "greenhouse",
     "handle": "infosum",
     "tier": "shortlist",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "55-80 (offshore)"
   },
   {
     "company": "Socure",
@@ -2037,7 +973,7 @@
     "source": "ashby",
     "handle": "socure",
     "tier": "shortlist",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "45-65"
   },
   {
     "company": "Duffel",
@@ -2045,7 +981,7 @@
     "source": "ashby",
     "handle": "duffel",
     "tier": "shortlist",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "60-85 (offshore)"
   },
   {
     "company": "DoorDash",
@@ -2053,7 +989,7 @@
     "source": "greenhouse",
     "handle": "doordashusa",
     "tier": "shortlist",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "60-95"
   },
   {
     "company": "Wolt",
@@ -2061,87 +997,23 @@
     "source": "greenhouse",
     "handle": "wolt",
     "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "BLP",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "26561819",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "60-85 (offshore)"
   },
   {
     "company": "Stream",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "5338728",
+    "domain": "stream.co",
+    "source": "ashby",
+    "handle": "stream",
     "tier": "shortlist",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "55-85 (remote)"
   },
   {
     "company": "Talos",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "12596933",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Casa Pisano",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "96065934",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Runna",
-    "domain": "",
+    "domain": "talos.com",
     "source": "ashby",
-    "handle": "runna",
+    "handle": "talos-trading",
     "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Hyperlayer",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "3880100",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Virgin Red",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "33458788",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Sony Music Entertainment",
-    "domain": "",
-    "source": "greenhouse",
-    "handle": "sonymusicentertainment",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "SoundCloud",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "200200",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "HIVED",
-    "domain": "",
-    "source": "ashby",
-    "handle": "hived",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "70-120 (offshore)"
   },
   {
     "company": "Smarkets",
@@ -2149,63 +1021,7 @@
     "source": "ashby",
     "handle": "smarkets",
     "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Gravitee",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "64960162",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Investa",
-    "domain": "",
-    "source": "ashby",
-    "handle": "investa",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "nPlan",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "27106547",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Swap",
-    "domain": "",
-    "source": "ashby",
-    "handle": "swap",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Valarian",
-    "domain": "",
-    "source": "lever",
-    "handle": "valarian",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Conduct",
-    "domain": "",
-    "source": "ashby",
-    "handle": "conduct",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Medialake",
-    "domain": "",
-    "source": "linkedin-company",
-    "handle": "71131944",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "65-95 (offshore)"
   },
   {
     "company": "Legora",
@@ -2213,7 +1029,7 @@
     "source": "ashby",
     "handle": "legora",
     "tier": "shortlist",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "60-90 (offshore)"
   },
   {
     "company": "JPMorgan Chase",
@@ -2221,135 +1037,7 @@
     "source": "oracle-hcm",
     "handle": "jpmc.fa.oraclecloud.com|CX_1001",
     "tier": "finance-gcc",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Bank of America",
-    "domain": "bankofamerica.com",
-    "source": "workday",
-    "handle": "ghr.wd1/lateral-ba_continuum",
-    "tier": "finance-gcc",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Wells Fargo",
-    "domain": "wellsfargo.com",
-    "source": "workday",
-    "handle": "wf.wd1/WellsFargoJobs",
-    "tier": "finance-gcc",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Barclays",
-    "domain": "barclays.com",
-    "source": "workday",
-    "handle": "barclays.wd3/External_Career_Site_Barclays",
-    "tier": "finance-gcc",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Northern Trust",
-    "domain": "northerntrust.com",
-    "source": "workday",
-    "handle": "ntrs.wd1/northerntrust",
-    "tier": "finance-gcc",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Capital One",
-    "domain": "capitalone.com",
-    "source": "workday",
-    "handle": "capitalone.wd12/Capital_One",
-    "tier": "finance-gcc",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Synchrony",
-    "domain": "synchrony.com",
-    "source": "workday",
-    "handle": "synchronyfinancial.wd5/careers",
-    "tier": "finance-gcc",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "LPL Financial",
-    "domain": "lpl.com",
-    "source": "workday",
-    "handle": "lplfinancial.wd1/India_Ext",
-    "tier": "finance-gcc",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Nasdaq",
-    "domain": "nasdaq.com",
-    "source": "workday",
-    "handle": "nasdaq.wd1/Global_External_Site",
-    "tier": "finance-gcc",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "CME Group",
-    "domain": "cmegroup.com",
-    "source": "workday",
-    "handle": "cmegroup.wd1/cme_careers",
-    "tier": "finance-gcc",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "S&P Global",
-    "domain": "spglobal.com",
-    "source": "workday",
-    "handle": "spgi.wd5/SPGI_Careers",
-    "tier": "finance-gcc",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Morningstar",
-    "domain": "morningstar.com",
-    "source": "workday",
-    "handle": "morningstar.wd5/Americas",
-    "tier": "finance-gcc",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Broadridge",
-    "domain": "broadridge.com",
-    "source": "workday",
-    "handle": "broadridge.wd5/Careers",
-    "tier": "finance-gcc",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "FIS",
-    "domain": "fisglobal.com",
-    "source": "workday",
-    "handle": "fis.wd5/SearchJobs",
-    "tier": "finance-gcc",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Invesco",
-    "domain": "invesco.com",
-    "source": "workday",
-    "handle": "invesco.wd1/IVZ",
-    "tier": "finance-gcc",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Equifax",
-    "domain": "equifax.com",
-    "source": "workday",
-    "handle": "equifax.wd5/External",
-    "tier": "finance-gcc",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "TransUnion",
-    "domain": "transunion.com",
-    "source": "workday",
-    "handle": "transunion.wd5/TransUnion",
-    "tier": "finance-gcc",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "40-55"
   },
   {
     "company": "Arcesium",
@@ -2357,7 +1045,7 @@
     "source": "greenhouse",
     "handle": "arcesiumllc",
     "tier": "finance-gcc",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "45-65"
   },
   {
     "company": "Jump Trading",
@@ -2365,7 +1053,7 @@
     "source": "greenhouse",
     "handle": "jumptrading",
     "tier": "quant",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "80-160"
   },
   {
     "company": "Adyen",
@@ -2373,7 +1061,7 @@
     "source": "greenhouse",
     "handle": "adyen",
     "tier": "finance-gcc",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "45-65"
   },
   {
     "company": "Airwallex",
@@ -2381,15 +1069,7 @@
     "source": "ashby",
     "handle": "airwallex",
     "tier": "finance-gcc",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "FamPay",
-    "domain": "famapp.in",
-    "source": "lever",
-    "handle": "fampay",
-    "tier": "india-product",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "45-68"
   },
   {
     "company": "Mujin",
@@ -2397,7 +1077,7 @@
     "source": "lever",
     "handle": "mujininc",
     "tier": "shortlist",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "50-75 (offshore)"
   },
   {
     "company": "Wise",
@@ -2405,7 +1085,7 @@
     "source": "smartrecruiters",
     "handle": "Wise",
     "tier": "shortlist",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "60-90 (offshore)"
   },
   {
     "company": "Cloudflare",
@@ -2413,15 +1093,15 @@
     "source": "greenhouse",
     "handle": "cloudflare",
     "tier": "shortlist",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "45-65"
   },
   {
     "company": "Revolut",
     "domain": "revolut.com",
-    "source": "linkedin-company",
-    "handle": "5356541",
+    "source": "careers-page",
+    "handle": "https://www.revolut.com/careers",
     "tier": "shortlist",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "45-75"
   },
   {
     "company": "Spotify",
@@ -2429,7 +1109,7 @@
     "source": "lever",
     "handle": "spotify",
     "tier": "shortlist",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "65-95 (offshore)"
   },
   {
     "company": "Reddit",
@@ -2437,7 +1117,7 @@
     "source": "greenhouse",
     "handle": "reddit",
     "tier": "shortlist",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "55-80"
   },
   {
     "company": "Snap",
@@ -2445,23 +1125,23 @@
     "source": "workday",
     "handle": "snapchat.wd1/snap",
     "tier": "shortlist",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "55-85"
   },
   {
     "company": "Bloomberg",
     "domain": "bloomberg.com",
-    "source": "linkedin-company",
-    "handle": "2494",
+    "source": "careers-page",
+    "handle": "https://www.bloomberg.com/careers",
     "tier": "shortlist",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "75-115 (offshore)"
   },
   {
     "company": "TikTok",
     "domain": "lifeattiktok.com",
-    "source": "linkedin-company",
-    "handle": "33246798",
+    "source": "careers-page",
+    "handle": "https://www.tiktok.com/careers",
     "tier": "shortlist",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "65-110 (offshore)"
   },
   {
     "company": "Wintermute",
@@ -2469,7 +1149,7 @@
     "source": "lever",
     "handle": "wintermute-trading",
     "tier": "shortlist",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "80-150 (offshore)"
   },
   {
     "company": "Canva",
@@ -2477,7 +1157,7 @@
     "source": "smartrecruiters",
     "handle": "Canva",
     "tier": "shortlist",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "65-95 (offshore)"
   },
   {
     "company": "Flow Traders",
@@ -2485,7 +1165,7 @@
     "source": "greenhouse",
     "handle": "flowtraders",
     "tier": "shortlist",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "70-130 (offshore)"
   },
   {
     "company": "Delivery Hero",
@@ -2493,7 +1173,7 @@
     "source": "smartrecruiters",
     "handle": "DeliveryHero",
     "tier": "shortlist",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "60-85 (offshore)"
   },
   {
     "company": "GetYourGuide",
@@ -2501,7 +1181,7 @@
     "source": "ashby",
     "handle": "GetYourGuide",
     "tier": "shortlist",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "65-90 (offshore)"
   },
   {
     "company": "HelloFresh",
@@ -2509,7 +1189,7 @@
     "source": "greenhouse",
     "handle": "HelloFresh",
     "tier": "shortlist",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "55-80 (offshore)"
   },
   {
     "company": "N26",
@@ -2517,7 +1197,7 @@
     "source": "greenhouse",
     "handle": "n26",
     "tier": "shortlist",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "60-85 (offshore)"
   },
   {
     "company": "SumUp",
@@ -2525,7 +1205,7 @@
     "source": "greenhouse",
     "handle": "SumUp",
     "tier": "shortlist",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "55-80 (offshore)"
   },
   {
     "company": "Cleo",
@@ -2533,7 +1213,7 @@
     "source": "ashby",
     "handle": "cleo-2",
     "tier": "shortlist",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "65-90 (offshore)"
   },
   {
     "company": "Teya",
@@ -2541,7 +1221,7 @@
     "source": "ashby",
     "handle": "Teya",
     "tier": "shortlist",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "55-80 (offshore)"
   },
   {
     "company": "Mercari",
@@ -2549,7 +1229,7 @@
     "source": "workable",
     "handle": "mercari",
     "tier": "shortlist",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "45-70 (offshore)"
   },
   {
     "company": "PayPay",
@@ -2557,7 +1237,7 @@
     "source": "greenhouse",
     "handle": "PayPay",
     "tier": "shortlist",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "45-70 (offshore)"
   },
   {
     "company": "SmartNews",
@@ -2565,39 +1245,39 @@
     "source": "workable",
     "handle": "smartnews",
     "tier": "shortlist",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "55-85 (offshore)"
   },
   {
     "company": "Zalando",
     "domain": "zalando.com",
-    "source": "linkedin-company",
-    "handle": "10347861,698916",
+    "source": "careers-page",
+    "handle": "https://jobs.zalando.com",
     "tier": "shortlist",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "60-85 (offshore)"
   },
   {
     "company": "Picnic",
     "domain": "picnic.app",
-    "source": "linkedin-company",
-    "handle": "10191458",
+    "source": "careers-page",
+    "handle": "https://picnic.app/careers",
     "tier": "shortlist",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "55-80 (offshore)"
   },
   {
     "company": "Vinted",
     "domain": "vinted.com",
-    "source": "linkedin-company",
-    "handle": "2909062",
+    "source": "careers-page",
+    "handle": "https://www.vinted.com/careers",
     "tier": "shortlist",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "55-80 (offshore)"
   },
   {
     "company": "HENNGE",
     "domain": "hennge.com",
-    "source": "linkedin-company",
-    "handle": "3605552",
+    "source": "careers-page",
+    "handle": "https://hennge.com/careers",
     "tier": "shortlist",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "40-55 (offshore)"
   },
   {
     "company": "Monzo",
@@ -2605,7 +1285,7 @@
     "source": "greenhouse",
     "handle": "monzo",
     "tier": "shortlist",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "65-95 (offshore)"
   },
   {
     "company": "Wayve",
@@ -2613,7 +1293,7 @@
     "source": "ashby",
     "handle": "wayve",
     "tier": "shortlist",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "70-105 (offshore)"
   },
   {
     "company": "Catawiki",
@@ -2621,7 +1301,7 @@
     "source": "greenhouse",
     "handle": "catawiki",
     "tier": "global",
-    "sde2_ctc_lpa": "",
+    "sde2_ctc_lpa": "60-85 (offshore)",
     "hires_from_india": "visa-or-relocation",
     "evidence": {
       "title": "Backend Engineer",
@@ -2637,7 +1317,7 @@
     "source": "ashby",
     "handle": "manychat",
     "tier": "global",
-    "sde2_ctc_lpa": "",
+    "sde2_ctc_lpa": "65-95 (offshore)",
     "hires_from_india": "visa-or-relocation",
     "evidence": {
       "title": "Senior Python Engineer, Billing & Accounts",
@@ -2653,7 +1333,7 @@
     "source": "greenhouse",
     "handle": "navvis",
     "tier": "global",
-    "sde2_ctc_lpa": "",
+    "sde2_ctc_lpa": "60-80 (offshore)",
     "hires_from_india": "visa-or-relocation",
     "evidence": {
       "title": "Calibration Engineer (F/M/D)",
@@ -2669,7 +1349,7 @@
     "source": "ashby",
     "handle": "photoroom",
     "tier": "global",
-    "sde2_ctc_lpa": "",
+    "sde2_ctc_lpa": "70-100 (offshore)",
     "hires_from_india": "visa-or-relocation",
     "evidence": {
       "title": "Product ML Engineer",
@@ -2685,7 +1365,7 @@
     "source": "greenhouse",
     "handle": "scout24",
     "tier": "global",
-    "sde2_ctc_lpa": "",
+    "sde2_ctc_lpa": "65-90 (offshore)",
     "hires_from_india": "visa-or-relocation",
     "evidence": {
       "title": "Lead Security Engineer (d/m/f)",
@@ -2701,7 +1381,7 @@
     "source": "greenhouse",
     "handle": "wallapop",
     "tier": "global",
-    "sde2_ctc_lpa": "",
+    "sde2_ctc_lpa": "50-75 (offshore)",
     "hires_from_india": "visa-or-relocation",
     "evidence": {
       "title": "MLOps Engineer",
@@ -2717,7 +1397,7 @@
     "source": "ashby",
     "handle": "luxor",
     "tier": "global",
-    "sde2_ctc_lpa": "",
+    "sde2_ctc_lpa": "60-95 (remote)",
     "hires_from_india": "remote",
     "evidence": {
       "title": "Data Engineer",
@@ -2733,7 +1413,7 @@
     "source": "greenhouse",
     "handle": "karat",
     "tier": "global",
-    "sde2_ctc_lpa": "",
+    "sde2_ctc_lpa": "45-65",
     "hires_from_india": "remote",
     "evidence": {
       "title": "Senior Technical Content Development Engineer (India)",
@@ -2749,7 +1429,7 @@
     "source": "greenhouse",
     "handle": "turing",
     "tier": "global",
-    "sde2_ctc_lpa": "",
+    "sde2_ctc_lpa": "45-80 (remote)",
     "hires_from_india": "remote",
     "evidence": {
       "title": "Staff Software Engineer",
@@ -2765,7 +1445,7 @@
     "source": "ashby",
     "handle": "kestra",
     "tier": "global",
-    "sde2_ctc_lpa": "",
+    "sde2_ctc_lpa": "50-80 (remote)",
     "hires_from_india": "remote",
     "evidence": {
       "title": "Senior Security Engineer",
@@ -2781,7 +1461,7 @@
     "source": "ashby",
     "handle": "supabase",
     "tier": "global",
-    "sde2_ctc_lpa": "",
+    "sde2_ctc_lpa": "80-130 (remote)",
     "hires_from_india": "remote",
     "evidence": {
       "title": "AI Platform Engineer",
@@ -2797,7 +1477,7 @@
     "source": "ashby",
     "handle": "railway",
     "tier": "global",
-    "sde2_ctc_lpa": "",
+    "sde2_ctc_lpa": "80-130 (remote)",
     "hires_from_india": "remote",
     "evidence": {
       "title": "Senior Full-Stack Engineer - Product",
@@ -2813,7 +1493,7 @@
     "source": "ashby",
     "handle": "adjoe",
     "tier": "global",
-    "sde2_ctc_lpa": "",
+    "sde2_ctc_lpa": "55-80 (offshore)",
     "hires_from_india": "visa-or-relocation",
     "evidence": {
       "title": "QA Engineer (f/m/d)",
@@ -2824,36 +1504,12 @@
     }
   },
   {
-    "company": "Cvent",
-    "domain": "",
-    "source": "jibe",
-    "handle": "careers.cvent.com",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
     "company": "Thought Machine",
     "domain": "",
     "source": "ashby",
     "handle": "thought-machine",
     "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Broccoli AI",
-    "domain": "",
-    "source": "ashby",
-    "handle": "broccoli",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Nike",
-    "domain": "",
-    "source": "workday",
-    "handle": "nike.wd1/nke",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "65-95 (offshore)"
   },
   {
     "company": "Wheely",
@@ -2861,23 +1517,7 @@
     "source": "greenhouse",
     "handle": "wheely",
     "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "CertifyOS",
-    "domain": "",
-    "source": "ashby",
-    "handle": "certifyos",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "PUMA",
-    "domain": "",
-    "source": "workday",
-    "handle": "puma.wd502/Jobs_at_Puma",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "60-90 (offshore)"
   },
   {
     "company": "Checkout.com",
@@ -2885,23 +1525,7 @@
     "source": "ashby",
     "handle": "checkout.com",
     "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Porter",
-    "domain": "",
-    "source": "careers-page",
-    "handle": "https://porter.darwinbox.in/ms/candidatev2/main/careers/allJobs",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "NCR Voyix",
-    "domain": "",
-    "source": "workday",
-    "handle": "ncr.wd1/ext_apac",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "65-95 (offshore)"
   },
   {
     "company": "Priceline",
@@ -2909,7 +1533,7 @@
     "source": "workday",
     "handle": "priceline.wd1/Priceline",
     "tier": "shortlist",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "45-65"
   },
   {
     "company": "JioStar",
@@ -2917,7 +1541,7 @@
     "source": "workday",
     "handle": "jiostar.wd102/JioStar",
     "tier": "shortlist",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "40-60"
   },
   {
     "company": "Kong",
@@ -2925,7 +1549,7 @@
     "source": "ashby",
     "handle": "kong",
     "tier": "shortlist",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "50-75"
   },
   {
     "company": "Klaviyo",
@@ -2933,7 +1557,7 @@
     "source": "greenhouse",
     "handle": "klaviyo",
     "tier": "shortlist",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "65-100 (offshore)"
   },
   {
     "company": "Olo",
@@ -2941,7 +1565,7 @@
     "source": "lever",
     "handle": "olo",
     "tier": "shortlist",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "55-85 (offshore)"
   },
   {
     "company": "Kaluza",
@@ -2949,7 +1573,7 @@
     "source": "greenhouse",
     "handle": "kaluza",
     "tier": "shortlist",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "55-80 (offshore)"
   },
   {
     "company": "Conviva",
@@ -2957,7 +1581,7 @@
     "source": "greenhouse",
     "handle": "conviva",
     "tier": "shortlist",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "45-65"
   },
   {
     "company": "Cyberhaven",
@@ -2965,31 +1589,15 @@
     "source": "ashby",
     "handle": "cyberhaven",
     "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Tesco",
-    "domain": "",
-    "source": "careers-page",
-    "handle": "https://careers.tesco.com/en_GB/careers/SearchJobs",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "LoadShare Networks",
-    "domain": "",
-    "source": "careers-page",
-    "handle": "https://careers.loadshare.net/loadshare/jobslist",
-    "tier": "shortlist",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "60-90 (offshore)"
   },
   {
     "company": "Abacus.AI",
     "domain": "abacus.ai",
-    "source": "linkedin-company",
-    "handle": "19205405",
+    "source": "careers-page",
+    "handle": "https://abacus.ai/careers",
     "tier": "infra-saas",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "50-80"
   },
   {
     "company": "Coveo",
@@ -2997,7 +1605,7 @@
     "source": "greenhouse",
     "handle": "coveoen",
     "tier": "infra-saas",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "40-55"
   },
   {
     "company": "Estee Advisors",
@@ -3005,15 +1613,15 @@
     "source": "careers-page",
     "handle": "https://esteeadvisors.com/careers",
     "tier": "quant",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "40-75"
   },
   {
     "company": "Ebullient Securities",
     "domain": "ebullientsecurities.com",
-    "source": "linkedin-company",
-    "handle": "83526438",
+    "source": "careers-page",
+    "handle": "https://ebullientsecurities.com/careers",
     "tier": "quant",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "40-75"
   },
   {
     "company": "Obsidian Capital",
@@ -3021,7 +1629,7 @@
     "source": "careers-page",
     "handle": "https://obsidiancapital.in/careers/",
     "tier": "quant",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "40-75"
   },
   {
     "company": "Point72",
@@ -3029,7 +1637,7 @@
     "source": "greenhouse",
     "handle": "point72",
     "tier": "quant",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "55-100"
   },
   {
     "company": "Caxton Associates",
@@ -3037,23 +1645,23 @@
     "source": "workable",
     "handle": "caxton",
     "tier": "quant",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "65-110 (offshore)"
   },
   {
     "company": "Optiver",
     "domain": "optiver.com",
-    "source": "linkedin-company",
-    "handle": "13216",
+    "source": "careers-page",
+    "handle": "https://optiver.com/careers",
     "tier": "quant",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "80-150 (offshore)"
   },
   {
     "company": "Citadel Securities",
     "domain": "citadelsecurities.com",
-    "source": "linkedin-company",
-    "handle": "15259345",
+    "source": "careers-page",
+    "handle": "https://www.citadelsecurities.com/careers",
     "tier": "quant",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "100+ (offshore)"
   },
   {
     "company": "Hudson River Trading",
@@ -3061,30 +1669,14 @@
     "source": "greenhouse",
     "handle": "wehrtyou",
     "tier": "quant",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Worldline",
-    "domain": "worldline.com",
-    "source": "linkedin-company",
-    "handle": "2611817",
-    "tier": "infra-saas",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "100+ (offshore)"
   },
   {
     "company": "Whatfix",
     "domain": "whatfix.com",
-    "source": "linkedin-company",
-    "handle": "2058906",
+    "source": "careers-page",
+    "handle": "https://whatfix.com/careers",
     "tier": "infra-saas",
-    "sde2_ctc_lpa": ""
-  },
-  {
-    "company": "Browserling",
-    "domain": "browserling.com",
-    "source": "linkedin-company",
-    "handle": "15739980",
-    "tier": "infra-saas",
-    "sde2_ctc_lpa": ""
+    "sde2_ctc_lpa": "40-50"
   }
 ]

@@ -6,6 +6,12 @@ import { writeOutboxEvent } from './outbox.js';
 import { bestEffort } from '../lib/errorHandler.js';
 import { setStatus } from './runLog.js';
 
+export class SubmissionPersistenceError extends Error {
+  constructor(cause: unknown) {
+    super('The site confirmed submission, but saving the confirmation failed. Reconcile before retrying.', { cause });
+  }
+}
+
 /**
  * Autopilot hands over and moves on rather than parking. The page stays open
  * (the runner leaves it) so you can finish it there by hand.
@@ -29,7 +35,13 @@ export async function markSubmitted(
   confirmation: string,
   learned?: { fields: FormField[]; answers: Map<string, ResolvedAnswer>; companyKey: string },
 ): Promise<void> {
-  await prisma.$transaction(async (tx) => {
+  try {
+    // Manual submission may be confirmed before the engine enters SUBMITTING.
+    await prisma.application.updateMany({
+      where: { id: applicationId, status: { not: 'SUBMITTED' } },
+      data: { reconciliationRequired: true },
+    });
+    await prisma.$transaction(async (tx) => {
     const app = await tx.application.update({
       where: { id: applicationId },
       data: { status: 'SUBMITTED', submittedAt: new Date(), confirmation, blockedReason: null },
@@ -40,11 +52,16 @@ export async function markSubmitted(
       ...(learned ? { learned: {
         fields: learned.fields,
         // The in-memory privacy flag must be applied before serializing.
-        answers: [...learned.answers].filter(([, answer]) => !thisApplicationOnly.has(answer)),
+        answers: [...learned.answers].filter(([, answer]) =>
+          !thisApplicationOnly.has(answer) && (answer.remember || answer.source === 'USER') &&
+          answer.source !== 'GENERATED' && answer.source !== 'SKIPPED' && answer.value !== null),
         companyKey: learned.companyKey,
       } } : {}),
     }, tx);
-  });
+    });
+  } catch (error) {
+    throw new SubmissionPersistenceError(error);
+  }
   await bestEffort(() => bus.emitEvent(applicationId, 'STATUS', 'Submitted.', { status: 'SUBMITTED' }),
     { operation: 'submissionStatusEvent', entityId: applicationId });
 }

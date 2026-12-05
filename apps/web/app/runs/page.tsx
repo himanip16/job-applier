@@ -55,6 +55,7 @@ export default function RunsPage() {
   const [busy, setBusy] = useState(false);
   const [asking, setAsking] = useState(false);
   const [retrying, setRetrying] = useState<string | null>(null);
+  const [menuOpen, setMenuOpen] = useState<string | null>(null);
   const [bucket, setBucket] = useState<Bucket>('ALL');
   const [query, setQuery] = useState('');
   const [ats, setAts] = useState('');
@@ -125,6 +126,15 @@ export default function RunsPage() {
     return () => clearInterval(t);
   }, []);
 
+  // Close action menu when clicking outside
+  useEffect(() => {
+    const handleClickOutside = () => setMenuOpen(null);
+    if (menuOpen) {
+      document.addEventListener('click', handleClickOutside);
+      return () => document.removeEventListener('click', handleClickOutside);
+    }
+  }, [menuOpen]);
+
   async function add(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true);
@@ -174,37 +184,30 @@ export default function RunsPage() {
         </div>
       )}
 
-      <div className="panel">
-        <h2>Apply to a job</h2>
-        <p className="sub">
-          Paste the posting URL. Greenhouse, Lever, Ashby and Workable have dedicated handling;
-          anything else falls back to reading the form off the page.
-        </p>
-        <form onSubmit={add}>
-          <div className="row">
-            <input
-              type="url"
-              required
-              placeholder="https://job-boards.greenhouse.io/acme/jobs/1234567"
-              value={url}
-              onChange={(e) => setUrl(e.target.value)}
-              style={{ flex: 1, minWidth: '18rem' }}
-            />
-            <button className="primary" disabled={busy}>
-              {busy ? 'Starting…' : 'Start'}
-            </button>
-          </div>
-          <label className="row small" style={{ marginTop: '.7rem' }}>
+      <div className="panel" style={{ padding: '0.7rem 0.9rem' }}>
+        <form onSubmit={add} className="row" style={{ gap: '0.5rem', alignItems: 'center' }}>
+          <input
+            type="url"
+            required
+            placeholder="Paste job URL (Greenhouse, Lever, Ashby, Workable supported)"
+            value={url}
+            onChange={(e) => setUrl(e.target.value)}
+            style={{ flex: 1, minWidth: '16rem' }}
+          />
+          <label className="row small" style={{ margin: 0, gap: '0.4rem', flexWrap: 'nowrap' }}>
             <input
               type="checkbox"
               checked={review}
               onChange={(e) => setReview(e.target.checked)}
               style={{ width: 'auto' }}
             />
-            <span>Stop for my review before submitting</span>
+            <span className="muted">Review before submit</span>
           </label>
+          <button className="primary" disabled={busy} style={{ flex: 'none' }}>
+            {busy ? 'Starting…' : 'Start'}
+          </button>
         </form>
-        {error && <p className="notice bad" style={{ marginTop: '.8rem' }}>{error}</p>}
+        {error && <p className="notice bad" style={{ marginTop: '0.6rem' }}>{error}</p>}
       </div>
 
       <div className="panel">
@@ -230,36 +233,31 @@ export default function RunsPage() {
                 );
               })}
             </div>
-            <div className="toolbar">
-              <label className="field grow">
-                <span className="cap">Search</span>
-                <input
-                  type="search"
-                  placeholder="Role, company or URL"
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                />
-              </label>
-              <label className="field">
-                <span className="cap">ATS</span>
-                <select value={ats} onChange={(e) => setAts(e.target.value)}>
-                  <option value="">All</option>
-                  {atsOptions.map((a) => (
-                    <option key={a} value={a}>{a}</option>
-                  ))}
-                </select>
-              </label>
-              <label className="field">
-                <span className="cap">Started</span>
-                <select value={since} onChange={(e) => setSince(e.target.value)}>
-                  {SINCE.map((s) => (
-                    <option key={s.value} value={s.value}>{s.label}</option>
-                  ))}
-                </select>
-              </label>
+            <div className="toolbar toolbar-compact">
+              <input
+                type="search"
+                placeholder="Search role, company or URL"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                style={{ flex: 1, minWidth: '12rem' }}
+              />
+              <select value={ats} onChange={(e) => setAts(e.target.value)} style={{ width: 'auto' }}>
+                <option value="">All ATS</option>
+                {atsOptions.map((a) => (
+                  <option key={a} value={a}>{a}</option>
+                ))}
+              </select>
+              <select value={since} onChange={(e) => setSince(e.target.value)} style={{ width: 'auto' }}>
+                {SINCE.map((s) => (
+                  <option key={s.value} value={s.value}>{s.label}</option>
+                ))}
+              </select>
+              <span className="muted small nums" style={{ marginLeft: 'auto' }}>
+                {shown.length} of {rows.length}
+              </span>
               {filtering && (
                 <button
-                  className="ghost"
+                  className="ghost small"
                   onClick={() => {
                     setBucket('ALL');
                     setQuery('');
@@ -270,9 +268,6 @@ export default function RunsPage() {
                   Clear
                 </button>
               )}
-              <span className="toolbar-note">
-                {shown.length} of {rows.length}
-              </span>
             </div>
           </div>
         )}
@@ -288,6 +283,7 @@ export default function RunsPage() {
                 <th>Status</th>
                 <th>Needs you</th>
                 <th>Started</th>
+                <th style={{ width: '2.5rem' }}></th>
               </tr>
             </thead>
             <tbody>
@@ -301,12 +297,21 @@ export default function RunsPage() {
                   style={{ cursor: 'pointer' }}
                 >
                   <td style={{ overflowWrap: 'anywhere' }}>
-                    <a href={`/applications/${r.id}`} title="Open this run">
-                      {r.job.title === 'pending' ? r.job.url : `${r.job.title} — ${r.job.company}`}
-                    </a>{' '}
-                    <a href={r.job.url} target="_blank" rel="noreferrer" className="small muted" title="The job posting">
-                      posting
-                    </a>
+                    <div>
+                      <strong style={{ color: 'var(--text)' }}>
+                        {r.job.title === 'pending' ? r.job.url : r.job.title}
+                      </strong>
+                      {r.job.title !== 'pending' && (
+                        <span className="muted" style={{ marginLeft: '0.4rem' }}>
+                          {r.job.company}
+                        </span>
+                      )}
+                      {r.job.ats && r.job.ats !== 'unknown' && (
+                        <span className="src" style={{ marginLeft: '0.5rem' }}>
+                          {r.job.ats}
+                        </span>
+                      )}
+                    </div>
                     {r.blockedReason && (
                       <div
                         className="muted small"
@@ -316,6 +321,7 @@ export default function RunsPage() {
                           WebkitLineClamp: 2,
                           WebkitBoxOrient: 'vertical',
                           overflow: 'hidden',
+                          marginTop: '0.25rem',
                         }}
                       >
                         {shortReason(r.blockedReason)}
@@ -323,45 +329,7 @@ export default function RunsPage() {
                     )}
                   </td>
                   <td>
-                    <span className="row" style={{ gap: '.4rem', flexWrap: 'nowrap' }}>
-                      <span className={`pill ${r.status}`}>{r.status.replace('_', ' ')}</span>
-                      {canRetry(r, active) && (
-                        <button
-                          className="ghost small"
-                          disabled={retrying !== null}
-                          onClick={() => retry(r.id)}
-                          title={
-                            r.requiresReview
-                              ? 'Retry this application. It stops for your review before submitting.'
-                              : 'Retry this application. Auto-apply is on for it: it submits without asking.'
-                          }
-                          aria-label="Retry"
-                        >
-                          <Icon name="refresh" size={14} className={retrying === r.id ? 'spin' : undefined} />
-                        </button>
-                      )}
-                      {(r.status === 'FAILED' || r.status === 'CANCELLED') && (
-                        <button
-                          className="ghost small"
-                          disabled={retrying !== null}
-                          onClick={() => handleRestart(r.id)}
-                          title="Start over from the beginning, discarding this run's answers and log"
-                          aria-label="Restart from scratch"
-                        >
-                          <Icon name="arrowRight" size={14} />
-                        </button>
-                      )}
-                      {r.status !== 'SUBMITTED' && (
-                        <button
-                          className="ghost small"
-                          onClick={() => markSubmitted(r)}
-                          title="Mark as submitted (you applied yourself)"
-                          aria-label="Mark as submitted"
-                        >
-                          <Icon name="check" size={14} />
-                        </button>
-                      )}
-                    </span>
+                    <span className={`pill ${r.status}`}>{r.status.replace('_', ' ')}</span>
                   </td>
                   <td className="small">
                     {r._count.pending > 0 ? (
@@ -376,6 +344,86 @@ export default function RunsPage() {
                   </td>
                   <td className="small muted nums" title={new Date(r.createdAt).toLocaleString()}>
                     {new Date(r.createdAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}
+                  </td>
+                  <td style={{ textAlign: 'right', verticalAlign: 'middle' }}>
+                    <div style={{ position: 'relative' }}>
+                      <button
+                        className="ghost small"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setMenuOpen(menuOpen === r.id ? null : r.id);
+                        }}
+                        aria-label="Actions"
+                      >
+                        <Icon name="more" size={16} />
+                      </button>
+                      {menuOpen === r.id && (
+                        <div
+                          className="action-menu"
+                          onClick={(e) => e.stopPropagation()}
+                          style={{
+                            position: 'absolute',
+                            right: 0,
+                            top: '100%',
+                            zIndex: 10,
+                            minWidth: '8rem',
+                            background: 'var(--panel)',
+                            border: '1px solid var(--border)',
+                            borderRadius: 'var(--radius)',
+                            boxShadow: 'var(--shadow-md)',
+                            padding: '0.3rem 0',
+                          }}
+                        >
+                          <button
+                            className="ghost"
+                            style={{ width: '100%', textAlign: 'left', padding: '0.4rem 0.7rem', fontSize: 'var(--fs-sm)' }}
+                            onClick={() => {
+                              window.location.href = `/applications/${r.id}`;
+                            }}
+                          >
+                            Open
+                          </button>
+                          {canRetry(r, active) && (
+                            <button
+                              className="ghost"
+                              style={{ width: '100%', textAlign: 'left', padding: '0.4rem 0.7rem', fontSize: 'var(--fs-sm)' }}
+                              onClick={() => {
+                                setMenuOpen(null);
+                                retry(r.id);
+                              }}
+                              disabled={retrying !== null}
+                            >
+                              Retry
+                            </button>
+                          )}
+                          {(r.status === 'FAILED' || r.status === 'CANCELLED') && (
+                            <button
+                              className="ghost"
+                              style={{ width: '100%', textAlign: 'left', padding: '0.4rem 0.7rem', fontSize: 'var(--fs-sm)' }}
+                              onClick={() => {
+                                setMenuOpen(null);
+                                handleRestart(r.id);
+                              }}
+                              disabled={retrying !== null}
+                            >
+                              Restart
+                            </button>
+                          )}
+                          {r.status !== 'SUBMITTED' && (
+                            <button
+                              className="ghost"
+                              style={{ width: '100%', textAlign: 'left', padding: '0.4rem 0.7rem', fontSize: 'var(--fs-sm)' }}
+                              onClick={() => {
+                                setMenuOpen(null);
+                                markSubmitted(r);
+                              }}
+                            >
+                              Mark submitted
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
                   </td>
                 </tr>
               ))}

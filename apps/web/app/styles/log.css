@@ -11,3 +11,44 @@
 .log .WARNING { color: var(--warn); }
 .log .STATUS { color: var(--accent); }
 .log .MEMORY_WRITTEN, .log .FIELD_RESOLVED { color: var(--good); }
+
+/* Application-specific log styling */
+.application-log {
+  min-height: 400px;
+  max-height: 600px;
+  font-size: 13px;
+  line-height: 1.7;
+}
+.application-log .line {
+  padding: 0.2rem 0;
+  border-bottom: 1px solid transparent;
+}
+.application-log .line:hover {
+  background: var(--panel-2);
+  border-radius: 4px;
+}
+.application-log .log-error {
+  color: var(--bad);
+  font-weight: 500;
+}
+.application-log .log-warning {
+  color: var(--warn);
+}
+.application-log .log-status {
+  color: var(--accent);
+  font-weight: 500;
+}
+.application-log .log-success {
+  color: var(--good);
+}
+.application-log .log-field_filled {
+  color: var(--good);
+}
+.application-log .log-question_asked {
+  color: var(--warn);
+  font-weight: 500;
+}
+.application-log .log-blocked {
+  color: var(--bad);
+  font-weight: 600;
+}

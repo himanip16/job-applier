@@ -380,8 +380,6 @@ export default function DiscoverPage() {
    *
    * The server queues the lot in one request and works through them a few at
    * a time (five by default), so nothing here has to stay open once it returns.
-   *
-   * Only deep-scored (model-read) jobs are allowed for unattended submission.
    */
   async function autoApplyPicked() {
     setBusy('collect');
@@ -394,18 +392,9 @@ export default function DiscoverPage() {
         body: JSON.stringify({ ids: picked }),
       });
       const allPickedLeads = r.leads;
-      // Filter to only deep-scored jobs
-      const deepScoredLeads = allPickedLeads.filter((l) => l.deepScored);
-      const deepScoredIds = deepScoredLeads.map((l) => l.id);
-      console.log('autoApplyPicked called:', { picked, deepScoredIds, allPickedLeadsCount: allPickedLeads.length });
-      if (deepScoredIds.length === 0) {
-        setFlash('Only deep-scored jobs (marked "match" not "quick match") can be auto-applied. Use Rescore selected first.');
-        return;
-      }
-      if (deepScoredIds.length < picked.length) {
-        setFlash(`${deepScoredIds.length} of ${picked.length} selected jobs are deep-scored. Only those will be auto-applied.`);
-      }
-      await autoApply(deepScoredIds, (n) => `${n} ticked job${n === 1 ? '' : 's'}`, deepScoredLeads);
+      const allPickedIds = allPickedLeads.map((l) => l.id);
+      console.log('autoApplyPicked called:', { picked, allPickedIds, allPickedLeadsCount: allPickedLeads.length });
+      await autoApply(allPickedIds, (n) => `${n} ticked job${n === 1 ? '' : 's'}`, allPickedLeads);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -417,8 +406,7 @@ export default function DiscoverPage() {
    * Autopilot over the whole list: every job you have not acted on (For you
    * and Saved) whose match is at least AUTO_APPLY_MIN_MATCH, across all pages.
    *
-   * Only deep-scored (model-read) jobs are included for unattended submission,
-   * and the same eligibility rules shown in the list are applied.
+   * The same eligibility rules shown in the list are applied.
    */
   async function autoApplyGoodMatches() {
     setBusy('collect');
@@ -428,10 +416,9 @@ export default function DiscoverPage() {
     try {
       for (const status of ['NEW', 'SHORTLISTED']) {
         for (let p = 1; ; p++) {
-          // Require deep scoring (model-read) for unattended submission
           // Apply the same filters as the list: excludeSenior, country, etc.
           const filterParams = queryString(
-            { ...view, status, sort: 'score', depth: 'deep', minScore: String(AUTO_APPLY_MIN_MATCH) },
+            { ...view, status, sort: 'score', minScore: String(AUTO_APPLY_MIN_MATCH) },
             p,
           );
           const r = await api<{ leads: Lead[]; pages: number }>(`/api/leads?${filterParams}`);
@@ -449,7 +436,7 @@ export default function DiscoverPage() {
       setBusy(null);
     }
     if (!leadsToApply.length) {
-      setFlash(`No deep-scored jobs at ${AUTO_APPLY_MIN_MATCH}%+ match waiting to be applied to.`);
+      setFlash(`No jobs at ${AUTO_APPLY_MIN_MATCH}%+ match waiting to be applied to.`);
       return;
     }
     const ids = leadsToApply.map((l) => l.id);

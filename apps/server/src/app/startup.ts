@@ -6,6 +6,7 @@ import { startScheduler } from '../lib/scheduler.js';
 import { rescoreLexically } from '../discovery/rescoring/lexicalRescoring.js';
 import { reconcileLeads } from '../engine/leadSync.js';
 import { recoverInterruptedRuns } from '../engine/queue.js';
+import { acquireWorker } from '../automation/workerLease.js';
 
 /**
  * Load persistent state before accepting requests. In particular, saved keys
@@ -18,8 +19,14 @@ export async function prepareRuntime() {
   const savedSettings = await loadSettings();
   if (savedSettings) logger.info({ count: savedSettings }, 'Loaded settings saved from UI');
 
-  const recovered = await recoverInterruptedRuns();
-  if (recovered) logger.info({ count: recovered }, 'Requeued runs interrupted by restart');
+  // Acquire worker lease before recovering interrupted runs
+  const workerAcquired = await acquireWorker();
+  if (workerAcquired) {
+    const recovered = await recoverInterruptedRuns();
+    if (recovered) logger.info({ count: recovered }, 'Requeued runs interrupted by restart');
+  } else {
+    logger.warn('Could not acquire worker lease; skipping run recovery');
+  }
 
   const moved = Object.entries(await reconcileLeads().catch(() => ({})));
   if (moved.length) logger.info({ moved: Object.fromEntries(moved) }, 'Re-sorted job cards after run status changes');
