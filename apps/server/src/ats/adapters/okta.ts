@@ -2,7 +2,7 @@ import type { Page } from 'playwright';
 import type { FormField, FieldOption } from '@ja/shared';
 import { extractFields } from '../../browser/extract.js';
 import { openApplicationForm } from '../../browser/openForm.js';
-import type { AtsAdapter, JobMeta } from '../types.js';
+import type { AtsAdapter, JobMeta, SubmitResult } from '../types.js';
 
 /**
  * Okta job boards (okta.com/company/careers).
@@ -54,51 +54,52 @@ export const oktaAdapter: AtsAdapter = {
   async extractForm(page) {
     // Okta forms may need special handling for their custom structure
     // First try standard extraction
-    let fields = await extractFields(page, { harvestComboboxOptions: true });
-    
+    let fields = await extractFields(page as Page, { harvestComboboxOptions: true });
+
     // If standard extraction didn't find enough fields, try Okta-specific selectors
     if (fields.length < 5) {
-      fields = await extractOktaFields(page);
+      fields = await extractOktaFields(page as Page);
     }
-    
+
     return fields.map(refineOktaField);
   },
 
   fileInputs(fields) {
     return {
-      resume: fields.find((f) => 
+      resume: fields.find((f) =>
         f.kind === 'FILE' && /resume|cv/i.test(f.label + f.selector)
       ),
-      coverLetter: fields.find((f) => 
+      coverLetter: fields.find((f) =>
         f.kind === 'FILE' && /cover/i.test(f.label + f.selector)
       ),
     };
   },
 
-  async submit(page) {
+  async submit(page): Promise<SubmitResult> {
     // Okta uses a specific submit button selector
     const btn = page
       .locator('.okta-careers-job-form button[type="submit"], button[data-drupal-selector="edit-submit-button"]')
       .filter({ hasText: /submit application/i })
       .first();
-    
+
     if (await btn.count()) {
       await btn.scrollIntoViewIfNeeded();
       await btn.click();
-      return;
+      return { outcome: 'UNKNOWN', detail: 'Submit clicked, awaiting confirmation' };
     }
-    
+
     // Fallback to generic submit
     const byRole = page.getByRole('button', { name: /submit/i });
     if (await byRole.count()) {
       await byRole.first().click();
     }
+    return { outcome: 'UNKNOWN', detail: 'Submit clicked, awaiting confirmation' };
   },
 
   async attachFile(page, field, filePath) {
     // Okta uses custom AJAX upload buttons that need to be clicked
     const selector = field.selector;
-    
+
     // First, check if there's a format radio button selection (Upload PDF vs Paste)
     // Okta's form has radio buttons like: edit-resume-format-upload-pdf
     const fieldIdMatch = selector.match(/data-ja-field="([^"]+)"/);
@@ -113,12 +114,12 @@ export const oktaAdapter: AtsAdapter = {
 
     // Look for Okta's custom upload button (edit-resume-upload-button pattern)
     const uploadButton = page.locator('button[name$="_upload_button"]').first();
-    
+
     if (await uploadButton.count()) {
       // Click the upload button to trigger file selection
       try {
         const [fileChooser] = await Promise.all([
-          page.waitForEvent('filechooser', { timeout: 10_000 }),
+          (page as Page).waitForEvent('filechooser', { timeout: 10_000 }),
           uploadButton.click(),
         ]);
         await fileChooser.setFiles(filePath);

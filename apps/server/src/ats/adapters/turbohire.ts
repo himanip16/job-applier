@@ -1,6 +1,6 @@
 import type { Page } from 'playwright';
 import { fileHint } from '../types.js';
-import type { AtsAdapter, JobMeta } from '../types.js';
+import type { AtsAdapter, JobMeta, SubmitResult } from '../types.js';
 import { extractFields } from '../../browser/extract.js';
 import { NeedsHumanError, clearInterstitial, openApplicationForm } from '../../browser/openForm.js';
 import { settle } from '../../browser/steps.js';
@@ -127,9 +127,9 @@ export const turboHireAdapter: AtsAdapter = {
   },
 
   async extractForm(page) {
-    await openAdditionalFields(page);
+    await openAdditionalFields(page as Page);
     await page.evaluate(nameControls).catch(() => {});
-    const fields = await extractFields(page, { harvestComboboxOptions: true });
+    const fields = await extractFields(page as Page, { harvestComboboxOptions: true });
     // The row date boxes take a whole DD/MM/YYYY date (DD-MM-YYYY for
     // "Passed on"); without saying so, a start date went in as "Oct 2025" or
     // was left blank, and "Passed on" got a bare "2021".
@@ -154,7 +154,7 @@ export const turboHireAdapter: AtsAdapter = {
     };
   },
 
-  async submit(page) {
+  async submit(page): Promise<SubmitResult> {
     // The Additional Fields drawer keeps nothing until its own Save.
     const save = page.locator('[test-id="set-btn-save"]').first();
     if (await save.isVisible().catch(() => false)) {
@@ -164,9 +164,10 @@ export const turboHireAdapter: AtsAdapter = {
     const byRole = page.getByRole('button', { name: /^(submit|submit application|apply|apply now)$/i });
     if (await byRole.count()) {
       await byRole.last().click();
-      return;
+      return { outcome: 'UNKNOWN', detail: 'Submit clicked, awaiting confirmation' };
     }
     await page.locator('form button[type="submit"], [role="dialog"] button[type="submit"]').first().click();
+    return { outcome: 'UNKNOWN', detail: 'Submit clicked, awaiting confirmation' };
   },
 
   notes: [

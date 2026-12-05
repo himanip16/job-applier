@@ -62,7 +62,7 @@ export function formatLeads(
         ? { baseMedian: rep.baseMedian, totalMedian: rep.totalMedian, baseReports: rep.baseReports, totalReports: rep.totalReports }
         : null,
       interviews90d: rep?.interviews90d ?? 0,
-      leetcode: rep?.links ?? [],
+      leetcode: rep?.links?.map((link) => link.url) ?? [],
     };
   });
 }

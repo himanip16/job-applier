@@ -12,6 +12,7 @@
 import { prisma } from '../lib/db.js';
 import { cleanupVerdict } from '../discovery/leadCleanup.js';
 import { candidateConstraints } from '../discovery/hardRules.js';
+import type { WorkMode } from '../discovery/sources/text.js';
 
 const apply = process.argv.includes('--apply');
 const showKept = process.argv.includes('--kept');
@@ -55,7 +56,9 @@ const cuts: Cut[] = [];
 const kept: typeof leads = [];
 
 for (const lead of leads) {
-  const verdict = cleanupVerdict(lead, candidateYears);
+  // Convert boolean remote to WorkMode
+  const workMode: WorkMode = lead.remote ? 'remote' : 'onsite';
+  const verdict = cleanupVerdict({ ...lead, remote: workMode }, candidateYears);
   if (verdict) {
     cuts.push({
       id: lead.id,

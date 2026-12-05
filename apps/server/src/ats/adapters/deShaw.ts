@@ -161,7 +161,7 @@ export const deShawAdapter: AtsAdapter = {
   },
 
   async extractForm(scope: PageOrFrame) {
-    return extractFields(scope, { harvestComboboxOptions: true });
+    return extractFields(scope as Page, { harvestComboboxOptions: true });
   },
 
   fileInputs(fields) {
@@ -182,8 +182,9 @@ export const deShawAdapter: AtsAdapter = {
     }
     await target.scrollIntoViewIfNeeded().catch(() => {});
     await target.click();
-    if (scope instanceof Page) {
-      await scope.waitForURL(/application-success\.html/i, { timeout: 30_000 }).catch(() => {});
+    // Only Page has waitForURL, not Frame
+    if ('context' in scope) {
+      await (scope as Page).waitForURL(/application-success\.html/i, { timeout: 30_000 }).catch(() => {});
     }
     return { outcome: 'UNKNOWN', detail: 'Submit clicked, awaiting confirmation' };
   },

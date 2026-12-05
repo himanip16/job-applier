@@ -1,3 +1,5 @@
+import type { Page } from 'playwright';
+import type { FormField } from '@ja/shared';
 import { fileHint } from '../types.js';
 import type { AtsAdapter, JobMeta, PageOrFrame, SubmitResult } from '../types.js';
 import { extractFields } from '../../browser/extract.js';
@@ -50,7 +52,10 @@ export const leverAdapter: AtsAdapter = {
     });
 
     let descriptionText = '';
-    const detail = await (scope as Page).context().newPage();
+    // Lever's readJobMeta receives PageOrFrame, but opening a new page requires the Page context
+    // In practice, this is always called with a Page, not a Frame
+    const page = scope as Page;
+    const detail = await page.context().newPage();
     try {
       await detail.goto(postingUrl, { waitUntil: 'domcontentloaded', timeout: 30_000 });
       descriptionText = await detail.evaluate(() =>
@@ -68,9 +73,9 @@ export const leverAdapter: AtsAdapter = {
     return { ...meta, descriptionText };
   },
 
-  async extractForm(page) {
+  async extractForm(page): Promise<FormField[]> {
     // Lever is all native controls, so there is no combobox menu to open.
-    const fields = await extractFields(page, { harvestComboboxOptions: false });
+    const fields = await extractFields(page as Page, { harvestComboboxOptions: false });
     // A <label> wraps the whole question, so its text picks up whatever else
     // sits inside: the location search's hidden "No location found... Loading"
     // and a question's description ("Community BackgroundSelect all that
@@ -113,13 +118,14 @@ export const leverAdapter: AtsAdapter = {
     };
   },
 
-  async submit(page) {
+  async submit(page): Promise<SubmitResult> {
     const btn = page
       .locator('#application-form button[type="submit"], #btn-submit, button.postings-btn')
       .first();
     const target = (await btn.count()) ? btn : page.getByRole('button', { name: /submit/i }).first();
     await target.scrollIntoViewIfNeeded();
     await target.click();
+    return { outcome: 'UNKNOWN', detail: 'Submit clicked, awaiting confirmation' };
   },
 
   notes: [

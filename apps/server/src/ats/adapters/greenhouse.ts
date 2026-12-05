@@ -65,7 +65,7 @@ export const greenhouseAdapter: AtsAdapter = {
   },
 
   async extractForm(scope: PageOrFrame) {
-    const fields = await extractFields(scope, { harvestComboboxOptions: true });
+    const fields = await extractFields(scope as Page, { harvestComboboxOptions: true });
     return fields.map(refineGreenhouseField);
   },
 

@@ -155,7 +155,7 @@ export const icimsAdapter: AtsAdapter = {
   },
 
   async extractForm(scope: PageOrFrame) {
-    const fields = await extractFields(scope);
+    const fields = await extractFields(scope as Page);
     // Answered by beforeAdvance; the person is not asked.
     return fields.filter((f) => !/gdpr_consent_type|accept_gdpr/.test(`${f.name ?? ''} ${f.selector}`));
   },
@@ -185,8 +185,9 @@ export const icimsAdapter: AtsAdapter = {
     }
     await button.scrollIntoViewIfNeeded().catch(() => {});
     await button.click();
-    if (scope instanceof Page) {
-      await scope.waitForLoadState('domcontentloaded', { timeout: 20_000 }).catch(() => {});
+    // Only Page has waitForLoadState, not Frame
+    if ('context' in scope) {
+      await (scope as Page).waitForLoadState('domcontentloaded', { timeout: 20_000 }).catch(() => {});
     }
     return { outcome: 'UNKNOWN', detail: 'Submit clicked, awaiting confirmation' };
   },

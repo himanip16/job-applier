@@ -77,6 +77,8 @@ export function effortFor(task: Task): 'low' | 'medium' | 'high' {
       return 'low';
     case 'fitScoring':
       return 'low';
+    case 'resumeInfoExtraction':
+      return 'low';
     case 'searchPlanning':
       return 'medium';
     case 'essay':

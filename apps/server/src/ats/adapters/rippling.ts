@@ -1,5 +1,6 @@
+import type { Page } from 'playwright';
 import { fileHint } from '../types.js';
-import type { AtsAdapter, JobMeta } from '../types.js';
+import type { AtsAdapter, JobMeta, SubmitResult } from '../types.js';
 import { extractFields } from '../../browser/extract.js';
 import { openApplicationForm } from '../../browser/openForm.js';
 import { stripHtml } from '../../discovery/sources/text.js';
@@ -89,7 +90,7 @@ export const ripplingAdapter: AtsAdapter = {
       }, PHONE_COUNTRY_LABEL)
       .catch(() => {});
 
-    const fields = await extractFields(page);
+    const fields = await extractFields(page as Page);
     // Its list is virtualised - a dozen of ~240 countries are in the DOM at
     // any time - so the harvested options are a misleading sample. Left
     // free-typed, the filler types the country and picks "+91 IN - India".
@@ -107,13 +108,14 @@ export const ripplingAdapter: AtsAdapter = {
     };
   },
 
-  async submit(page) {
+  async submit(page): Promise<SubmitResult> {
     const byType = page.locator('form button[type="submit"]');
     if (await byType.count()) {
       await byType.first().click();
-      return;
+      return { outcome: 'UNKNOWN', detail: 'Submit clicked, awaiting confirmation' };
     }
     await page.getByRole('button', { name: /^(apply|submit( application)?)$/i }).first().click();
+    return { outcome: 'UNKNOWN', detail: 'Submit clicked, awaiting confirmation' };
   },
 
   notes: [

@@ -99,7 +99,7 @@ export const appleAdapter: AtsAdapter = {
   },
 
   async readJobMeta(scope: PageOrFrame): Promise<JobMeta> {
-    return page.evaluate(() => {
+    return scope.evaluate(() => {
       const clean = (s: string | null | undefined) => (s ?? '').replace(/\s+/g, ' ').trim();
       const byId = (id: string) => clean(document.getElementById(id)?.innerText);
       // Only the posting page carries these. On the apply page they are blank,
@@ -124,7 +124,7 @@ export const appleAdapter: AtsAdapter = {
   },
 
   async extractForm(scope: PageOrFrame) {
-    const fields = await extractFields(scope, { harvestComboboxOptions: true });
+    const fields = await extractFields(scope as Page, { harvestComboboxOptions: true });
     const kept = fields.filter((f) => !SKILL_SEARCH.test(`${f.name ?? ''} ${f.selector}`));
     return nameEmploymentFields(scope, kept);
   },

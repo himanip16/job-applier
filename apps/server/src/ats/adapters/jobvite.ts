@@ -143,7 +143,7 @@ export const jobviteAdapter: AtsAdapter = {
   },
 
   async extractForm(scope: PageOrFrame) {
-    const fields = await extractFields(scope);
+    const fields = await extractFields(scope as Page);
     const files = await markFileInputs(scope);
     const fileFields: FormField[] = files.map((place) => ({
       id: `jobvite-${place}`,
@@ -175,8 +175,9 @@ export const jobviteAdapter: AtsAdapter = {
     }
     await target.scrollIntoViewIfNeeded().catch(() => {});
     await target.click();
-    if (scope instanceof Page) {
-      await scope.waitForLoadState('networkidle', { timeout: 20_000 }).catch(() => {});
+    // Only Page has waitForLoadState, not Frame
+    if ('context' in scope) {
+      await (scope as Page).waitForLoadState('networkidle', { timeout: 20_000 }).catch(() => {});
     }
     return { outcome: 'UNKNOWN', detail: 'Submit clicked, awaiting confirmation' };
   },

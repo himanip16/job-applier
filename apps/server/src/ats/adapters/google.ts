@@ -1,3 +1,4 @@
+import type { Page } from 'playwright';
 import { fileHint } from '../types.js';
 import type { AtsAdapter, JobMeta, PageOrFrame, SubmitResult } from '../types.js';
 import { extractFields } from '../../browser/extract.js';
@@ -52,7 +53,7 @@ export const googleAdapter: AtsAdapter = {
   },
 
   async extractForm(scope: PageOrFrame) {
-    return extractFields(scope, { harvestComboboxOptions: true });
+    return extractFields(scope as Page, { harvestComboboxOptions: true });
   },
 
   fileInputs(fields) {

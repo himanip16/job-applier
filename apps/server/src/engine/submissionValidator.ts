@@ -9,7 +9,7 @@ import { whileWaitingOnHuman } from './slots.js';
 import type { BrowserEdits } from './browserEdits.js';
 import { markLeadApplied } from './leadSync.js';
 import type { FieldPlanEntry } from './fieldPlan.js';
-import type { FormField, type ResolvedAnswer } from '@ja/shared';
+import type { FormField, ResolvedAnswer } from '@ja/shared';
 import { persistLearnedAnswers } from './answerPersister.js';
 
 export type SubmissionOutcome = {

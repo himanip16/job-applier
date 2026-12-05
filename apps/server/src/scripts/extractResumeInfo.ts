@@ -9,7 +9,6 @@
  */
 
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { extractResumeText } from '../lib/resumeText.js';
 import { extractResumeInfo, formatExperienceForForm, formatEducationForForm } from '../resume/extractInfo.js';
 
@@ -22,6 +21,10 @@ async function main() {
 
   // Resolve path relative to the project root or make it absolute
   let resumePath = args[0];
+  if (!resumePath) {
+    console.error('Error: No resume path provided');
+    process.exit(1);
+  }
   if (!path.isAbsolute(resumePath)) {
     // If relative, resolve from the current working directory
     resumePath = path.resolve(process.cwd(), resumePath);

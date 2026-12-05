@@ -1,6 +1,6 @@
 import type { Page } from 'playwright';
 import { fileHint } from '../types.js';
-import type { AtsAdapter, JobMeta } from '../types.js';
+import type { AtsAdapter, JobMeta, SubmitResult } from '../types.js';
 import { extractFields } from '../../browser/extract.js';
 import { NeedsHumanError } from '../../browser/openForm.js';
 import { PostingGoneError } from '../../engine/deadPosting.js';
@@ -180,11 +180,11 @@ export const linkedinAdapter: AtsAdapter = {
   async settle(page) {
     // Each step swaps the modal's body in place; give it a beat to draw.
     await page.waitForTimeout(500);
-    await isolateModal(page);
+    await isolateModal(page as Page);
   },
 
   async extractForm(page) {
-    const fields = await extractFields(page, { harvestComboboxOptions: true });
+    const fields = await extractFields(page as Page, { harvestComboboxOptions: true });
     // "Follow <company> to stay up to date" on Review is not a question for you;
     // beforeAdvance unticks it.
     return fields.filter((f) => !/^follow\b/i.test(f.label.trim()) && !/follow-company/i.test(f.selector + (f.name ?? '')));
@@ -209,13 +209,14 @@ export const linkedinAdapter: AtsAdapter = {
       .catch(() => {});
   },
 
-  async submit(page) {
+  async submit(page): Promise<SubmitResult> {
     const byLabel = page.locator('button[aria-label*="submit application" i]:visible');
     if (await byLabel.count()) {
       await byLabel.first().click();
-      return;
+      return { outcome: 'UNKNOWN', detail: 'Submit clicked, awaiting confirmation' };
     }
     await page.getByRole('button', { name: /submit application/i }).first().click();
+    return { outcome: 'UNKNOWN', detail: 'Submit clicked, awaiting confirmation' };
   },
 
   notes: [

@@ -1,5 +1,6 @@
+import type { Page } from 'playwright';
 import { fileHint } from '../types.js';
-import type { AtsAdapter, JobMeta } from '../types.js';
+import type { AtsAdapter, JobMeta, SubmitResult } from '../types.js';
 import { extractFields } from '../../browser/extract.js';
 import { openApplicationForm } from '../../browser/openForm.js';
 
@@ -90,7 +91,7 @@ export const workableAdapter: AtsAdapter = {
   },
 
   async extractForm(page) {
-    return extractFields(page, { harvestComboboxOptions: true });
+    return extractFields(page as Page, { harvestComboboxOptions: true });
   },
 
   fileInputs(fields) {
@@ -100,8 +101,9 @@ export const workableAdapter: AtsAdapter = {
     };
   },
 
-  async submit(page) {
+  async submit(page): Promise<SubmitResult> {
     await page.getByRole('button', { name: /submit application|^submit$/i }).first().click();
+    return { outcome: 'UNKNOWN', detail: 'Submit clicked, awaiting confirmation' };
   },
 
   notes: [

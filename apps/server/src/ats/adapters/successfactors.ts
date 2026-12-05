@@ -1,6 +1,6 @@
 import type { Page } from 'playwright';
 import { fileHint } from '../types.js';
-import type { AtsAdapter, JobMeta } from '../types.js';
+import type { AtsAdapter, JobMeta, SubmitResult } from '../types.js';
 import { extractFields } from '../../browser/extract.js';
 import { matchCanonical } from '@ja/shared';
 
@@ -172,7 +172,7 @@ export const successFactorsAdapter: AtsAdapter = {
   },
 
   async extractForm(page) {
-    const fields = await extractFields(page, { harvestComboboxOptions: true });
+    const fields = await extractFields(page as Page, { harvestComboboxOptions: true });
 
     // Apply SuccessFactors-specific field label mapping
     return fields.map((field) => {
@@ -192,7 +192,7 @@ export const successFactorsAdapter: AtsAdapter = {
     };
   },
 
-  async submit(page) {
+  async submit(page): Promise<SubmitResult> {
     // SuccessFactors submit button typically has a specific data attribute or class
     const submitSelectors = [
       '[data-test-id="submit-application"]',
@@ -205,12 +205,13 @@ export const successFactorsAdapter: AtsAdapter = {
       const button = page.locator(selector).first();
       if (await button.count()) {
         await button.click();
-        return;
+        return { outcome: 'UNKNOWN', detail: 'Submit clicked, awaiting confirmation' };
       }
     }
 
     // Fallback to generic submit
     await page.locator('form button[type="submit"], form input[type="submit"]').first().click();
+    return { outcome: 'UNKNOWN', detail: 'Submit clicked, awaiting confirmation' };
   },
 
   notes: [

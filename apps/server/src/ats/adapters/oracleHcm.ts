@@ -1,6 +1,6 @@
 import type { Page } from 'playwright';
 import { fileHint } from '../types.js';
-import type { AtsAdapter, JobMeta } from '../types.js';
+import type { AtsAdapter, JobMeta, SubmitResult } from '../types.js';
 import { extractFields } from '../../browser/extract.js';
 
 /**
@@ -190,11 +190,11 @@ export const oracleHcmAdapter: AtsAdapter = {
   },
 
   async settle(page) {
-    await settle(page);
+    await settle(page as Page);
   },
 
   async afterWall(page) {
-    await settle(page);
+    await settle(page as Page);
   },
 
   /**
@@ -207,7 +207,7 @@ export const oracleHcmAdapter: AtsAdapter = {
    * on Amex, October 2026).
    */
   async beforeAdvance(page) {
-    await saveProfileEditors(page);
+    await saveProfileEditors(page as Page);
     const boxes = page.locator('input[type="checkbox"].input-row__hidden-control[required]');
     for (let i = 0; i < (await boxes.count()); i++) {
       const box = boxes.nth(i);
@@ -225,9 +225,9 @@ export const oracleHcmAdapter: AtsAdapter = {
     const editor = page.locator(`${PROFILE_EDITOR}:visible`).first();
     if (await editor.count()) {
       await editor.locator('input, textarea').first().waitFor({ state: 'attached', timeout: 8000 }).catch(() => {});
-      await settle(page);
+      await settle(page as Page);
     }
-    const fields = await extractFields(page, { harvestComboboxOptions: true });
+    const fields = await extractFields(page as Page, { harvestComboboxOptions: true });
     // Where each control sits: the profile-import box, or one of the two
     // identically named attachment uploads.
     const places = await page.evaluate(
@@ -256,8 +256,8 @@ export const oracleHcmAdapter: AtsAdapter = {
     };
   },
 
-  async submit(page) {
-    await settle(page);
+  async submit(page): Promise<SubmitResult> {
+    await settle(page as Page);
     const button = page
       .locator(`${PAGINATION} button`)
       .filter({ hasText: /^\s*submit\s*$/i })
@@ -266,6 +266,7 @@ export const oracleHcmAdapter: AtsAdapter = {
       throw new Error("Not on Oracle's last section: there is no Submit button in the pagination bar.");
     }
     await button.click();
+    return { outcome: 'UNKNOWN', detail: 'Submit clicked, awaiting confirmation' };
   },
 
   alwaysReview: true,

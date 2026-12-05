@@ -1,6 +1,6 @@
 import type { Page } from 'playwright';
 import { fileHint } from '../types.js';
-import type { AtsAdapter, JobMeta } from '../types.js';
+import type { AtsAdapter, JobMeta, SubmitResult } from '../types.js';
 import type { FormField } from '@ja/shared';
 import { extractFields } from '../../browser/extract.js';
 import { openApplicationForm } from '../../browser/openForm.js';
@@ -61,8 +61,8 @@ export const smartRecruitersAdapter: AtsAdapter = {
   },
 
   async extractForm(page) {
-    const fields = await extractFields(page, { harvestComboboxOptions: true });
-    const hooks = await testHooks(page, fields.map((f) => f.id));
+    const fields = await extractFields(page as Page, { harvestComboboxOptions: true });
+    const hooks = await testHooks(page as Page, fields.map((f) => f.id));
     const shaped = fields
       // The prefill drop zone rewrites the form from a parsed resume; leave it alone.
       .filter((f) => hooks[f.id]?.hook !== 'apply-with-resume-container')
@@ -90,11 +90,12 @@ export const smartRecruitersAdapter: AtsAdapter = {
   },
 
   async beforeAdvance(page) {
-    await saveOpenEntries(page);
+    await saveOpenEntries(page as Page);
   },
 
-  async submit(page) {
+  async submit(page): Promise<SubmitResult> {
     await page.getByRole('button', { name: /submit( application)?|send application/i }).first().click();
+    return { outcome: 'UNKNOWN', detail: 'Submit clicked, awaiting confirmation' };
   },
 
   notes: [
