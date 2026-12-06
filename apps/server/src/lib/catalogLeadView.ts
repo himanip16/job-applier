@@ -39,7 +39,18 @@ export const catalogLeadView = {
         const wantsPosting = Boolean(selected?.posting || args.include?.posting);
         const hydrate = readable && (!selected || Object.keys(fields).some(key => selected[key]));
         if (hydrate) {
-          if (selected) args.select = { ...selected, posting: { include: { company: true } } };
+          if (selected && !wantsPosting) {
+            const postingSelect: Record<string, unknown> = {};
+            const companySelect: Record<string, boolean> = {};
+            for (const key of Object.keys(fields)) {
+              if (!selected[key]) continue;
+              if (key === 'companyName') companySelect.name = true;
+              else if (key === 'ats') companySelect.source = true;
+              else postingSelect[fields[key]!] = true;
+            }
+            if (Object.keys(companySelect).length) postingSelect.company = { select: companySelect };
+            args.select = { ...selected, posting: { select: postingSelect } };
+          } else if (selected) args.select = { ...selected, posting: { include: { company: true } } };
           else args.include = { ...args.include, posting: { include: { company: true } } };
         }
         const result = await query(args);
@@ -48,7 +59,7 @@ export const catalogLeadView = {
           if (!row) return row;
           const p = row.posting;
           if (p) {
-            const shared = { title: p.title, url: p.url, location: p.location, descriptionText: p.descriptionText, postedAt: p.postedAt, remote: p.workMode === 'remote', companyName: p.company.name, ats: p.company.source };
+            const shared = { title: p.title, url: p.url, location: p.location, descriptionText: p.descriptionText, postedAt: p.postedAt, remote: p.workMode === 'remote', companyName: p.company?.name, ats: p.company?.source };
             for (const [key, value] of Object.entries(shared)) if (!selected || selected[key]) row[key] = value;
           }
           if (!wantsPosting) delete row.posting;

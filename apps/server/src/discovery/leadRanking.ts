@@ -13,6 +13,7 @@ export interface LeadRow {
   postedAt: Date | null;
   discoveredAt: Date;
   descriptionText: string | null;
+  ats: string;
 }
 
 /** The reported median base salary that earns full weight in the recommended order. */

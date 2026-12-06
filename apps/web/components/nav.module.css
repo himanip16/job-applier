@@ -1,0 +1,58 @@
+/* Top bar version: one horizontal row that scrolls on narrow screens. */
+.nav {
+  --ink: #14261d;
+  --forest: #1b3328;
+  --lime: #d9ef7a;
+  --serif: var(--font-serif, 'Tiempos Headline', Georgia, 'Times New Roman', serif);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  background: transparent;
+  color: var(--ink);
+}
+.nav::-webkit-scrollbar { display: none; }
+
+.group { list-style: none; margin: 0; padding: 0; display: flex; align-items: center; gap: 2px; }
+.divider { width: 1px; height: 22px; margin: 0 8px; background: rgba(20, 38, 29, .2); flex-shrink: 0; }
+
+.link {
+  display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 14px;
+  border-radius: 999px; color: var(--ink); text-decoration: none;
+  font-size: 15px; font-weight: 500; white-space: nowrap; transition: background .15s, color .15s;
+}
+.link:hover { background: rgba(20, 38, 29, .07); }
+.link:focus-visible { outline: 3px solid var(--lime); outline-offset: 2px; }
+.icon { flex-shrink: 0; opacity: .75; }
+.label { white-space: nowrap; }
+
+.active, .active:hover { background: var(--forest); color: #fff; }
+.active .icon { color: var(--lime); opacity: 1; }
+
+.badge {
+  min-width: 20px; height: 20px; padding: 0 6px; display: inline-grid; place-items: center;
+  border-radius: 999px; background: var(--forest); color: var(--lime); font-size: 12px; font-weight: 700;
+}
+.active .badge { background: var(--lime); color: var(--forest); }
+
+/* The one place that asks the user to act */
+.cta {
+  display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 16px 0 6px; flex-shrink: 0;
+  border-radius: 999px; background: var(--lime); color: var(--forest); text-decoration: none;
+  font-size: 15px; font-weight: 700; white-space: nowrap; margin-right: 6px;
+}
+.cta:hover { background: #cfe56a; }
+.cta:focus-visible { outline: 3px solid var(--forest); outline-offset: 2px; }
+.ctaCount {
+  min-width: 28px; height: 28px; padding: 0 8px; display: inline-grid; place-items: center;
+  border-radius: 999px; background: var(--forest); color: var(--lime); font-size: 14px;
+}
+
+.srOnly { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+@media (max-width: 860px) {
+  .link { padding: 0 12px; }
+  .label { font-size: 14px; }
+}
+@media (prefers-reduced-motion: reduce) { .link { transition: none; } }

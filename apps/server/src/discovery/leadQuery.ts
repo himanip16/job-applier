@@ -1,11 +1,12 @@
 import type { Prisma } from '../lib/db.js';
 import { API_SOURCES } from './sources/index.js';
+import type { LeadSort } from './leadRanking.js';
 
 export interface LeadListQuery {
   status: string;
   page: number;
   limit: number;
-  sort: string;
+  sort: LeadSort;
   q: string;
   remote: 'any' | 'yes' | 'no';
   minScore?: number;
@@ -26,29 +27,110 @@ export interface LeadListQuery {
 /** The boards the app has form adapters for. */
 const AUTO_APPLY = new Set(API_SOURCES.map((s) => s.id));
 
+const MAX_LIMIT = 200;
+
+/**
+ * Validate and normalize query parameters.
+ *
+ * Ensures page >= 1, limit is between 1 and MAX_LIMIT, and q is trimmed.
+ * Also validates numeric fields to prevent NaN from passing through.
+ */
+export function cleanQuery(query: LeadListQuery): LeadListQuery {
+  const cleaned = { ...query };
+
+  // Ensure page is at least 1
+  cleaned.page = Math.max(1, query.page);
+
+  // Clamp limit to [1, MAX_LIMIT]
+  cleaned.limit = Math.max(1, Math.min(query.limit, MAX_LIMIT));
+
+  // Trim search query to prevent "only spaces" matching everything
+  cleaned.q = query.q.trim();
+
+  // Validate numeric fields to prevent NaN
+  if (cleaned.minScore !== undefined && !Number.isFinite(cleaned.minScore)) {
+    cleaned.minScore = undefined;
+  }
+  if (cleaned.postedWithin !== undefined && !Number.isFinite(cleaned.postedWithin)) {
+    cleaned.postedWithin = undefined;
+  }
+  if (cleaned.minPay !== undefined && !Number.isFinite(cleaned.minPay)) {
+    cleaned.minPay = undefined;
+  }
+  if (cleaned.maxYears !== undefined && !Number.isFinite(cleaned.maxYears)) {
+    cleaned.maxYears = undefined;
+  }
+
+  return cleaned;
+}
+
 /**
  * Build the Prisma where clause for the initial database query.
  */
 export function buildWhereClause(profileId: string, query: LeadListQuery): Prisma.JobLeadWhereInput {
   const tab: Prisma.JobLeadWhereInput = { profileId };
   // Processing is a Saved card with a run attached (see leadSync); Saved is the rest.
-  if (query.status === 'PROCESSING') Object.assign(tab, { status: 'SHORTLISTED', applicationId: { not: null } });
-  else if (query.status === 'SHORTLISTED') Object.assign(tab, { status: 'SHORTLISTED', applicationId: null });
-  else if (query.status !== 'ALL') tab.status = query.status as Prisma.JobLeadWhereInput['status'];
+  if (query.status === 'PROCESSING') {
+    tab.status = 'SHORTLISTED';
+    tab.applicationId = { not: null };
+  } else if (query.status === 'SHORTLISTED') {
+    tab.status = 'SHORTLISTED';
+    tab.applicationId = { equals: null };
+  } else if (query.status !== 'ALL') {
+    tab.status = query.status as Prisma.JobLeadWhereInput['status'];
+  }
 
   const where: Prisma.JobLeadWhereInput = { ...tab };
-  if (query.status === 'NEW') where.AND = [{ OR: [{ postingId: null }, { posting: { is: { availability: { not: 'closed' } } } }] }];
-  if (query.remote !== 'any') where.remote = query.remote === 'yes';
-  if (query.minScore !== undefined) where.score = { gte: query.minScore };
-  if (query.depth !== 'any') where.deepScored = query.depth === 'deep';
-  if (query.company) where.companyName = query.company;
-  else if (query.notCompanies.length) where.companyName = { notIn: query.notCompanies };
-  if (query.postedWithin) where.postedAt = { gte: new Date(Date.now() - query.postedWithin * 86_400_000) };
-  if (query.autoApply) where.ats = { in: [...AUTO_APPLY] };
+
+  // Collect all AND conditions to prevent overwriting
+  const andConditions: Prisma.JobLeadWhereInput[] = [];
+
+  // NEW status: leads without a posting, or with an open posting (availability not 'closed' or NULL)
+  if (query.status === 'NEW') {
+    andConditions.push({
+      OR: [
+        { postingId: null },
+        {
+          OR: [
+            { posting: { is: { availability: { not: 'closed' } } } },
+            { posting: { is: { availability: 'unknown' } } },
+          ],
+        },
+      ],
+    });
+  }
+
+  if (query.remote !== 'any') {
+    where.remote = query.remote === 'yes';
+  }
+  if (query.minScore !== undefined) {
+    where.score = { gte: query.minScore };
+  }
+  if (query.depth !== 'any') {
+    where.deepScored = query.depth === 'deep';
+  }
+  if (query.company) {
+    where.companyName = query.company;
+  } else if (query.notCompanies.length) {
+    where.companyName = { notIn: query.notCompanies };
+  }
+  if (query.postedWithin) {
+    where.postedAt = { gte: new Date(Date.now() - query.postedWithin * 86_400_000) };
+  }
+  if (query.autoApply) {
+    where.ats = { in: [...AUTO_APPLY] };
+  }
   if (query.q) {
-    where.OR = (['title', 'companyName', 'location', 'descriptionText'] as const).map((f) => ({
-      [f]: { contains: query.q, mode: 'insensitive' },
-    }));
+    andConditions.push({
+      OR: (['title', 'companyName', 'location', 'descriptionText'] as const).map((f) => ({
+        [f]: { contains: query.q, mode: 'insensitive' },
+      })),
+    });
+  }
+
+  // Merge all AND conditions
+  if (andConditions.length > 0) {
+    where.AND = andConditions;
   }
 
   return where;

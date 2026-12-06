@@ -67,6 +67,7 @@ export const ResolutionSource = z.enum([
 export type ResolutionSource = z.infer<typeof ResolutionSource>;
 
 export const ResolvedAnswer = z.object({
+  savedAnswerId: z.string().optional(),
   fieldId: z.string(),
   /** Machine value: string | string[] | boolean | number. */
   value: z.union([z.string(), z.array(z.string()), z.boolean(), z.number(), z.null()]),

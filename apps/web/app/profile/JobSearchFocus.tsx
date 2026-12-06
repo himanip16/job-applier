@@ -100,20 +100,19 @@ export function JobSearchFocus({ facts, onError }: { facts: Fact[]; onError: (me
   }
 
   return (
-    <section className={s.section}>
-      <div className={s.sectionHead}>
-        <div className={s.sectionTitle}>
-          <span className={s.sectionIcon}><Icon name="target" size={18} /></span>
-          <div>
-            <h2>Job-search focus</h2>
-            <p>Tell us what you want before the first search. These choices steer the searches, ranking and AI job reads; later saves and rejections refine them further.</p>
-          </div>
-        </div>
+    <section className={s.contentSection}>
+      <div className={s.sectionHeader}>
+        <h2>Job-search focus</h2>
+        <p>Tell us what you want before the first search. These choices steer the searches, ranking and AI job reads; later saves and rejections refine them further.</p>
+      </div>
+
+      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: 'var(--space-4)' }}>
         <button type="button" className={s.ghostBtn} disabled={!dirty || saving} onClick={() => void persist()}>
-          <Icon name={saving ? 'refresh' : 'check'} size={15} className={saving ? 'spin' : undefined} />
+          <Icon name={saving ? 'refresh' : 'check'} size={14} className={saving ? 'spin' : undefined} />
           {saving ? 'Saving…' : 'Save focus'}
         </button>
       </div>
+
       <div className={s.focusFields}>
         {FIELDS.map((field) => (
           <label className={s.field} key={field.key}>

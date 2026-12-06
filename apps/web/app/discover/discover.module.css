@@ -290,3 +290,91 @@
   font-size: var(--fs-sm);
   line-height: 1.4;
 }
+
+/* ---- toggle switch --------------------------------------------------------------- */
+
+.toggleSwitch {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  height: 34px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+  transition: background var(--fast) var(--ease), border-color var(--fast) var(--ease);
+}
+
+.toggleSwitch:hover {
+  background: var(--panel-hover);
+}
+
+.toggleSwitch input {
+  position: absolute;
+  opacity: 0;
+  width: 0;
+  height: 0;
+}
+
+.toggleSlider {
+  position: relative;
+  width: 36px;
+  height: 20px;
+  background-color: var(--border);
+  border-radius: 20px;
+  transition: background-color var(--fast) var(--ease);
+}
+
+.toggleSlider::before {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  background-color: white;
+  border-radius: 50%;
+  transition: transform var(--fast) var(--ease);
+}
+
+.toggleSwitch input:checked + .toggleSlider {
+  background-color: var(--accent);
+}
+
+.toggleSwitch input:checked + .toggleSlider::before {
+  transform: translateX(16px);
+}
+
+.toggleSwitch input:focus-visible + .toggleSlider {
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.toggleLabel {
+  font-weight: 500;
+}
+
+/* ---- summary banner ------------------------------------------------------------ */
+
+.summaryBanner {
+  display: flex;
+  align-items: center;
+  padding: 1rem 1.25rem;
+  border: 1px solid var(--accent-border);
+  border-radius: 16px;
+  background: var(--accent-soft);
+  gap: 1rem;
+}
+
+.summaryText {
+  flex: 1;
+  font-size: var(--fs-md);
+  color: var(--text);
+}
+
+.summaryText strong {
+  color: var(--text);
+  font-weight: 600;
+}

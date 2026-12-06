@@ -25,11 +25,13 @@ export function keyRows(data: SettingsResponse, byKey: Map<string, Setting>): Ke
         name: key.name,
         masked: key.preview ?? (key.value ? maskSecret(key.value) : '••••'),
         fromEnv: false,
+        status: key.status ?? 'not_tested',
+        lastUsed: key.lastUsed,
       });
     }
     const env = byKey.get(ENV_KEY[provider]);
     if (!saved.length && env?.origin === 'env') {
-      rows.push({ id: `env:${provider}`, provider, name: `${PROVIDER_NAME[provider]} key`, masked: env.preview, fromEnv: true });
+      rows.push({ id: `env:${provider}`, provider, name: `${PROVIDER_NAME[provider]} key`, masked: env.preview, fromEnv: true, status: 'active' });
     }
   }
   return rows;

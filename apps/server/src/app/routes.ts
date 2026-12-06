@@ -18,6 +18,7 @@ import { registerOverviewRoutes } from '../routes/overview.js';
 import { registerPreferenceRoutes } from '../routes/preferences.js';
 import { registerProfileRoutes } from '../routes/profile.js';
 import { registerQuestionDraftRoutes } from '../routes/questionDrafts.js';
+import { registerQuestionQueueRoutes } from '../routes/questionQueue.js';
 import { registerResumeRoutes } from '../routes/resume.js';
 import { registerResumeUploadRoutes } from '../routes/resumeUpload.js';
 import { registerSettingsRoutes } from '../routes/settings.js';
@@ -44,6 +45,7 @@ export function registerRoutes(app: FastifyInstance) {
   registerInterviewPrepRoutes(app, requireProfile);
   registerAnswerRoutes(app, requireProfile);
   registerQuestionDraftRoutes(app, requireProfile);
+  registerQuestionQueueRoutes(app, requireProfile);
   registerStreamRoutes(app, requireProfile);
   registerResumeUploadRoutes(app, requireProfile);
   registerOverviewRoutes(app);

@@ -31,7 +31,9 @@ function testDatabaseUrl(): string {
 
 const client = process.env.VITEST
   ? new PrismaClient({ datasources: { db: { url: testDatabaseUrl() } } })
-  : new PrismaClient();
+  : new PrismaClient({
+      log: process.env.NODE_ENV === 'development' ? ['error', 'warn'] : ['error'],
+    });
 
 export const prisma = client.$extends(catalogLeadView).$extends(applicationTransitions);
 

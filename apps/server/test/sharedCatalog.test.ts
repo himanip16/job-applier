@@ -4,7 +4,7 @@ import { countryByCode } from '@ja/shared';
 import { prisma } from '../src/lib/db.js';
 import { collectSource, collectionScope } from '../src/discovery/catalog.js';
 import { admit, emptyTally, openIntake } from '../src/discovery/leadIntake.js';
-import { deliverDigest, retainCatalog } from '../src/discovery/digest.js';
+import { retainCatalog } from '../src/discovery/digest.js';
 import { extractEvidence } from '../src/discovery/evidence.js';
 import { openToIndia } from '../src/discovery/leadCleanup.js';
 import { screen } from '../src/discovery/screening.js';
@@ -131,23 +131,6 @@ describe('shared catalog with real Postgres', () => {
     expect(rows.find(r => r.sourcePostingId === 'saved')!.descriptionText).toContain('Java');
     const reopened = await collectSource(c, {}, { force: true, fetchJobs: async () => [job('dismissed'), job('saved')] });
     expect(await match(p.id, c, reopened)).toBe(0);
-  });
-
-  it('delivers only verified, unseen matches with a reason; retries never repeat a posting', async () => {
-    const c = await company(); const p = await profile();
-    const jobs = await collectSource(c, {}, { fetchJobs: async () => [job('good'), job('seen'), job('timeout')] });
-    await match(p.id, c, jobs);
-    await prisma.jobLead.updateMany({ where: { profileId: p.id }, data: { score: 80, deepScored: true, scoreReasons: { forIt: ['Your Kafka experience fits the ingestion work.'] } } });
-    await prisma.postingExposure.create({ data: { profileId: p.id, postingId: jobs.find(j => j.sourcePostingId === 'seen')!.catalogId! } });
-    const check = vi.fn(async (url: string) => url.includes('timeout') ? 'unknown' as const : 'open' as const);
-    const result = await deliverDigest(p.id, { check });
-    expect(result.items).toHaveLength(1); expect(result.checked).toBe(2); expect(result.repeatsSuppressed).toBe(1);
-    expect((await deliverDigest(p.id, { check })).id).toBe(result.id);
-    expect(check).toHaveBeenCalledTimes(2);
-    const tomorrow = new Date(Date.now() + 86_400_000);
-    expect((await deliverDigest(p.id, { check, now: tomorrow })).items).toHaveLength(0);
-    const unknown = await prisma.catalogPosting.findUniqueOrThrow({ where: { id: jobs.find(j => j.sourcePostingId === 'timeout')!.catalogId } });
-    expect(unknown.lastVerifiedOpenAt).toBeNull();
   });
 
   it('registers an official careers link without fetching a single current vacancy', async () => {

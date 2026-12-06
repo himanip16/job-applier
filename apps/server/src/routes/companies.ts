@@ -20,9 +20,9 @@ export const REJECT_CATEGORIES = [
   'Wrong domain',
   'Location or commute',
   'No visa sponsorship',
-  'Compensation',
+  'Pay too low',
   'Company or culture',
-  'Already applied elsewhere',
+  'Applied elsewhere',
   'Not looking for this type of role',
 ] as const;
 

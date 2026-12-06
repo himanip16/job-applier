@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { countryByCode, countryFromText } from '@ja/shared/countries';
 import { api, ApiError, needsProfile } from '../../lib/api';
 import { Icon, type IconName } from '../../components/Icon';
@@ -112,29 +112,60 @@ export default function DiscoverPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [typed, view.q]);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const l = await api<LeadPage>(`/api/leads?${queryString(view, page)}`);
+  const listCache = useRef(new Map<string, { data: LeadPage; at: number }>());
+  const listRequest = useRef<AbortController | null>(null);
+  const listVersion = useRef(0);
+  const listKey = queryString(view, page);
+  const visibleListKey = useRef(listKey);
+  visibleListKey.current = listKey;
+  const displayedListKey = useRef<string | null>(null);
+
+  const fetchList = useCallback(async (background = false) => {
+    const key = queryString(view, page);
+    // A mutation can finish after the user has switched tabs. Its old callback
+    // must not fetch or replace the newly selected tab.
+    if (visibleListKey.current !== key) return;
+    const version = ++listVersion.current;
+    listRequest.current?.abort();
+    const controller = new AbortController();
+    listRequest.current = controller;
+    const apply = (l: LeadPage) => {
+      displayedListKey.current = key;
       setLeads(l.leads);
       setCounts(l.counts);
       setFacets(l.facets ?? EMPTY_FACETS);
       setPageInfo({ total: l.total, pages: l.pages, maxRescoreBatch: l.maxRescoreBatch });
-      // The server clamps a page past the end; follow it.
       if (l.page !== page) setPage(l.page);
-    } finally {
+    };
+    const cached = listCache.current.get(key);
+    if (cached && Date.now() - cached.at < 30_000) {
+      apply(cached.data);
       setLoading(false);
+    } else {
+      setLoading(!background && displayedListKey.current !== key);
+    }
+    try {
+      const l = await api<LeadPage>(`/api/leads?${key}`, { signal: controller.signal });
+      if (controller.signal.aborted || version !== listVersion.current || visibleListKey.current !== key) return;
+      listCache.current.delete(key);
+      listCache.current.set(key, { data: l, at: Date.now() });
+      if (listCache.current.size > 12) listCache.current.delete(listCache.current.keys().next().value!);
+      apply(l);
+      setError(null);
+    } catch (error) {
+      if (!controller.signal.aborted && version === listVersion.current && visibleListKey.current === key) throw error;
+    } finally {
+      if (version === listVersion.current && visibleListKey.current === key) setLoading(false);
     }
   }, [view, page]);
 
-  /** The list re-read without the loading spinner, for jobs arriving while a search runs. */
-  const refresh = useCallback(async () => {
-    const l = await api<LeadPage>(`/api/leads?${queryString(view, page)}`);
-    setLeads(l.leads);
-    setCounts(l.counts);
-    setFacets(l.facets ?? EMPTY_FACETS);
-    setPageInfo({ total: l.total, pages: l.pages, maxRescoreBatch: l.maxRescoreBatch });
-  }, [view, page]);
+  // Mutation reloads invalidate other cached tabs but keep the current list
+  // visible. Tab navigation can reuse a recent result while revalidating it.
+  const load = useCallback(async () => {
+    listCache.current.clear();
+    await fetchList();
+  }, [fetchList]);
+  const refresh = useCallback(() => fetchList(true), [fetchList]);
 
   // A search saves each company's jobs as soon as that company answers. While
   // one runs, ask how far it has got and pull in new jobs as they land, rather
@@ -179,8 +210,9 @@ export default function DiscoverPage() {
 
   useEffect(() => {
     if (!ready) return;
-    load().catch((e) => (needsProfile(e) ? setNoProfile(true) : setError(e.message)));
-  }, [load, ready]);
+    fetchList().catch((e) => (needsProfile(e) ? setNoProfile(true) : setError(e.message)));
+    return () => { listRequest.current?.abort(); };
+  }, [fetchList, ready]);
 
   // Clear lead errors when switching tabs (status changes)
   useEffect(() => {
@@ -529,6 +561,16 @@ export default function DiscoverPage() {
 
   if (noProfile) return <Welcome />;
 
+  // Calculate summary stats
+  const newCount = counts['NEW'] ?? 0;
+  const strongCount = leads.filter((l) => l.score >= 70).length;
+  const remainingCount = newCount - strongCount;
+  const summaryText = view.status === 'NEW'
+    ? strongCount > 0
+      ? `${strongCount} strong match${strongCount === 1 ? '' : 'es'} today${remainingCount > 0 ? `, ${remainingCount} more to review` : ''}`
+      : `${newCount} job${newCount === 1 ? '' : 's'} to review`
+    : `${counts[view.status] ?? 0} ${TABS.find((t) => t.status === view.status)?.label.toLowerCase() ?? 'jobs'}`;
+
   return (
     <div className="discover-page">
       <div className="discover-heading">
@@ -558,21 +600,21 @@ export default function DiscoverPage() {
                       : 'Searching…'
                   : 'Find new jobs'}
             </button>
-            <button
-              disabled={busy !== null || applying !== null}
-              onClick={autoApplyGoodMatches}
-              title={`Apply to every job at ${AUTO_APPLY_MIN_MATCH}%+ match and submit each without asking. You confirm the count first.`}
-            >
-              <Icon name="send" className={busy === 'collect' ? 'spin' : undefined} />
-              {applying ?? (busy === 'collect' ? 'Finding matches…' : `Apply to all ${AUTO_APPLY_MIN_MATCH}%+ matches`)}
-            </button>
-            <button disabled={busy !== null} onClick={() => setAsking('recheck')} title="Re-check every job in For you and Saved: remove the ones no longer available, too old, too senior or junior, or in the wrong country, and keep only the best few per company. Never adds jobs.">
-              <Icon name="checkCircle" className={busy === 'recheck' ? 'spin' : undefined} />
-              {busy === 'recheck' ? 'Cleaning up…' : 'Clean up'}
-            </button>
             <details className={styles.menu}>
               <summary>More <Icon name="chevron" size={14} /></summary>
               <div className={styles.menuBody}>
+                <button
+                  disabled={busy !== null || applying !== null}
+                  onClick={autoApplyGoodMatches}
+                  title={`Apply to every job at ${AUTO_APPLY_MIN_MATCH}%+ match and submit each without asking. You confirm the count first.`}
+                >
+                  <Icon name="send" className={busy === 'collect' ? 'spin' : undefined} />
+                  <span>{applying ?? (busy === 'collect' ? 'Finding matches…' : `Apply to all ${AUTO_APPLY_MIN_MATCH}%+ matches`)}<span className={styles.menuHint}>Auto-apply to all jobs with strong match scores</span></span>
+                </button>
+                <button disabled={busy !== null} onClick={() => setAsking('recheck')} title="Re-check every job in For you and Saved: remove the ones no longer available, too old, too senior or junior, or in the wrong country, and keep only the best few per company. Never adds jobs.">
+                  <Icon name="checkCircle" className={busy === 'recheck' ? 'spin' : undefined} />
+                  <span>{busy === 'recheck' ? 'Cleaning up…' : 'Clean up'}<span className={styles.menuHint}>Remove closed, too old, or off-target jobs</span></span>
+                </button>
                 <button disabled={busy !== null} onClick={() => setAsking('crawl')}>
                   <Icon name="refresh" className={busy === 'crawl' ? 'spin' : undefined} />
                   <span>Search my watch list<span className={styles.menuHint}>Re-read every company on your watch list for new jobs</span></span>
@@ -593,6 +635,34 @@ export default function DiscoverPage() {
             </details>
           </div>
         </div>
+
+        {/* One-line summary with primary action */}
+        {view.status === 'NEW' && newCount > 0 && (
+          <div className={styles.summaryBanner} style={{ marginTop: '1rem' }}>
+            <span className={styles.summaryText}>
+              {strongCount > 0 ? (
+                <>
+                  <strong>{strongCount}</strong> strong match{strongCount === 1 ? '' : 'es'} today
+                  {remainingCount > 0 && <span className="muted"> · {remainingCount} more to review</span>}
+                </>
+              ) : (
+                <>
+                  <strong>{newCount}</strong> job{newCount === 1 ? '' : 's'} to review
+                </>
+              )}
+            </span>
+            <button
+              className="primary"
+              style={{ marginLeft: '1rem' }}
+              onClick={() => {
+                // Scroll to job list
+                document.querySelector('.discover-job-list')?.scrollIntoView({ behavior: 'smooth' });
+              }}
+            >
+              Review matches
+            </button>
+          </div>
+        )}
 
         {busy === 'company' && (
           <div className="notice" role="status" aria-live="polite" style={{ marginTop: '.9rem' }}>
@@ -619,7 +689,12 @@ export default function DiscoverPage() {
       <div className={styles.tabsRow}>
         <div className="tabs" aria-label="Job status">
           {TABS.map((t) => (
-            <button key={t.status} aria-pressed={view.status === t.status} onClick={() => change({ status: t.status })}>
+            <button
+              key={t.status}
+              className={view.status === t.status ? 'active' : ''}
+              aria-pressed={view.status === t.status}
+              onClick={() => change({ status: t.status })}
+            >
               <Icon name={t.icon} size={15} />
               {t.label}
               {counts[t.status] !== undefined && <span className="muted nums"> {counts[t.status]}</span>}
@@ -639,9 +714,10 @@ export default function DiscoverPage() {
           allPicked={allPicked}
           pageCount={pageIds.length}
           busy={busy === 'rescore'}
-          onToggleAll={() =>
-            setPicked((p) => (allPicked ? p.filter((id) => !pageIds.includes(id)) : [...new Set([...p, ...pageIds])]))
-          }
+          onToggleAll={() => {
+            console.log('onToggleAll called', { allPicked, pageIds, currentPicked: picked });
+            setPicked((p) => (allPicked ? p.filter((id) => !pageIds.includes(id)) : [...new Set([...p, ...pageIds])]));
+          }}
           onClear={() => setPicked([])}
           onRescore={rescorePicked}
           applying={applying}
@@ -682,7 +758,10 @@ export default function DiscoverPage() {
                 busy={busy === lead.id || busy === 'rescore'}
                 error={leadErrors[lead.id]}
                 picked={picked.includes(lead.id)}
-                onPick={() => setPicked((p) => (p.includes(lead.id) ? p.filter((x) => x !== lead.id) : [...p, lead.id]))}
+                onPick={() => {
+                  console.log('onPick called for lead:', lead.id, 'canPick:', canPick);
+                  setPicked((p) => (p.includes(lead.id) ? p.filter((x) => x !== lead.id) : [...p, lead.id]));
+                }}
                 onApply={() => decide(lead, 'apply')}
                 onShortlist={() => decide(lead, 'shortlist')}
                 onApplied={() => decide(lead, 'applied')}
@@ -775,10 +854,18 @@ export default function DiscoverPage() {
           lead={rejecting}
           categories={categories}
           onClose={() => setRejecting(null)}
-          onDone={async (msg) => {
+          onDone={(msg) => {
+            const rejectedId = rejecting.id;
+            listCache.current.clear();
+            listRequest.current?.abort();
+            listVersion.current++;
             setRejecting(null);
             setFlash(msg);
-            await load();
+            setPicked(ids => ids.filter(id => id !== rejectedId));
+            setLeads(rows => view.status === 'ALL' || view.status === 'REJECTED'
+              ? rows.map(row => row.id === rejectedId ? { ...row, status: 'REJECTED' } : row)
+              : rows.filter(row => row.id !== rejectedId));
+            void refresh().catch(e => setError(`Dismissed the job, but could not refresh the list: ${e.message}`));
           }}
         />
       )}

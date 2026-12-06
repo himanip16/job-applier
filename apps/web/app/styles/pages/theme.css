@@ -1,0 +1,41 @@
+/*
+ * Theme tokens for the "Answer once" look: cream paper, forest green, lime.
+ * Load this AFTER your current token file, so every page picks it up.
+ * Names are the ones the Outreach CSS uses. Keep your own value for anything you already tuned.
+ */
+:root {
+  --bg: #f5f1ea;
+  --bg-subtle: #efe9da;
+  --panel: #ffffff;
+  --panel-2: #faf8f2;
+  --border: #e4dcc9;
+  --border-strong: #cfc7b5;
+
+  --text: #14261d;
+  --text-dim: #3f4a43;
+  --muted: #6b6a62;
+
+  /* Primary actions and selected rows */
+  --accent: #1b3328;
+  --accent-soft: #e6efdc;
+  --accent-border: #b7cfa6;
+  --focus: #d9ef7a;
+
+  /* Information (draft, sending). Blue, so it never looks like "done". */
+  --info: #1f5f8b;
+  --info-soft: #e1edf5;
+  --info-border: #aac8dd;
+
+  --good: #2e7d4f;  --good-soft: #dcebd2;  --good-border: #b3d3a4;
+  --warn: #8a5a00;  --warn-soft: #f6ecd0;  --warn-border: #e3cf97;
+  --bad:  #a8321f;  --bad-soft:  #f8d9d3;  --bad-border:  #e8aba1;
+
+  --radius-sm: 10px;
+  --radius: 14px;
+  --radius-lg: 16px;
+  --radius-xl: 24px;
+  --shadow-md: 0 10px 30px rgba(20, 38, 29, 0.12);
+
+  /* Height of the top bar, so sticky things sit just below it. */
+  --header-h: 3.5rem;
+}

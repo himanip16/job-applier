@@ -20,16 +20,17 @@ const SECTIONS: Record<Kind, { title: string; one: string; fields: [string, stri
   employment: {
     title: 'Experience',
     one: 'job',
-    fields: [['Company', 'Deliveroo'], ['Title', 'Software Engineer'], ['Location', 'Bangalore'], ['Start', 'Oct 2025'], ['End', 'Feb 2026']],
+    fields: [['Company', 'Deliveroo'], ['Title', 'Software Engineer'], ['Location', 'Bangalore'], ['Start', 'Oct 2025'], ['End', 'Feb 2026'], ['Description', 'Built event-driven partner and item labelling platform using AWS Lambda, SQS, DynamoDB Streams, EventBridge, and SNS']],
   },
   education: {
     title: 'Education',
     one: 'school',
-    fields: [['School', ''], ['Degree', 'Bachelor of Technology'], ['Discipline', 'e.g. Computer Science'], ['Location', ''], ['Start', '2017'], ['End', '2021'], ['CGPA', '']],
+    fields: [['School', ''], ['Degree', 'Bachelor of Technology'], ['Discipline', 'e.g. Computer Science'], ['Location', ''], ['Start', '2017'], ['End', '2021'], ['CGPA', ''], ['Honors', 'Awards, distinctions']],
   },
 };
 
 const KINDS = Object.keys(SECTIONS) as Kind[];
+
 
 function parse(value: string): Entry {
   const entry: Entry = {};
@@ -56,7 +57,7 @@ function fromFacts(facts: Fact[], kind: Kind): Entry[] {
     .map((x) => parse(x.f.value));
 }
 
-export function History({ facts, onError }: { facts: Fact[]; onError: (msg: string) => void }) {
+export function History({ facts, onError, kind }: { facts: Fact[]; onError: (msg: string) => void; kind: Kind }) {
   const [entries, setEntries] = useState<Record<Kind, Entry[]>>(() => ({
     employment: fromFacts(facts, 'employment'),
     education: fromFacts(facts, 'education'),
@@ -66,12 +67,29 @@ export function History({ facts, onError }: { facts: Fact[]; onError: (msg: stri
     education: fromFacts(facts, 'education').length,
   }));
   const [status, setStatus] = useState<string | null>(null);
+  const [extracting, setExtracting] = useState(false);
   // Fact ids by key, so a removed entry's trailing key can be deleted.
   const ids = useRef(new Map(facts.map((f) => [f.key, f.id])));
 
   useEffect(() => {
     ids.current = new Map(facts.map((f) => [f.key, f.id]));
   }, [facts]);
+
+  async function reExtractFromResume() {
+    setExtracting(true);
+    setStatus('Extracting from resume…');
+    try {
+      await api('/api/profile/re-extract', { method: 'POST' });
+      setStatus('Extracted! Refreshing…');
+      // Trigger a page reload to pick up the new facts
+      setTimeout(() => window.location.reload(), 1000);
+    } catch (e) {
+      setStatus(null);
+      onError((e as Error).message);
+    } finally {
+      setExtracting(false);
+    }
+  }
 
   /** Rewrite the whole list, so numbering stays 1..n after a removal. */
   async function persist(kind: Kind, list: Entry[]) {
@@ -109,62 +127,77 @@ export function History({ facts, onError }: { facts: Fact[]; onError: (msg: stri
   }
 
   return (
-    <section className={s.section}>
-      <div className={s.sectionHead}>
-        <div className={s.sectionTitle}>
-          <span className={s.sectionIcon}><Icon name="building" size={18} /></span>
-          <div>
-            <h2>Experience &amp; education</h2>
-            <p>Most recent first. Fills the Employment and Education rows on application forms. Leave a box blank when you don&apos;t know it; nothing is guessed.</p>
-          </div>
-        </div>
+    <section className={s.contentSection}>
+      <div className={s.sectionHeader}>
+        <h2>{SECTIONS[kind].title}</h2>
+        <p>Most recent first. Fills the {SECTIONS[kind].title} rows on application forms. Leave a box blank when you don&apos;t know it; nothing is guessed.</p>
+      </div>
+
+      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: 'var(--space-4)' }}>
+        <button
+          type="button"
+          className={s.autofillBtn}
+          onClick={reExtractFromResume}
+          disabled={extracting}
+          title={`Extract ${SECTIONS[kind].title.toLowerCase()} from your resume`}
+        >
+          <Icon name="sparkles" size={14} className={extracting ? 'spin' : undefined} />
+          {extracting ? 'Extracting…' : 'Extract from resume'}
+        </button>
         {status && <span className={s.fileMeta} role="status">{status}</span>}
       </div>
 
-      <div className={s.groups}>
-        {KINDS.map((kind) => (
-          <div className={s.group} key={kind}>
-            <div className={s.groupTitle}>{SECTIONS[kind].title}</div>
-            {entries[kind].map((entry, i) => (
-              <div className={s.historyEntry} key={i}>
-                <div className={s.historyHead}>
-                  <strong>{i + 1}. {entry.Company || entry.School || `New ${SECTIONS[kind].one}`}</strong>
-                  <button
-                    type="button"
-                    className={s.ghostBtn}
-                    onClick={() => remove(kind, i)}
-                    title={`Remove this ${SECTIONS[kind].one}`}
-                    aria-label={`Remove ${SECTIONS[kind].one} ${i + 1}`}
-                  >
-                    <Icon name="x" size={14} />
-                  </button>
-                </div>
-                <div className={s.row}>
-                  {SECTIONS[kind].fields.map(([field, placeholder]) => (
-                    <label className={s.field} key={field}>
-                      <span>{field}</span>
+      <div className={s.formFields}>
+        <div className={s.group}>
+          {entries[kind].map((entry, i) => (
+            <div className={s.historyEntry} key={i}>
+              <div className={s.historyHead}>
+                <strong>{i + 1}. {entry.Company || entry.School || `New ${SECTIONS[kind].one}`}</strong>
+                <button
+                  type="button"
+                  className={s.removeLink}
+                  onClick={() => remove(kind, i)}
+                  title={`Remove this ${SECTIONS[kind].one}`}
+                  aria-label={`Remove ${SECTIONS[kind].one} ${i + 1}`}
+                >
+                  Remove this {SECTIONS[kind].one}
+                </button>
+              </div>
+              <div className={s.row}>
+                {SECTIONS[kind].fields.map(([field, placeholder]) => (
+                  <label className={s.field} key={field}>
+                    <span>{field}</span>
+                    {field === 'Description' || field === 'Honors' ? (
+                      <textarea
+                        value={entry[field] ?? ''}
+                        placeholder={placeholder}
+                        onChange={(e) => update(kind, i, field, e.target.value)}
+                        onBlur={() => void persist(kind, entries[kind])}
+                        rows={3}
+                      />
+                    ) : (
                       <input
                         value={entry[field] ?? ''}
                         placeholder={placeholder}
                         onChange={(e) => update(kind, i, field, e.target.value)}
                         onBlur={() => void persist(kind, entries[kind])}
                       />
-                    </label>
-                  ))}
-                </div>
+                    )}
+                  </label>
+                ))}
               </div>
-            ))}
-            <div>
-              <button
-                type="button"
-                className={s.ghostBtn}
-                onClick={() => setEntries((all) => ({ ...all, [kind]: [...all[kind], {}] }))}
-              >
-                + Add {SECTIONS[kind].one}
-              </button>
             </div>
+          ))}
+          <div>
+            <button
+              type="button"
+              className={s.ghostBtn}
+              onClick={() => setEntries((all) => ({ ...all, [kind]: [...all[kind], {}] }))}
+            >
+              + Add {SECTIONS[kind].one}
+            </button>
           </div>
-        ))}
+        </div>
       </div>
     </section>
   );

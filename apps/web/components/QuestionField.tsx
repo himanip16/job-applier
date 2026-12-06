@@ -44,14 +44,16 @@ export function QuestionField({
   remember,
   onValue,
   onRemember,
+  saveDraft = true,
 }: {
   q: PendingQuestion;
+  saveDraft?: boolean;
   value: AnswerValue | undefined;
   remember: boolean;
   onValue: (v: AnswerValue) => void;
   onRemember: (r: boolean) => void;
 }) {
-  const saved = useDraftSave(q, value, remember);
+  const saved = useDraftSave(q, value, remember, saveDraft);
   return (
     <div className="q">
       <strong>{q.rawLabel}{q.required && <span style={{ color: 'var(--bad)' }}> *</span>}</strong>
@@ -87,13 +89,13 @@ export function QuestionField({
  * to, would otherwise lose everything you typed for it. Only what you change
  * is saved: an untouched suggestion is still the run's guess, not your answer.
  */
-function useDraftSave(q: PendingQuestion, value: AnswerValue | undefined, remember: boolean): string | null {
+function useDraftSave(q: PendingQuestion, value: AnswerValue | undefined, remember: boolean, enabled: boolean): string | null {
   const [status, setStatus] = useState<string | null>(null);
   const key = JSON.stringify([value, remember]);
   // What the box opened with; leaving it as it was is not an answer.
   const opened = useRef(key);
   useEffect(() => {
-    if (key === opened.current || value === undefined) return;
+    if (!enabled || key === opened.current || value === undefined) return;
     const t = setTimeout(() => {
       setStatus('Saving…');
       api<{ saved: boolean }>(`/api/questions/${q.id}/draft`, {
@@ -105,16 +107,16 @@ function useDraftSave(q: PendingQuestion, value: AnswerValue | undefined, rememb
     }, 700);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key]);
+  }, [key, enabled]);
   return status;
 }
 
-function isMulti(q: PendingQuestion) {
+function isMulti(q: Pick<PendingQuestion, 'fieldKind'>) {
   return q.fieldKind === 'MULTISELECT' || q.fieldKind === 'CHECKBOX_GROUP';
 }
 
-function renderInput(
-  q: PendingQuestion,
+export function renderInput(
+  q: Pick<PendingQuestion, 'rawLabel' | 'fieldKind' | 'options'>,
   value: AnswerValue | undefined,
   onChange: (v: AnswerValue) => void,
 ) {
@@ -144,7 +146,7 @@ function renderInput(
       );
     }
     return (
-      <select value={typeof value === 'string' ? value : ''} onChange={(e) => onChange(e.target.value)}>
+      <select aria-label={q.rawLabel} value={typeof value === 'string' ? value : ''} onChange={(e) => onChange(e.target.value)}>
         <option value="">Select…</option>
         {q.options.map((o) => (
           <option key={o.label} value={o.label}>{o.label}</option>
@@ -170,6 +172,7 @@ function renderInput(
   if (q.fieldKind === 'TEXTAREA') {
     return (
       <textarea
+        aria-label={q.rawLabel}
         value={typeof value === 'string' ? value : ''}
         onChange={(e) => onChange(e.target.value)}
       />
@@ -178,6 +181,7 @@ function renderInput(
   return (
     <input
       type="text"
+      aria-label={q.rawLabel}
       value={typeof value === 'string' ? value : ''}
       onChange={(e) => onChange(e.target.value)}
     />

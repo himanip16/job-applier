@@ -4,7 +4,8 @@ import { prisma, Prisma } from '../lib/db.js';
 import { enqueue, activeRuns } from '../engine/queue.js';
 import { submitAnswers, decideReview, continueRun } from '../engine/runner.js';
 import { rememberAnswer } from '../engine/answerBank.js';
-import { ANSWER_POLL_MS } from '../engine/questionManager.js';
+import { resumeAfterAnswers } from '../engine/resumeAfterAnswers.js';
+export { resumeAfterAnswers } from '../engine/resumeAfterAnswers.js';
 import { isParked, blockerKey } from '../engine/waiters.js';
 import { syncLead } from '../engine/leadSync.js';
 import { adapterFor } from '../ats/registry.js';
@@ -93,10 +94,21 @@ export function registerApplicationRoutes(app: FastifyInstance, requireProfile: 
     const applications = await prisma.application.findMany({
       where: { profileId: profile.id },
       include: { job: true, _count: { select: { pending: { where: { answeredAt: null } } } } },
-      orderBy: { updatedAt: 'desc' },
+      orderBy: [{ prioritized: 'desc' }, { updatedAt: 'desc' }],
       take: 100,
     });
     return { applications, active: activeRuns() };
+  });
+
+  app.patch<{ Params: { id: string } }>('/api/applications/:id/priority', async (req, reply) => {
+    const profile = await requireProfile(req, reply);
+    if (!profile) return;
+    const { prioritized } = z.object({ prioritized: z.boolean() }).parse(req.body);
+    const changed = await prisma.application.updateMany({
+      where: { id: req.params.id, profileId: profile.id }, data: { prioritized },
+    });
+    if (!changed.count) return reply.code(404).send(NOT_YOURS);
+    return { ok: true };
   });
 
   app.get<{ Params: { id: string } }>('/api/applications/:id', async (req, reply) => {
@@ -241,35 +253,6 @@ export function registerApplicationRoutes(app: FastifyInstance, requireProfile: 
     return { ok: true, ...(await resumeAfterAnswers(req.params.id)) };
   });
 
-  async function resumeAfterAnswers(applicationId: string): Promise<{ resumed: 'elsewhere' | 'restarted' | 'waiting' }> {
-    const statusOf = async () =>
-      (await prisma.application.findUnique({ where: { id: applicationId }, select: { status: true } }))?.status;
-    let status = await statusOf();
-    if (status === 'NEEDS_INPUT') {
-      // Possibly parked in another process, which picks the answers up from
-      // the database within a poll or two. Give it that long first.
-      for (let i = 0; i < 3 && status === 'NEEDS_INPUT'; i++) {
-        await new Promise((r) => setTimeout(r, ANSWER_POLL_MS * 1.5));
-        status = await statusOf();
-      }
-      if (status !== 'NEEDS_INPUT') return { resumed: 'elsewhere' };
-    } else if (!(status === 'FAILED' || status === 'NEEDS_HUMAN') || activeRuns().includes(applicationId)) {
-      // Running, finished, or cancelled. FAILED and NEEDS_HUMAN with no live
-      // run here are ended runs (tab closed, set aside, server restarted):
-      // nobody else will pick these answers up, so they go back in the queue.
-      return { resumed: 'elsewhere' };
-    }
-    const application = await prisma.application.findUnique({ where: { id: applicationId } });
-    if (application?.reconciliationRequired) return { resumed: 'waiting' };
-    const open = await prisma.pendingQuestion.count({ where: { applicationId, answeredAt: null } });
-    if (open > 0) return { resumed: 'waiting' };
-    await prisma.application.update({
-      where: { id: applicationId },
-      data: { status: 'QUEUED', blockedReason: 'Back in the queue with your answers.' },
-    });
-    await enqueue(applicationId);
-    return { resumed: 'restarted' };
-  }
 
   /** "I checked: it did / did not go through" - for a submit nobody could confirm. */
   app.post<{ Params: { id: string } }>('/api/applications/:id/outcome', async (req, reply) => {
@@ -342,3 +325,4 @@ function handoffKind(
   const tagged = (last?.data as { handoff?: Handoff } | null)?.handoff;
   return tagged ?? 'STOPPED';
 }
+

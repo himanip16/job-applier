@@ -207,8 +207,13 @@ function JobDates({ postedAt, discoveredAt }: { postedAt?: string | null; discov
 }
 
 function ago(d: Date): string {
-  const days = Math.floor((Date.now() - d.getTime()) / 86_400_000);
-  if (days <= 0) return 'today';
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const date = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  const diffTime = today.getTime() - date.getTime();
+  const days = Math.floor(diffTime / 86_400_000);
+
+  if (days === 0) return 'today';
   if (days === 1) return 'yesterday';
   if (days < 30) return `${days} days ago`;
   const months = Math.floor(days / 30);

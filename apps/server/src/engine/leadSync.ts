@@ -1,4 +1,4 @@
-import { prisma, type AppStatus, type LeadStatus } from '../lib/db.js';
+import { prisma, type AppStatus, type LeadStatus, type Prisma } from '../lib/db.js';
 
 /**
  * Keeps a Find-work card in step with its application:
@@ -19,6 +19,42 @@ function targetFor(app: AppStatus | null): Target {
 }
 
 /**
+ * Which cards a run may move to `target`. Each case is as narrow as it can be,
+ * because two runs can share a posting and one must not move the other's card.
+ */
+function movable(target: Target, applicationId: string): Prisma.JobLeadWhereInput[] {
+  const thisRunsApplied: Prisma.JobLeadWhereInput = { status: 'APPLIED', applicationId };
+  if (target.status === 'APPLIED') {
+    // Submitting wins over a dismissal.
+    return [{ status: { in: ['NEW', 'SHORTLISTED', 'EXPIRED', 'REJECTED'] } }, thisRunsApplied];
+  }
+  if (target.status === 'NEW') {
+    // Only this run's own Processing card goes back to For you. Before, any Saved card for the
+    // same URL did too (the user's own Saved card, another run's card), and Expired ones came back to life.
+    return [{ status: 'SHORTLISTED', applicationId }, thisRunsApplied];
+  }
+  // In flight: take a free card, or this run's own. A card another run is on stays with that run.
+  return [
+    { status: { in: ['NEW', 'EXPIRED'] } },
+    { status: 'SHORTLISTED', OR: [{ applicationId: null }, { applicationId }] },
+    thisRunsApplied,
+  ];
+}
+
+/** Move the matching cards, skipping the ones already there so decidedAt is not rewritten on every call. */
+async function moveCards(application: { profileId: string; job: { url: string } }, applicationId: string, target: Target) {
+  await prisma.jobLead.updateMany({
+    where: {
+      profileId: application.profileId,
+      url: application.job.url,
+      OR: movable(target, applicationId),
+      NOT: { status: target.status, applicationId: target.linked ? applicationId : null },
+    },
+    data: { status: target.status, applicationId: target.linked ? applicationId : null, decidedAt: new Date() },
+  });
+}
+
+/**
  * Move the card(s) for this application to where its status says.
  *
  * Matched by the posting URL, which is what both records are keyed on, so a
@@ -32,19 +68,7 @@ export async function syncLead(applicationId: string): Promise<void> {
     select: { status: true, profileId: true, job: { select: { url: true } } },
   });
   if (!application) return;
-  const target = targetFor(application.status);
-  await prisma.jobLead.updateMany({
-    where: {
-      profileId: application.profileId,
-      url: application.job.url,
-      OR: [
-        // Submitting wins over a dismissal; a failed run does not undo one.
-        { status: { in: target.status === 'APPLIED' ? ['NEW', 'SHORTLISTED', 'EXPIRED', 'REJECTED'] : ['NEW', 'SHORTLISTED', 'EXPIRED'] } },
-        { status: 'APPLIED', applicationId },
-      ],
-    },
-    data: { status: target.status, applicationId: target.linked ? applicationId : null, decidedAt: new Date() },
-  });
+  await moveCards(application, applicationId, targetFor(application.status));
 }
 
 /** A submitted application moves its card to Applied. */
@@ -69,6 +93,10 @@ export async function reconcileLeads(): Promise<Record<string, number>> {
 
   const moved: Record<string, number> = {};
   for (const lead of leads) {
+    // An Applied card that never had a run (marked by hand) has nothing to reconcile against.
+    // Treating "no run" as "run is gone" sent it back to For you, and the job got applied to twice.
+    if (lead.status === 'APPLIED' && !lead.applicationId) continue;
+
     const target = targetFor(lead.applicationId ? (apps.get(lead.applicationId) ?? null) : null);
     const applicationId = target.linked ? lead.applicationId : null;
     if (target.status === lead.status && applicationId === lead.applicationId) continue;
@@ -86,12 +114,5 @@ export async function markLeadProcessing(applicationId: string): Promise<void> {
     select: { profileId: true, job: { select: { url: true } } },
   });
   if (!application) return;
-  await prisma.jobLead.updateMany({
-    where: {
-      profileId: application.profileId,
-      url: application.job.url,
-      OR: [{ status: { in: ['NEW', 'SHORTLISTED', 'EXPIRED'] } }, { status: 'APPLIED', applicationId }],
-    },
-    data: { status: 'SHORTLISTED', applicationId, decidedAt: new Date() },
-  });
+  await moveCards(application, applicationId, { status: 'SHORTLISTED', linked: true });
 }

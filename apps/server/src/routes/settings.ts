@@ -87,6 +87,48 @@ export function registerSettingsRoutes(app: FastifyInstance) {
     return { provider, id };
   });
 
+  app.post('/api/settings/keys/test', async (req, reply) => {
+    const body = z.object({ provider: z.enum(['anthropic', 'gemini']), value: z.string().min(1) }).parse(req.body ?? {});
+    const { provider, value } = body;
+
+    // Temporarily set the key for testing
+    const envKey = provider === 'anthropic' ? 'ANTHROPIC_API_KEY' : 'GEMINI_API_KEY';
+    const originalValue = process.env[envKey];
+    process.env[envKey] = value.trim();
+
+    try {
+      // Try to make a simple API call to validate the key
+      const { provider: llmProvider } = await import('../llm/client.js');
+      const { resetProvider } = await import('../llm/client.js');
+      resetProvider();
+
+      // Make a minimal test call
+      if (provider === 'anthropic') {
+        const { AnthropicProvider } = await import('../llm/anthropicProvider.js');
+        const testProvider = new AnthropicProvider();
+        await testProvider.generate({ task: 'test', system: 'Test', prompt: 'Say "OK" and nothing else.', schema: z.object({ result: z.string() }) });
+      } else {
+        const { GeminiProvider } = await import('../llm/geminiProvider.js');
+        const testProvider = new GeminiProvider();
+        await testProvider.generate({ task: 'test', system: 'Test', prompt: 'Say "OK" and nothing else.', schema: z.object({ result: z.string() }) });
+      }
+
+      return { valid: true };
+    } catch (error) {
+      const { describeLlmError } = await import('../llm/client.js');
+      return { valid: false, reason: describeLlmError(error) };
+    } finally {
+      // Restore original value
+      if (originalValue !== undefined) {
+        process.env[envKey] = originalValue;
+      } else {
+        delete process.env[envKey];
+      }
+      const { resetProvider } = await import('../llm/client.js');
+      resetProvider();
+    }
+  });
+
   /**
    * Save one key and immediately prove it works.
    *
@@ -158,7 +200,7 @@ export function registerSettingsRoutes(app: FastifyInstance) {
 
 function maskedProviderState(provider: 'anthropic' | 'gemini') {
   const { activeId, keys } = namedProviderState(provider);
-  return { activeId, keys: keys.map((k) => ({ id: k.id, name: k.name, preview: maskSecret(k.value) })) };
+  return { activeId, keys: keys.map((k) => ({ id: k.id, name: k.name, preview: maskSecret(k.value), status: k.status, lastUsed: k.lastUsed })) };
 }
 
 /** Everything about a setting except the value itself. */

@@ -9,6 +9,7 @@ import type { FormField, ResolvedAnswer } from '@ja/shared';
  * your name - so it is written even for fields that were skipped or failed.
  */
 export interface FieldPlanEntry {
+  savedAnswerId?: string;
   fieldId: string;
   label: string;
   kind: FormField['kind'];
@@ -24,6 +25,7 @@ export interface FieldPlanEntry {
 
 export function entry(field: FormField, answer: ResolvedAnswer | undefined, filled: boolean): FieldPlanEntry {
   return {
+    savedAnswerId: answer?.savedAnswerId,
     fieldId: field.id,
     label: field.label,
     kind: field.kind,

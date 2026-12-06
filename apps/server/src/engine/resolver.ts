@@ -1,5 +1,6 @@
 import {
   matchCanonical,
+  questionKey,
   getCanonical,
   type FormField,
   type ResolvedAnswer,
@@ -22,6 +23,7 @@ export type Resolution =
 type NeedsModel = { kind: 'infer'; key?: string; perCompany: boolean; essayError?: string };
 
 export interface ResolveContext {
+  jobId?: string;
   profile: Profile & { facts: ProfileFact[] };
   candidateContext: string;
   companyName: string;
@@ -367,6 +369,8 @@ async function resolveWithoutModel(field: FormField, ctx: ResolveContext): Promi
 
   // 5. The answer bank: something you already answered, here or elsewhere.
   const remembered = await findAnswer({
+    reuseKey: questionKey({ rawLabel: field.label, helpText: field.helpText, fieldKind: field.kind, options: field.options },
+      { id: ctx.jobId, company: ctx.companyName, title: ctx.jobTitle, location: ctx.jobLocation }),
     profileId: ctx.profile.id,
     canonicalKey: key,
     label: field.label,
@@ -393,6 +397,7 @@ async function resolveWithoutModel(field: FormField, ctx: ResolveContext): Promi
           value: shaped.value,
           displayValue: shaped.display,
           source: remembered.how === 'FUZZY' ? 'MEMORY_FUZZY' : 'MEMORY_EXACT',
+          savedAnswerId: remembered.answer.id,
           confidence: remembered.how === 'FUZZY' ? remembered.similarity : 1,
           rationale:
             remembered.how === 'FUZZY'

@@ -9,7 +9,6 @@ import type { RequireProfile } from './types.js';
 import { prisma } from '../lib/db.js';
 import { discoverEmployers, verifyEmployer } from '../discovery/employerDiscovery.js';
 import { refreshPostings, runBackground } from '../discovery/background.js';
-import { deliverDigest } from '../discovery/digest.js';
 
 export function registerDiscoveryRoutes(app: FastifyInstance, requireProfile: RequireProfile) {
   app.post('/api/discovery/employers', async (req, reply) => {
@@ -24,22 +23,6 @@ export function registerDiscoveryRoutes(app: FastifyInstance, requireProfile: Re
   app.post('/api/discovery/refresh-postings', async (req, reply) => {
     if (!await requireProfile(req, reply)) return;
     return { report: await runBackground('postings', refreshPostings) ?? { running: true } };
-  });
-  app.post('/api/discovery/digest', async (req, reply) => {
-    const profile = await requireProfile(req, reply);
-    if (!profile) return;
-    return { digest: await deliverDigest(profile.id) };
-  });
-  app.get('/api/discovery/digests', async (req, reply) => {
-    const profile = await requireProfile(req, reply);
-    if (!profile) return;
-    const digests = await prisma.matchDigest.findMany({ where: { profileId: profile.id }, orderBy: { createdAt: 'desc' }, take: 30,
-      include: { items: { include: { posting: { include: { company: { select: { name: true } } } }, lead: { select: { status: true } } } } },
-    });
-    const totals = await prisma.matchDigest.aggregate({ where: { profileId: profile.id }, _sum: { checked: true, open: true, unknown: true, closed: true, repeatsSuppressed: true } });
-    const delivered = await prisma.digestItem.count({ where: { profileId: profile.id } });
-    const shortlisted = await prisma.digestItem.count({ where: { profileId: profile.id, lead: { is: { status: { in: ['SHORTLISTED', 'APPLIED'] } } } } });
-    return { digests, metrics: { ...totals._sum, delivered, shortlisted } };
   });
   app.post('/api/discovery/seen', async (req, reply) => {
     const profile = await requireProfile(req, reply);

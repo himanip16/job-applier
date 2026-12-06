@@ -1,5 +1,6 @@
 import { normalizeLabel, tokenize } from '@ja/shared';
-import { prisma } from '../lib/db.js';
+import { randomUUID } from 'node:crypto';
+import { prisma, Prisma } from '../lib/db.js';
 import { jobTerms, countable, type ScorableJob } from './featureExtraction.js';
 
 /**
@@ -40,8 +41,6 @@ const STOP_TERMS = new Set([
   'driven', 'committed', 'mission', 'culture', 'opportunities', 'growing', 'dynamic',
 ]);
 
-const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
-
 /**
  * Load learned preference signals for a profile.
  */
@@ -77,42 +76,25 @@ export async function learnFromDecision(args: {
   );
 
   const direction = args.accepted ? 1 : -1;
-  const moved: string[] = [];
+  const moved = [...reasonTerms];
+  const steps = new Map(terms.map(term => [term, reasonTerms.has(term) ? 1.0 : 0.35]));
+  for (const term of reasonTerms) if (!steps.has(term)) steps.set(term, 1.2);
+  if (!steps.size) return { moved: [] };
 
-  for (const term of terms) {
-    const emphasised = reasonTerms.has(term);
-    const existing = await prisma.preferenceSignal.findUnique({
-      where: { profileId_term: { profileId: args.profileId, term } },
-    });
-    const evidence = (existing?.evidence ?? 0) + 1;
-    // Step decays with evidence: early decisions teach fast, later ones refine.
-    const step = (emphasised ? 1.0 : 0.35) / Math.sqrt(evidence);
-    const next = clamp((existing?.weight ?? 0) + direction * step, -4, 4);
-
-    await prisma.preferenceSignal.upsert({
-      where: { profileId_term: { profileId: args.profileId, term } },
-      create: { profileId: args.profileId, term, weight: next, evidence: 1, origin: 'LEXICAL' },
-      update: { weight: next, evidence },
-    });
-    if (emphasised) moved.push(term);
-  }
-
-  // Terms that appear only in the reason ("commute", "salary", "on-site") never
-  // appear in jobTerms but are the most informative thing the candidate said.
-  for (const term of reasonTerms) {
-    if (terms.includes(term)) continue;
-    const existing = await prisma.preferenceSignal.findUnique({
-      where: { profileId_term: { profileId: args.profileId, term } },
-    });
-    const evidence = (existing?.evidence ?? 0) + 1;
-    const next = clamp((existing?.weight ?? 0) + direction * (1.2 / Math.sqrt(evidence)), -4, 4);
-    await prisma.preferenceSignal.upsert({
-      where: { profileId_term: { profileId: args.profileId, term } },
-      create: { profileId: args.profileId, term, weight: next, evidence: 1, origin: 'LEXICAL' },
-      update: { weight: next, evidence },
-    });
-    moved.push(term);
-  }
-
+  // One database round trip instead of a read and write for every term. The
+  // conflict expression uses the locked row, so simultaneous decisions cannot
+  // overwrite each other's evidence. Stable term order avoids lock inversions.
+  const values = [...steps].sort(([a], [b]) => a.localeCompare(b)).map(([term, step]) =>
+    Prisma.sql`(${randomUUID()}, ${args.profileId}, ${term}, ${direction * step}, 1, 'LEXICAL', NOW())`,
+  );
+  await prisma.$executeRaw(Prisma.sql`
+    INSERT INTO preference_signals (id, "profileId", term, weight, evidence, origin, "updatedAt")
+    VALUES ${Prisma.join(values)}
+    ON CONFLICT ("profileId", term) DO UPDATE SET
+      weight = LEAST(4.0, GREATEST(-4.0,
+        preference_signals.weight + EXCLUDED.weight / SQRT(preference_signals.evidence + 1.0))),
+      evidence = preference_signals.evidence + 1,
+      "updatedAt" = NOW()
+  `);
   return { moved };
 }

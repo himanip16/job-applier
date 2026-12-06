@@ -140,6 +140,67 @@ export function registerResumeUploadRoutes(app: FastifyInstance, requireProfile:
         data: updateData,
       });
 
+      // Clear existing employment and education facts
+      await prisma.profileFact.deleteMany({
+        where: {
+          profileId: profile.id,
+          key: { startsWith: 'employment.' },
+        },
+      });
+      await prisma.profileFact.deleteMany({
+        where: {
+          profileId: profile.id,
+          key: { startsWith: 'education.' },
+        },
+      });
+
+      // Create employment facts
+      for (const [i, exp] of (extractedInfo.experience ?? []).entries()) {
+        const parts: string[] = [];
+        if (exp.company) parts.push(`Company: ${exp.company}`);
+        if (exp.title) parts.push(`Title: ${exp.title}`);
+        if (exp.location) parts.push(`Location: ${exp.location}`);
+        if (exp.startDate) parts.push(`Start: ${exp.startDate}`);
+        if (exp.isCurrent) parts.push(`End: Present`);
+        else if (exp.endDate) parts.push(`End: ${exp.endDate}`);
+        if (exp.description) parts.push(`Description: ${exp.description}`);
+        if (parts.length > 0) {
+          await prisma.profileFact.create({
+            data: {
+              profileId: profile.id,
+              key: `employment.${i + 1}`,
+              label: `Experience ${i + 1}`,
+              value: parts.join(' | '),
+              kind: 'TEXT',
+            },
+          });
+        }
+      }
+
+      // Create education facts
+      for (const [i, edu] of (extractedInfo.education ?? []).entries()) {
+        const parts: string[] = [];
+        if (edu.institution) parts.push(`School: ${edu.institution}`);
+        if (edu.degree) parts.push(`Degree: ${edu.degree}`);
+        if (edu.field) parts.push(`Discipline: ${edu.field}`);
+        if (edu.location) parts.push(`Location: ${edu.location}`);
+        if (edu.startDate) parts.push(`Start: ${edu.startDate}`);
+        if (edu.endDate) parts.push(`End: ${edu.endDate}`);
+        if (edu.gpa) parts.push(`CGPA: ${edu.gpa}`);
+        if (edu.honors) parts.push(`Honors: ${edu.honors}`);
+        if (parts.length > 0) {
+          await prisma.profileFact.create({
+            data: {
+              profileId: profile.id,
+              key: `education.${i + 1}`,
+              label: `Education ${i + 1}`,
+              value: parts.join(' | '),
+              kind: 'TEXT',
+            },
+          });
+        }
+      }
+
       return {
         summary: extractedInfo.summary,
         experience: extractedInfo.experience,
@@ -192,6 +253,70 @@ async function fillBlanksFromResume(profileId: string): Promise<{ filled: string
       } catch (err) {
         // Don't fail the whole upload if extraction fails - just log and continue
         console.error('Failed to extract summary/experience/education:', err);
+      }
+    }
+  }
+
+  // Convert extracted experience/education to profile facts for the History component
+  if (extractedInfo) {
+    // Clear existing employment and education facts
+    await prisma.profileFact.deleteMany({
+      where: {
+        profileId,
+        key: { startsWith: 'employment.' },
+      },
+    }).catch(() => {});
+    await prisma.profileFact.deleteMany({
+      where: {
+        profileId,
+        key: { startsWith: 'education.' },
+      },
+    }).catch(() => {});
+
+    // Create employment facts
+    for (const [i, exp] of (extractedInfo.experience ?? []).entries()) {
+      const parts: string[] = [];
+      if (exp.company) parts.push(`Company: ${exp.company}`);
+      if (exp.title) parts.push(`Title: ${exp.title}`);
+      if (exp.location) parts.push(`Location: ${exp.location}`);
+      if (exp.startDate) parts.push(`Start: ${exp.startDate}`);
+      if (exp.isCurrent) parts.push(`End: Present`);
+      else if (exp.endDate) parts.push(`End: ${exp.endDate}`);
+      if (exp.description) parts.push(`Description: ${exp.description}`);
+      if (parts.length > 0) {
+        await prisma.profileFact.create({
+          data: {
+            profileId,
+            key: `employment.${i + 1}`,
+            label: `Experience ${i + 1}`,
+            value: parts.join(' | '),
+            kind: 'TEXT',
+          },
+        }).catch(() => {});
+      }
+    }
+
+    // Create education facts
+    for (const [i, edu] of (extractedInfo.education ?? []).entries()) {
+      const parts: string[] = [];
+      if (edu.institution) parts.push(`School: ${edu.institution}`);
+      if (edu.degree) parts.push(`Degree: ${edu.degree}`);
+      if (edu.field) parts.push(`Discipline: ${edu.field}`);
+      if (edu.location) parts.push(`Location: ${edu.location}`);
+      if (edu.startDate) parts.push(`Start: ${edu.startDate}`);
+      if (edu.endDate) parts.push(`End: ${edu.endDate}`);
+      if (edu.gpa) parts.push(`CGPA: ${edu.gpa}`);
+      if (edu.honors) parts.push(`Honors: ${edu.honors}`);
+      if (parts.length > 0) {
+        await prisma.profileFact.create({
+          data: {
+            profileId,
+            key: `education.${i + 1}`,
+            label: `Education ${i + 1}`,
+            value: parts.join(' | '),
+            kind: 'TEXT',
+          },
+        }).catch(() => {});
       }
     }
   }

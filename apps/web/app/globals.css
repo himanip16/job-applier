@@ -20,6 +20,7 @@
  */
 
 @import "./styles/tokens.css";
+@import "./styles/pages/theme.css";
 @import "./styles/base.css";
 @import "./styles/header.css";
 @import "./styles/surfaces.css";
@@ -34,6 +35,5 @@
 @import "./styles/misc.css";
 @import "./styles/pages/discover.css";
 @import "./styles/pages/outreach.css";
-@import "./styles/pages/digest.css";
 @import "./styles/pages/watchlist.css";
 @import "./styles/pages/home.css";

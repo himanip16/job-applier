@@ -5,6 +5,7 @@ import { useParams } from 'next/navigation';
 import { api } from '../../../lib/api';
 import Header from '../components/Header';
 import { Loading } from '../../../components/Loading';
+import { Icon } from '../../../components/Icon';
 import type { Detail } from '../components/types';
 import { useApplyPrefs } from '../../discover/components/ApplyPreferences';
 import s from '../job.module.css';
@@ -152,16 +153,24 @@ function RejectDialog({
   onClose: () => void;
   onDone: (category?: string, reason?: string) => Promise<void>;
 }) {
-  const [category, setCategory] = useState<string | undefined>();
+  const [selectedCategories, setSelectedCategories] = useState<string[]>([]);
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  function toggleCategory(category: string) {
+    setSelectedCategories(prev =>
+      prev.includes(category)
+        ? prev.filter(c => c !== category)
+        : [...prev, category]
+    );
+  }
 
   async function submit() {
     setBusy(true);
     setError(null);
     try {
-      await onDone(category, reason.trim() || undefined);
+      await onDone(selectedCategories[0] ?? undefined, reason.trim() || undefined);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -173,16 +182,17 @@ function RejectDialog({
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal" style={{ borderRadius: 26 }} onClick={(event) => event.stopPropagation()}>
         <h2 style={{ margin: '0 0 .2rem' }}>Not for you</h2>
-        <p className="sub">{title} at {companyName}. A reason is optional and helps improve future ranking.</p>
+        <p className="sub">{title} at {companyName}. Why isn't this a fit? Optional, but it helps improve your matches.</p>
         {categories.length > 0 && (
-          <div className={s.terms} style={{ marginBottom: '.9rem' }}>
+          <div className={s.terms} style={{ marginBottom: '.9rem', display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '.5rem' }}>
             {categories.map((value) => (
               <button
                 key={value}
-                className={`${s.toggle} ${category === value ? s.toggleOn : ''}`}
-                aria-pressed={category === value}
-                onClick={() => setCategory(category === value ? undefined : value)}
+                className={`${s.toggle} ${selectedCategories.includes(value) ? s.toggleOn : ''}`}
+                aria-pressed={selectedCategories.includes(value)}
+                onClick={() => toggleCategory(value)}
               >
+                {selectedCategories.includes(value) && <span style={{ marginRight: '.3rem', display: 'inline-flex', alignItems: 'center' }}><Icon name="check" size={14} /></span>}
                 {value}
               </button>
             ))}
@@ -190,12 +200,16 @@ function RejectDialog({
         )}
         <label className="field">
           <span>Anything else? (optional)</span>
-          <textarea value={reason} onChange={(event) => setReason(event.target.value)} />
+          <textarea
+            value={reason}
+            placeholder="Anything else we should know?"
+            onChange={(event) => setReason(event.target.value)}
+          />
         </label>
         {error && <div className="notice bad" style={{ marginBottom: '.7rem' }}>{error}</div>}
         <div className={s.actions} style={{ marginTop: 0 }}>
-          <button className={`${s.pill} primary`} disabled={busy} onClick={submit}>{busy ? 'Saving…' : 'Reject'}</button>
-          <button className={s.pill} onClick={onClose}>Cancel</button>
+          <button className={`${s.pill} primary`} disabled={busy} onClick={submit}>{busy ? 'Saving…' : 'Save reason'}</button>
+          <button className={s.pill} onClick={onClose}>Skip</button>
         </div>
       </div>
     </div>

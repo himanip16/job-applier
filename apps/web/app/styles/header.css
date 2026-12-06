@@ -26,6 +26,9 @@ header.top .inner {
 }
 
 /*
+ * Nav styling is now handled by nav.module.css.
+ * The following rules are kept for reference but are no longer used.
+ *
  * One row, always.
  *
  * Nine links and an account block did not fit, so the row wrapped and the
@@ -33,6 +36,7 @@ header.top .inner {
  * scrolls sideways instead of wrapping: a nav that runs off the edge reads as
  * "there is more this way", a nav that wraps reads as broken.
  */
+/*
 header.top nav {
   display: flex; gap: 0.1rem; margin-right: auto; font-size: var(--fs-sm);
   align-items: center; flex-wrap: nowrap;
@@ -55,23 +59,7 @@ header.top nav a svg { flex: none; opacity: 0.85; }
 header.top nav a:hover { color: var(--text); background: var(--panel-2); text-decoration: none; }
 header.top nav a.active { color: var(--text); background: var(--accent-soft); font-weight: 600; }
 header.top nav a.active svg { opacity: 1; color: var(--accent); }
-
-.nav-section {
-  display: flex; gap: 0.1rem; align-items: center;
-}
-.nav-section-label {
-  color: var(--muted); font-size: 0.62rem; font-weight: 700;
-  letter-spacing: 0.08em; text-transform: uppercase;
-  padding: 0 0.4rem; opacity: 0.7;
-  flex: none;
-}
-
-.nav-badge {
-  background: var(--warn); color: var(--warn-contrast);
-  font-size: 0.68rem; font-weight: 700; line-height: 1;
-  padding: 0.16rem 0.36rem; border-radius: 999px; min-width: 1.15rem; text-align: center;
-  box-shadow: var(--shadow-sm);
-}
+*/
 
 /* ------------------------------------------------------------- account */
 

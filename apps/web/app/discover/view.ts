@@ -30,7 +30,7 @@ export interface View {
 
 export const DEFAULT_VIEW: View = {
   status: 'NEW',
-  sort: 'recommended',
+  sort: 'score',
   q: '',
   minScore: '',
   postedWithin: '',

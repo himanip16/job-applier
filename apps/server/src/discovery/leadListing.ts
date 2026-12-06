@@ -3,7 +3,7 @@ import { prisma, type Prisma } from '../lib/db.js';
 import { decidedPostings } from './alreadyDecided.js';
 import { companyDirectory } from './topCompanies.js';
 import { leetcodeReports } from './leetcode/store.js';
-import { buildWhereClause, buildSelectClause, type LeadListQuery } from './leadQuery.js';
+import { buildWhereClause, buildSelectClause, cleanQuery, type LeadListQuery } from './leadQuery.js';
 import { filterLeads, type LeadRow } from './leadFilters.js';
 import { sortLeads, spreadByCompany, type LeadSort, recommendedRank } from './leadRanking.js';
 import { formatLeads } from './leadPresentation.js';
@@ -22,7 +22,7 @@ import { calculateFacets } from './leadFacets.js';
 
 export type { LeadSort };
 export type { LeadListQuery };
-export { recommendedRank, spreadByCompany };
+export { recommendedRank, spreadByCompany, cleanQuery };
 
 export async function listLeads(profileId: string, query: LeadListQuery) {
   // ---- the SQL-expressible part ---------------------------------------------

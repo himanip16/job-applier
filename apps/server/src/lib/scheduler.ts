@@ -1,6 +1,5 @@
 import { discoverEmployers } from '../discovery/employerDiscovery.js';
 import { refreshPostings, runBackground } from '../discovery/background.js';
-import { deliverDigest } from '../discovery/digest.js';
 import cron from 'node-cron';
 import { prisma } from './db.js';
 import { findJobs } from '../discovery/findJobs.js';
@@ -84,8 +83,6 @@ async function runJobDiscoveryInternal(): Promise<void> {
           { newLeads: report.newLeads, deepScored: report.deepScored },
           '[scheduler] Job discovery completed',
         );
-
-        await deliverDigest(profile.id);
 
         // Auto-apply to high-scoring jobs if enabled
         if (config.autoApplyEnabled) {
@@ -325,8 +322,8 @@ export function startScheduler(): void {
   };
   schedule('0 3 * * *', 'employer discovery', () => runBackground('employers', discoverEmployers));
   schedule('15 */4 * * *', 'posting refresh', () => runBackground('postings', refreshPostings));
-  schedule('45 4 * * *', 'daily matches', runScheduledJobDiscovery);
-  logger.info('[scheduler] Started independent employer discovery, posting refresh, and daily match delivery');
+  schedule('45 4 * * *', 'digest', runScheduledJobDiscovery);
+  logger.info('[scheduler] Started independent employer discovery, posting refresh, and digest delivery');
 }
 
 /**

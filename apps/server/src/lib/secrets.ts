@@ -6,6 +6,8 @@ export interface NamedApiKey {
   id: string;
   name: string;
   value: string;
+  status?: 'active' | 'quota_reached' | 'invalid' | 'not_tested';
+  lastUsed?: string;
 }
 
 /**
@@ -143,8 +145,10 @@ function parseNamedApiKeys(raw: string): NamedApiKey[] {
       const id = typeof item.id === 'string' ? item.id : '';
       const name = typeof item.name === 'string' ? item.name.trim() : '';
       const value = typeof item.value === 'string' ? item.value.trim() : '';
+      const status = (typeof item.status === 'string' && ['active', 'quota_reached', 'invalid', 'not_tested'].includes(item.status)) ? item.status as 'active' | 'quota_reached' | 'invalid' | 'not_tested' : undefined;
+      const lastUsed = typeof item.lastUsed === 'string' ? item.lastUsed : undefined;
       if (!id || !name || !value) return [];
-      return [{ id, name, value }];
+      return [{ id, name, value, status, lastUsed }];
     });
   } catch {
     return [];
@@ -179,10 +183,14 @@ export async function saveNamedApiKey(
     throw new Error('API key name and value are both required.');
   }
 
+  // Preserve existing status and lastUsed when editing
+  const existing = patch.id ? readNamedApiKeys(provider).find((k) => k.id === patch.id) : undefined;
   const nextKey: NamedApiKey = {
     id: patch.id || crypto.randomUUID(),
     name: trimmedName,
     value: trimmedValue,
+    status: existing?.status ?? 'not_tested',
+    lastUsed: existing?.lastUsed,
   };
 
   // Use transaction to prevent race conditions with concurrent modifications

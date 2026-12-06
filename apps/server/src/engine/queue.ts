@@ -40,7 +40,7 @@ export async function pumpQueue(): Promise<void> {
       where: { status: 'QUEUED', executionRequested: true, executionOwner: null,
         reconciliationRequired: false, submittedAt: null, deadLettered: false,
         OR: [{ nextRetryAt: null }, { nextRetryAt: { lte: new Date() } }],
-      }, orderBy: { updatedAt: 'asc' }, take: 100,
+      }, orderBy: [{ prioritized: 'desc' }, { updatedAt: 'asc' }], take: 100,
     });
     for (const app of candidates) {
       if (active.has(app.id)) continue;

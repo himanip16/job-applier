@@ -34,6 +34,7 @@ export async function findAnswer(args: {
   options?: FieldOption[];
   companyKey?: string;
   threshold: number;
+  reuseKey?: string;
 }): Promise<BankMatch | null> {
   const normalized = normalizeLabel(args.label);
 
@@ -42,12 +43,27 @@ export async function findAnswer(args: {
     OR: [{ scope: 'GLOBAL' }, { scope: 'PER_COMPANY', companyKey: args.companyKey ?? ' ' }],
   };
 
-  if (args.canonicalKey) {
+  if (args.reuseKey) {
+    const answer = await prisma.answer.findFirst({
+      where: { profileId: args.profileId, canonicalKey: args.reuseKey, source: 'USER' },
+      orderBy: { updatedAt: 'desc' },
+    });
+    if (answer) return { answer, similarity: 1, how: 'EXACT' };
+    // Context-bound answers (including essays) cannot fall back to an older
+    // global/company-only entry and escape the job boundary.
+    if (JSON.parse(args.reuseKey.slice('shared:'.length))[4]?.length) return null;
+  }
+  // Shared answers carry a complete question identity. Never bypass its
+  // company, help text, country or option boundaries through fuzzy fallback.
+  const legacy = (a: Answer) => !a.canonicalKey?.startsWith('shared:');
+
+  const exactOnly = args.canonicalKey?.startsWith('work_auth.') || /authori[sz]|right to work|sponsor|visa/i.test(args.label);
+  if (args.canonicalKey && !exactOnly) {
     const hits = await prisma.answer.findMany({
       where: { profileId: args.profileId, canonicalKey: args.canonicalKey, ...scopeFilter },
       orderBy: [{ source: 'asc' }, { updatedAt: 'desc' }],
     });
-    const usable = hits.find((a) => optionsCompatible(a.options as FieldOption[] | null, args.options));
+    const usable = hits.find((a) => legacy(a) && optionsCompatible(a.options as FieldOption[] | null, args.options));
     if (usable) return { answer: usable, similarity: 1, how: 'CANONICAL' };
   }
 
@@ -55,8 +71,9 @@ export async function findAnswer(args: {
     where: { profileId: args.profileId, normalizedLabel: normalized, ...scopeFilter },
     orderBy: [{ updatedAt: 'desc' }],
   });
-  const usableExact = exact.find((a) => optionsCompatible(a.options as FieldOption[] | null, args.options));
+  const usableExact = exact.find((a) => legacy(a) && optionsCompatible(a.options as FieldOption[] | null, args.options));
   if (usableExact) return { answer: usableExact, similarity: 1, how: 'EXACT' };
+  if (exactOnly) return null;
 
   // Fuzzy: brute-force cosine over the profile's bank. An individual's bank is
   // a few hundred rows at most, so this needs no vector index or second
@@ -67,6 +84,7 @@ export async function findAnswer(args: {
   const target = vectorize(args.label);
   let best: BankMatch | null = null;
   for (const a of all) {
+    if (!legacy(a)) continue;
     if (!optionsCompatible(a.options as FieldOption[] | null, args.options)) continue;
     const sim = cosine(target, a.vector as SparseVector);
     if (sim >= args.threshold && (!best || sim > best.similarity)) {

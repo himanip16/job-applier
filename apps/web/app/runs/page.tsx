@@ -1,10 +1,13 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { api } from '../../lib/api';
-import { AllQuestions } from '../../components/AllQuestions';
+import type { QuestionQueue } from '../../components/AllQuestions';
 import { Icon } from '../../components/Icon';
 import { Pager } from '../discover/components/Pager';
+import s from './runs.module.css';
 
 interface AppRow {
   id: string;
@@ -12,9 +15,20 @@ interface AppRow {
   blockedReason: string | null;
   submittedAt: string | null;
   requiresReview: boolean;
+  prioritized: boolean;
   createdAt: string;
   job: { url: string; company: string; title: string; ats: string };
   _count: { pending: number };
+}
+
+const QUESTIONS_HREF = '/questions';
+const PAGE_SIZE = 25;
+const POLL_MS = 3000;
+
+/** Waiting on you: approval, open questions, or a wall only a person can get past. */
+function needsYou(r: AppRow): boolean {
+  if (['REVIEW', 'NEEDS_HUMAN', 'NEEDS_INPUT'].includes(r.status)) return true;
+  return r._count.pending > 0 && !['SUBMITTED', 'CANCELLED'].includes(r.status);
 }
 
 /** Status tabs. "Needs you" overlaps the others on purpose: it is a to-do list, not a state. */
@@ -36,7 +50,6 @@ const SINCE = [
   { value: '30', label: 'Last 30 days' },
   { value: '90', label: 'Last 90 days' },
 ];
-const PAGE_SIZE = 25;
 
 function sinceCutoff(days: string): number {
   if (!days) return 0;
@@ -46,94 +59,141 @@ function sinceCutoff(days: string): number {
   return d.getTime();
 }
 
+/** Stopped and nothing is driving it. Never offered when a submit may already have gone through. */
+function canRetry(r: AppRow, active: string[]): boolean {
+  if (r.status === 'FAILED') return true;
+  if (r.status !== 'NEEDS_HUMAN' || active.includes(r.id)) return false;
+  return !/Submit was pressed|mid-submit/i.test(r.blockedReason ?? '');
+}
+
+/** Review and approval first, then other things waiting on you. Priority jobs lead. */
+function sortNeedsYouFirst(rows: AppRow[]): AppRow[] {
+  const rank = (r: AppRow) => (r.status === 'REVIEW' ? 0 : needsYou(r) ? 1 : 2);
+  return [...rows].sort((a, b) => Number(b.prioritized) - Number(a.prioritized) || rank(a) - rank(b));
+}
+
+/** Playwright errors carry the whole launch log. Show the message only; the tooltip has the rest. */
+function shortReason(reason: string): string {
+  return reason.split(/\s(?:Browser logs:|Call log:|=+ logs =+)/)[0]!.trim();
+}
+
+/** The one thing to do next on a row, if there is one. */
+function nextStep(r: AppRow): { label: string; href: string } | null {
+  if (r._count.pending > 0 && !['SUBMITTED', 'CANCELLED'].includes(r.status)) return { label: 'Answer', href: QUESTIONS_HREF };
+  if (r.status === 'REVIEW') return { label: 'Review', href: `/applications/${r.id}` };
+  if (r.status === 'NEEDS_HUMAN') return { label: 'Take over', href: `/applications/${r.id}` };
+  return null;
+}
+
+const ago = (iso: string) => {
+  const d = Math.floor((Date.now() - new Date(iso).getTime()) / 86400000);
+  if (d < 1) return 'Today';
+  if (d < 7) return `${d}d ago`;
+  return new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+};
+
 export default function RunsPage() {
+  const router = useRouter();
   const [rows, setRows] = useState<AppRow[]>([]);
-  // Runs this server is driving right now, parked ones included.
-  const [active, setActive] = useState<string[]>([]);
+  const [questionQueue, setQuestionQueue] = useState<QuestionQueue | null>(null);
+  const [active, setActive] = useState<string[]>([]); // runs this server is driving right now
+  const [health, setHealth] = useState<{ llmConfigured: boolean; headless: boolean } | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null); // from polling, clears itself
+  const [error, setError] = useState<string | null>(null); // from something you did
   const [url, setUrl] = useState('');
   const [review, setReview] = useState(true);
   const [busy, setBusy] = useState(false);
-  const [asking, setAsking] = useState(false);
-  const [retrying, setRetrying] = useState<string | null>(null);
-  const [menuOpen, setMenuOpen] = useState<string | null>(null);
+  const [working, setWorking] = useState<string | null>(null); // row id with an action running
+  const [menu, setMenu] = useState<{ id: string; top: number; right: number } | null>(null);
   const [bucket, setBucket] = useState<Bucket>('ALL');
   const [query, setQuery] = useState('');
   const [ats, setAts] = useState('');
   const [since, setSince] = useState('');
   const [page, setPage] = useState(1);
+  const inFlight = useRef(false);
+
   // Any filter change goes back to the first page; polling does not.
-  useEffect(() => setPage(1), [bucket, query, ats, since]);
+  useEffect(() => { setPage(1); }, [bucket, query, ats, since]);
 
-  const atsOptions = [...new Set(rows.map((r) => r.job.ats))].sort();
-  const q = query.trim().toLowerCase();
-  const cutoff = sinceCutoff(since);
-  // Search, ATS and date narrow first so the tab counts say what each tab would show.
-  const narrowed = rows.filter(
-    (r) =>
-      (!ats || r.job.ats === ats) &&
-      (!cutoff || new Date(r.createdAt).getTime() >= cutoff) &&
-      (!q || [r.job.title, r.job.company, r.job.url].some((s) => s.toLowerCase().includes(q))),
-  );
-  const shown = sortNeedsYouFirst(narrowed.filter(BUCKETS.find((b) => b.key === bucket)!.test));
-  const pages = Math.max(1, Math.ceil(shown.length / PAGE_SIZE));
-  // A run leaving the list can shrink it under the current page; clamp rather than show nothing.
-  const current = Math.min(page, pages);
-  const pageRows = shown.slice((current - 1) * PAGE_SIZE, current * PAGE_SIZE);
-  const filtering = bucket !== 'ALL' || q !== '' || ats !== '' || since !== '';
-
-  /** Start a failed run again. Answers already given are kept and reused. */
-  async function retry(id: string) {
-    setRetrying(id);
-    setError(null);
+  const load = useCallback(async () => {
+    if (inFlight.current) return; // a slow response must not stack up behind the next tick
+    inFlight.current = true;
     try {
-      await api(`/api/applications/${id}/start`, { method: 'POST' });
-      await load();
+      const [d, questions] = await Promise.all([
+        api<{ applications: AppRow[]; active?: string[] }>('/api/applications'),
+        api<QuestionQueue>('/api/questions'),
+      ]);
+      setRows(d.applications);
+      setActive(d.active ?? []);
+      setQuestionQueue(questions);
+      setLoadError(null);
     } catch (e) {
-      setError((e as Error).message);
+      setLoadError((e as Error).message);
     } finally {
-      setRetrying(null);
+      inFlight.current = false;
     }
-  }
-  async function markSubmitted(r: AppRow) {
-    const name = r.job.title === 'pending' ? r.job.url : `${r.job.title} at ${r.job.company}`;
-    if (!window.confirm(`Mark ${name} as submitted?`)) return;
-    setError(null);
-    try {
-      await api(`/api/applications/${r.id}/outcome`, {
-        method: 'POST',
-        body: JSON.stringify({ submitted: true }),
-      });
-      await load();
-    } catch (e) {
-      setError((e as Error).message);
-    }
-  }
-  const [error, setError] = useState<string | null>(null);
-  const [health, setHealth] = useState<{ llmConfigured: boolean; headless: boolean } | null>(null);
-
-  const load = () =>
-    api<{ applications: AppRow[]; active?: string[] }>('/api/applications')
-      .then((d) => {
-        setRows(d.applications);
-        setActive(d.active ?? []);
-      })
-      .catch((e) => setError(e.message));
+  }, []);
 
   useEffect(() => {
     load();
     api<typeof health>('/api/system').then(setHealth).catch(() => {});
-    const t = setInterval(load, 3000);
-    return () => clearInterval(t);
-  }, []);
+    const tick = () => { if (!document.hidden) load(); };
+    const t = setInterval(tick, POLL_MS);
+    document.addEventListener('visibilitychange', tick);
+    return () => { clearInterval(t); document.removeEventListener('visibilitychange', tick); };
+  }, [load]);
 
-  // Close action menu when clicking outside
+  // The action menu closes on outside click, Escape, scroll and resize.
   useEffect(() => {
-    const handleClickOutside = () => setMenuOpen(null);
-    if (menuOpen) {
-      document.addEventListener('click', handleClickOutside);
-      return () => document.removeEventListener('click', handleClickOutside);
-    }
-  }, [menuOpen]);
+    if (!menu) return;
+    const close = () => setMenu(null);
+    const key = (e: KeyboardEvent) => e.key === 'Escape' && close();
+    document.addEventListener('click', close);
+    document.addEventListener('keydown', key);
+    window.addEventListener('resize', close);
+    window.addEventListener('scroll', close, true);
+    return () => {
+      document.removeEventListener('click', close);
+      document.removeEventListener('keydown', key);
+      window.removeEventListener('resize', close);
+      window.removeEventListener('scroll', close, true);
+    };
+  }, [menu]);
+
+  const atsOptions = useMemo(() => [...new Set(rows.map((r) => r.job.ats))].filter(Boolean).sort(), [rows]);
+  const q = query.trim().toLowerCase();
+  const cutoff = sinceCutoff(since);
+  // Search, ATS and date narrow first so the tab counts say what each tab would show.
+  const narrowed = useMemo(
+    () => rows.filter((r) =>
+      (!ats || r.job.ats === ats) &&
+      (!cutoff || new Date(r.createdAt).getTime() >= cutoff) &&
+      (!q || [r.job.title, r.job.company, r.job.url].some((x) => x.toLowerCase().includes(q)))),
+    [rows, ats, cutoff, q],
+  );
+  const counts = useMemo(() => Object.fromEntries(BUCKETS.map((b) => [b.key, narrowed.filter(b.test).length])), [narrowed]);
+  const shown = useMemo(() => sortNeedsYouFirst(narrowed.filter(BUCKETS.find((b) => b.key === bucket)!.test)), [narrowed, bucket]);
+  const pages = Math.max(1, Math.ceil(shown.length / PAGE_SIZE));
+  const current = Math.min(page, pages); // a run leaving the list can shrink it under the current page
+  const pageRows = shown.slice((current - 1) * PAGE_SIZE, current * PAGE_SIZE);
+  const filtering = bucket !== 'ALL' || q !== '' || ats !== '' || since !== '';
+  const clearFilters = () => { setBucket('ALL'); setQuery(''); setAts(''); setSince(''); };
+
+  /** Run one action on one row, then refresh. */
+  async function act(id: string, fn: () => Promise<unknown>) {
+    setWorking(id);
+    setError(null);
+    try { await fn(); await load(); } catch (e) { setError((e as Error).message); } finally { setWorking(null); }
+  }
+  const retry = (id: string) => act(id, () => api(`/api/applications/${id}/start`, { method: 'POST' }));
+  const restart = (id: string) => act(id, () => api(`/api/applications/${id}/restart`, { method: 'POST' }));
+  const prioritize = (r: AppRow) =>
+    act(r.id, () => api(`/api/applications/${r.id}/priority`, { method: 'PATCH', body: JSON.stringify({ prioritized: !r.prioritized }) }));
+  const markSubmitted = (r: AppRow) => {
+    const name = r.job.title === 'pending' ? r.job.url : `${r.job.title} at ${r.job.company}`;
+    if (!window.confirm(`Mark ${name} as submitted?`)) return;
+    act(r.id, () => api(`/api/applications/${r.id}/outcome`, { method: 'POST', body: JSON.stringify({ submitted: true }) }));
+  };
 
   async function add(e: React.FormEvent) {
     e.preventDefault();
@@ -145,331 +205,187 @@ export default function RunsPage() {
         body: JSON.stringify({ url, autoStart: true, requiresReview: review }),
       });
       setUrl('');
-      window.location.href = `/applications/${r.applicationId}`;
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
+      router.push(`/applications/${r.applicationId}`);
+    } catch (err) {
+      setError((err as Error).message);
       setBusy(false);
     }
   }
 
-  async function handleRestart(applicationId: string) {
-    try {
-      await api(`/api/applications/${applicationId}/restart`, { method: 'POST' });
-      load();
-    } catch (err) {
-      setError((err as Error).message);
-    }
-  }
+  const menuRow = menu ? rows.find((r) => r.id === menu.id) : undefined;
+  const nGroups = questionQueue?.groups.length ?? 0;
 
   return (
-    <>
+    <div className={s.page}>
+      <header className={s.header}>
+        <h1 className={s.title}>Applications</h1>
+        <p className={s.subtitle}>Paste a job link and we fill the form. You approve before anything is sent.</p>
+      </header>
+
       {health && !health.llmConfigured && (
-        <div className="notice warn" style={{ marginBottom: '1rem' }}>
-          <div className="spread" style={{ width: '100%' }}>
-            <span>
-              <strong>No model key set.</strong> Field matching and the answer bank still work, but
-              cover letters and inference will fail.
-            </span>
-            <a href="/settings" className="btn small">
-              Add a key
-            </a>
-          </div>
-        </div>
+        <p className={`${s.notice} ${s.warn}`}>
+          <span><strong>No model key set.</strong> Field matching and saved answers still work, but cover letters and inference will fail.</span>
+          <Link href="/settings" className={s.small}>Add a key</Link>
+        </p>
       )}
       {health?.headless && (
-        <div className="notice" style={{ marginBottom: '1rem' }}>
-          Running headless. Set <code>HEADLESS=false</code> so you can see the form, take over on a
-          captcha, and give the browser profile a real interaction history.
-        </div>
+        <p className={s.notice}>
+          Running headless. Set <code>HEADLESS=false</code> so you can see the form and take over on a captcha.
+        </p>
       )}
 
-      <div className="panel" style={{ padding: '0.7rem 0.9rem' }}>
-        <form onSubmit={add} className="row" style={{ gap: '0.5rem', alignItems: 'center' }}>
-          <input
-            type="url"
-            required
-            placeholder="Paste job URL (Greenhouse, Lever, Ashby, Workable supported)"
-            value={url}
-            onChange={(e) => setUrl(e.target.value)}
-            style={{ flex: 1, minWidth: '16rem' }}
-          />
-          <label className="row small" style={{ margin: 0, gap: '0.4rem', flexWrap: 'nowrap' }}>
-            <input
-              type="checkbox"
-              checked={review}
-              onChange={(e) => setReview(e.target.checked)}
-              style={{ width: 'auto' }}
-            />
-            <span className="muted">Review before submit</span>
-          </label>
-          <button className="primary" disabled={busy} style={{ flex: 'none' }}>
-            {busy ? 'Starting…' : 'Start'}
-          </button>
-        </form>
-        {error && <p className="notice bad" style={{ marginTop: '0.6rem' }}>{error}</p>}
-      </div>
+      <form onSubmit={add} className={s.add}>
+        <label className={s.srOnly} htmlFor="job-url">Job URL</label>
+        <input id="job-url" type="url" required value={url} onChange={(e) => setUrl(e.target.value)}
+          placeholder="Paste a job link (Greenhouse, Lever, Ashby, Workable)" />
+        <label className={s.check}>
+          <input type="checkbox" checked={review} onChange={(e) => setReview(e.target.checked)} />
+          Review before submit
+        </label>
+        <button className={s.primary} disabled={busy}>{busy ? 'Starting…' : 'Start'}</button>
+      </form>
+      {error && <p className={`${s.notice} ${s.bad}`} role="alert">{error}</p>}
+      {loadError && <p className={`${s.notice} ${s.warn}`} role="status">Could not refresh: {loadError}. We will keep trying.</p>}
 
-      <div className="panel">
-        <div className="spread">
-          <h2>Applications</h2>
-          {rows.some((r) => r._count.pending > 0 && !['SUBMITTED', 'CANCELLED'].includes(r.status)) && (
-            <button className="primary" onClick={() => setAsking(true)}>
-              Answer all questions
+      {questionQueue && questionQueue.waiting > 0 && (
+        <section className={s.hero} aria-label="Waiting for you">
+          <p className={s.heroCount}>{questionQueue.waiting}</p>
+          <div className={s.heroBody}>
+            <h2>{questionQueue.waiting === 1 ? 'application is' : 'applications are'} waiting</h2>
+            <p>
+              {nGroups > 0
+                ? `Answer ${nGroups} ${nGroups === 1 ? 'question' : 'questions'} once to unlock ${questionQueue.unlockable} ${questionQueue.unlockable === 1 ? 'application' : 'applications'}. Star a job and its questions come first.`
+                : 'No new questions. The rest need your review or a browser action.'}
+            </p>
+          </div>
+          {nGroups > 0 && (
+            <Link href={QUESTIONS_HREF} className={s.heroBtn}>
+              Answer {nGroups} {nGroups === 1 ? 'question' : 'questions'}
+              <Icon name="arrowRight" size={16} />
+            </Link>
+          )}
+        </section>
+      )}
+
+      {rows.length === 0 ? (
+        <div className={s.empty}>
+          <h2>Nothing yet</h2>
+          <p>Paste a job link above to start your first application.</p>
+        </div>
+      ) : (
+        <>
+          <div className={s.tabs} role="tablist" aria-label="Application status">
+            {BUCKETS.map((b) => (
+              <button key={b.key} role="tab" aria-selected={bucket === b.key}
+                className={`${s.tab} ${bucket === b.key ? s.tabOn : ''}`} onClick={() => setBucket(b.key)}>
+                {b.label}{counts[b.key] ? <span className={s.tabN}>{counts[b.key]}</span> : null}
+              </button>
+            ))}
+          </div>
+
+          <div className={s.filters}>
+            <label className={s.search}>
+              <span className={s.srOnly}>Search</span>
+              <input type="search" placeholder="Search role, company or URL" value={query} onChange={(e) => setQuery(e.target.value)} />
+            </label>
+            <select aria-label="ATS" value={ats} onChange={(e) => setAts(e.value)}>
+              <option value="">All ATS</option>
+              {atsOptions.map((a) => <option key={a} value={a}>{a}</option>)}
+            </select>
+            <select aria-label="Started" value={since} onChange={(e) => setSince(e.value)}>
+              {SINCE.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+            </select>
+            <span className={s.count}>{shown.length} of {rows.length}</span>
+            {filtering && <button className={s.textBtn} onClick={clearFilters}>Clear</button>}
+          </div>
+
+          {shown.length === 0 ? (
+            <div className={s.empty}>
+              <h2>No match</h2>
+              <p>No application fits these filters.</p>
+              <button className={s.secondary} onClick={clearFilters}>Clear filters</button>
+            </div>
+          ) : (
+            <div className={s.tableWrap}>
+              <table className={s.table}>
+                <thead>
+                  <tr><th>Role</th><th>Status</th><th>Needs you</th><th>Started</th><th><span className={s.srOnly}>Actions</span></th></tr>
+                </thead>
+                <tbody>
+                  {pageRows.map((r) => {
+                    const step = nextStep(r);
+                    const title = r.job.title === 'pending' ? r.job.url : r.job.title;
+                    return (
+                      <tr key={r.id} className={needsYou(r) ? s.attn : undefined}>
+                        <td className={s.roleCell}>
+                          <div className={s.role}>
+                            <button type="button" className={`${s.star} ${r.prioritized ? s.starOn : ''}`}
+                              disabled={working === r.id} aria-pressed={r.prioritized}
+                              aria-label={`${r.prioritized ? 'Remove priority from' : 'Prioritize'} ${title}`}
+                              title={r.prioritized ? 'Priority job. Runs first.' : 'Prioritize this job'}
+                              onClick={() => prioritize(r)}>
+                              <Icon name="star" size={18} />
+                            </button>
+                            <div className={s.roleText}>
+                              <Link href={`/applications/${r.id}`} className={s.roleLink}>{title}</Link>
+                              <span className={s.roleMeta}>
+                                {r.job.title !== 'pending' && r.job.company}
+                                {r.job.ats && r.job.ats !== 'unknown' && <span className={s.tag}>{r.job.ats}</span>}
+                              </span>
+                              {r.blockedReason && <span className={s.reason} title={r.blockedReason}>{shortReason(r.blockedReason)}</span>}
+                            </div>
+                          </div>
+                        </td>
+                        <td><span className={`pill ${r.status}`}>{r.status.replace(/_/g, ' ')}</span></td>
+                        <td className={s.needs}>
+                          {r._count.pending > 0
+                            ? `${r._count.pending} question${r._count.pending === 1 ? '' : 's'}`
+                            : r.status === 'REVIEW' ? 'Approval' : <span className={s.muted}>None</span>}
+                        </td>
+                        <td className={s.muted} title={new Date(r.createdAt).toLocaleString()}>{ago(r.createdAt)}</td>
+                        <td className={s.actions}>
+                          {step && <Link href={step.href} className={s.stepBtn}>{step.label}</Link>}
+                          <button className={s.more} aria-label={`Actions for ${title}`} aria-haspopup="menu"
+                            aria-expanded={menu?.id === r.id}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (menu?.id === r.id) return setMenu(null);
+                              const b = e.currentTarget.getBoundingClientRect();
+                              setMenu({ id: r.id, top: b.bottom + 4, right: window.innerWidth - b.right });
+                            }}>
+                            <Icon name="more" size={18} />
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+          <Pager page={current} pages={pages} total={shown.length} limit={PAGE_SIZE} shown={pageRows.length} onPage={setPage} />
+        </>
+      )}
+
+      {/* Fixed, so the scrolling table cannot clip it. */}
+      {menu && menuRow && (
+        <div className={s.menu} role="menu" style={{ top: menu.top, right: menu.right }} onClick={(e) => e.stopPropagation()}>
+          <Link role="menuitem" href={`/applications/${menuRow.id}`}>Open</Link>
+          {canRetry(menuRow, active) && (
+            <button role="menuitem" disabled={working !== null} onClick={() => { setMenu(null); retry(menuRow.id); }}>
+              Retry, keep my answers
             </button>
           )}
+          {(menuRow.status === 'FAILED' || menuRow.status === 'CANCELLED') && (
+            <button role="menuitem" disabled={working !== null} onClick={() => { setMenu(null); restart(menuRow.id); }}>
+              Start over
+            </button>
+          )}
+          {menuRow.status !== 'SUBMITTED' && (
+            <button role="menuitem" onClick={() => { setMenu(null); markSubmitted(menuRow); }}>Mark as submitted</button>
+          )}
         </div>
-        {asking && <AllQuestions onClose={() => { setAsking(false); load(); }} />}
-        {rows.length > 0 && (
-          <div className="stack" style={{ margin: '.8rem 0' }}>
-            <div className="tabs" role="tablist" aria-label="Application status">
-              {BUCKETS.map((b) => {
-                const n = narrowed.filter(b.test).length;
-                return (
-                  <button key={b.key} role="tab" aria-selected={bucket === b.key} onClick={() => setBucket(b.key)}>
-                    {b.label}
-                    {n ? <span className="muted nums"> {n}</span> : null}
-                  </button>
-                );
-              })}
-            </div>
-            <div className="toolbar toolbar-compact">
-              <input
-                type="search"
-                placeholder="Search role, company or URL"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                style={{ flex: 1, minWidth: '12rem' }}
-              />
-              <select value={ats} onChange={(e) => setAts(e.target.value)} style={{ width: 'auto' }}>
-                <option value="">All ATS</option>
-                {atsOptions.map((a) => (
-                  <option key={a} value={a}>{a}</option>
-                ))}
-              </select>
-              <select value={since} onChange={(e) => setSince(e.target.value)} style={{ width: 'auto' }}>
-                {SINCE.map((s) => (
-                  <option key={s.value} value={s.value}>{s.label}</option>
-                ))}
-              </select>
-              <span className="muted small nums" style={{ marginLeft: 'auto' }}>
-                {shown.length} of {rows.length}
-              </span>
-              {filtering && (
-                <button
-                  className="ghost small"
-                  onClick={() => {
-                    setBucket('ALL');
-                    setQuery('');
-                    setAts('');
-                    setSince('');
-                  }}
-                >
-                  Clear
-                </button>
-              )}
-            </div>
-          </div>
-        )}
-        {rows.length === 0 ? (
-          <div className="empty-state">Nothing yet. Paste a job URL above to start one.</div>
-        ) : shown.length === 0 ? (
-          <div className="empty-state">No applications match these filters.</div>
-        ) : (
-          <table>
-            <thead>
-              <tr>
-                <th>Role</th>
-                <th>Status</th>
-                <th>Needs you</th>
-                <th>Started</th>
-                <th style={{ width: '2.5rem' }}></th>
-              </tr>
-            </thead>
-            <tbody>
-              {pageRows.map((r) => (
-                <tr
-                  key={r.id}
-                  // The whole row opens the run; the links inside still work on their own.
-                  onClick={(e) => {
-                    if (!(e.target as HTMLElement).closest('a, button')) window.location.href = `/applications/${r.id}`;
-                  }}
-                  style={{ cursor: 'pointer' }}
-                >
-                  <td style={{ overflowWrap: 'anywhere' }}>
-                    <div>
-                      <strong style={{ color: 'var(--text)' }}>
-                        {r.job.title === 'pending' ? r.job.url : r.job.title}
-                      </strong>
-                      {r.job.title !== 'pending' && (
-                        <span className="muted" style={{ marginLeft: '0.4rem' }}>
-                          {r.job.company}
-                        </span>
-                      )}
-                      {r.job.ats && r.job.ats !== 'unknown' && (
-                        <span className="src" style={{ marginLeft: '0.5rem' }}>
-                          {r.job.ats}
-                        </span>
-                      )}
-                    </div>
-                    {r.blockedReason && (
-                      <div
-                        className="muted small"
-                        title={r.blockedReason}
-                        style={{
-                          display: '-webkit-box',
-                          WebkitLineClamp: 2,
-                          WebkitBoxOrient: 'vertical',
-                          overflow: 'hidden',
-                          marginTop: '0.25rem',
-                        }}
-                      >
-                        {shortReason(r.blockedReason)}
-                      </div>
-                    )}
-                  </td>
-                  <td>
-                    <span className={`pill ${r.status}`}>{r.status.replace('_', ' ')}</span>
-                  </td>
-                  <td className="small">
-                    {r._count.pending > 0 ? (
-                      <span style={{ color: 'var(--warn)', fontWeight: 600 }}>
-                        {r._count.pending} question{r._count.pending === 1 ? '' : 's'}
-                      </span>
-                    ) : r.status === 'REVIEW' ? (
-                      <span style={{ color: 'var(--warn)', fontWeight: 600 }}>approval</span>
-                    ) : (
-                      <span className="muted">—</span>
-                    )}
-                  </td>
-                  <td className="small muted nums" title={new Date(r.createdAt).toLocaleString()}>
-                    {new Date(r.createdAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}
-                  </td>
-                  <td style={{ textAlign: 'right', verticalAlign: 'middle' }}>
-                    <div style={{ position: 'relative' }}>
-                      <button
-                        className="ghost small"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setMenuOpen(menuOpen === r.id ? null : r.id);
-                        }}
-                        aria-label="Actions"
-                      >
-                        <Icon name="more" size={16} />
-                      </button>
-                      {menuOpen === r.id && (
-                        <div
-                          className="action-menu"
-                          onClick={(e) => e.stopPropagation()}
-                          style={{
-                            position: 'absolute',
-                            right: 0,
-                            top: '100%',
-                            zIndex: 10,
-                            minWidth: '8rem',
-                            background: 'var(--panel)',
-                            border: '1px solid var(--border)',
-                            borderRadius: 'var(--radius)',
-                            boxShadow: 'var(--shadow-md)',
-                            padding: '0.3rem 0',
-                          }}
-                        >
-                          <button
-                            className="ghost"
-                            style={{ width: '100%', textAlign: 'left', padding: '0.4rem 0.7rem', fontSize: 'var(--fs-sm)' }}
-                            onClick={() => {
-                              window.location.href = `/applications/${r.id}`;
-                            }}
-                          >
-                            Open
-                          </button>
-                          {canRetry(r, active) && (
-                            <button
-                              className="ghost"
-                              style={{ width: '100%', textAlign: 'left', padding: '0.4rem 0.7rem', fontSize: 'var(--fs-sm)' }}
-                              onClick={() => {
-                                setMenuOpen(null);
-                                retry(r.id);
-                              }}
-                              disabled={retrying !== null}
-                            >
-                              Retry
-                            </button>
-                          )}
-                          {(r.status === 'FAILED' || r.status === 'CANCELLED') && (
-                            <button
-                              className="ghost"
-                              style={{ width: '100%', textAlign: 'left', padding: '0.4rem 0.7rem', fontSize: 'var(--fs-sm)' }}
-                              onClick={() => {
-                                setMenuOpen(null);
-                                handleRestart(r.id);
-                              }}
-                              disabled={retrying !== null}
-                            >
-                              Restart
-                            </button>
-                          )}
-                          {r.status !== 'SUBMITTED' && (
-                            <button
-                              className="ghost"
-                              style={{ width: '100%', textAlign: 'left', padding: '0.4rem 0.7rem', fontSize: 'var(--fs-sm)' }}
-                              onClick={() => {
-                                setMenuOpen(null);
-                                markSubmitted(r);
-                              }}
-                            >
-                              Mark submitted
-                            </button>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-        <Pager page={current} pages={pages} total={shown.length} limit={PAGE_SIZE} shown={pageRows.length} onPage={setPage} />
-      </div>
-    </>
+      )}
+    </div>
   );
-}
-
-/**
- * Stopped and nothing is driving it: failed, or "needs you" from a run that is
- * no longer alive (a restart, a closed tab). A NEEDS_HUMAN run that is still
- * active is waiting at a wall in an open browser - starting it again there
- * would race the live one, so it gets no button. Nor does one whose submit
- * may already have landed: a duplicate application is worse than a stalled one.
- */
-function canRetry(r: AppRow, active: string[]): boolean {
-  if (r.status === 'FAILED') return true;
-  if (r.status !== 'NEEDS_HUMAN' || active.includes(r.id)) return false;
-  // Submit may already have gone through: check the job board, never resend blind.
-  return !/Submit was pressed|mid-submit/i.test(r.blockedReason ?? '');
-}
-
-/** Waiting on you: approval, open questions, or a wall only a person can get past. */
-function needsYou(r: AppRow): boolean {
-  if (['REVIEW', 'NEEDS_HUMAN', 'NEEDS_INPUT'].includes(r.status)) return true;
-  return r._count.pending > 0 && !['SUBMITTED', 'CANCELLED'].includes(r.status);
-}
-
-/**
- * Runs waiting on you go first: filled and awaiting approval, then ones with
- * open questions. Everything else keeps the server's order (stable sort).
- */
-function sortNeedsYouFirst(rows: AppRow[]): AppRow[] {
-  const rank = (r: AppRow) =>
-    r.status === 'REVIEW' ? 0 : r._count.pending > 0 && !['SUBMITTED', 'CANCELLED'].includes(r.status) ? 1 : 2;
-  return [...rows].sort((a, b) => rank(a) - rank(b));
-}
-
-/**
- * Playwright errors carry the whole browser launch log after the message.
- * Show only the message; the full text stays in the tooltip and the run log.
- */
-function shortReason(reason: string): string {
-  return reason.split(/\s(?:Browser logs:|Call log:|=+ logs =+)/)[0]!.trim();
 }

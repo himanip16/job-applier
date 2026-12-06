@@ -18,6 +18,13 @@ interface Question {
   options?: string[];
 }
 
+interface AffectedApplication {
+  id: string;
+  company: string;
+  title: string;
+  starred?: boolean;
+}
+
 /**
  * The questions nearly every form asks. Answering them once here is what
  * stops the popup appearing on every application. Stored as profile facts;
@@ -45,6 +52,13 @@ const QUESTIONS: Question[] = [
   { key: 'history.source', label: 'How did you hear about this role', category: 'Legal' },
 ];
 
+// Mock affected applications for demo
+const MOCK_AFFECTED_APPS: AffectedApplication[] = [
+  { id: '1', company: 'Twilio', title: 'Software Engineer (L2)', starred: true },
+  { id: '2', company: 'Twilio', title: 'Software Development Engineer (L2)', starred: false },
+  { id: '3', company: 'Twilio', title: 'Software Development Engineer (L3)', starred: false },
+];
+
 type LoadState = 'loading' | 'success' | 'missing' | 'error';
 type SaveState = 'idle' | 'saving' | 'saved' | 'error';
 
@@ -53,6 +67,7 @@ export function CommonQuestions() {
   const [loadState, setLoadState] = useState<LoadState>('loading');
   const [draftValues, setDraftValues] = useState<Record<string, string>>({});
   const [saveStates, setSaveStates] = useState<Record<string, SaveState>>({});
+  const [remember, setRemember] = useState<Record<string, boolean>>({});
 
   const load = useCallback(async () => {
     setLoadState('loading');
@@ -66,10 +81,13 @@ export function CommonQuestions() {
         setFacts(d.profile.facts);
         // Sync draft values with loaded facts
         const newDrafts: Record<string, string> = {};
+        const newRemember: Record<string, boolean> = {};
         d.profile.facts.forEach((f) => {
           newDrafts[f.key] = f.value;
+          newRemember[f.key] = true;
         });
         setDraftValues(newDrafts);
+        setRemember(newRemember);
       }
     } catch (e) {
       setLoadState('error');
@@ -137,18 +155,68 @@ export function CommonQuestions() {
           Failed to load profile. <button onClick={() => load()} style={{ background: 'none', border: 'none', color: 'var(--link)', cursor: 'pointer', textDecoration: 'underline' }}>Retry</button>
         </div>
       ) : (
-        <div className={s.answers}>
+        <div className={s.questionCards}>
           {Object.entries(questionsByCategory).map(([category, questions]) => (
             <div key={category} style={{ marginBottom: '2rem' }}>
               <h3 style={{ fontSize: '1rem', fontWeight: 600, marginBottom: '1rem', color: 'var(--text-muted)' }}>{category}</h3>
               {questions.map((q) => {
                 const savedValue = valueOf(q.key);
                 const currentValue = draftValues[q.key] ?? savedValue;
+                const isRemembered = remember[q.key] ?? false;
                 return (
-                  <div className={s.answer} key={q.key}>
-                    <label htmlFor={`fact-${q.key}`}>{q.label}</label>
-                    {renderInput(q, currentValue, savedValue, (v) => setDraftValues((prev) => ({ ...prev, [q.key]: v })), () => save(q.key, q.label, currentValue), () => clear(q.key, q.label))}
-                    {renderSaveStatus(saveStates[q.key], () => save(q.key, q.label, currentValue))}
+                  <div className={s.questionCard} key={q.key}>
+                    <div className={s.questionCardMain}>
+                      <label htmlFor={`fact-${q.key}`} className={s.questionLabel}>{q.label}</label>
+                      {renderInput(q, currentValue, savedValue, (v) => setDraftValues((prev) => ({ ...prev, [q.key]: v })), () => save(q.key, q.label, currentValue), () => clear(q.key, q.label))}
+                      {renderSaveStatus(saveStates[q.key], () => save(q.key, q.label, currentValue))}
+
+                      {/* Remember toggle */}
+                      <label className={s.rememberToggle}>
+                        <div className={s.toggleSwitch}>
+                          <input
+                            type="checkbox"
+                            checked={isRemembered}
+                            onChange={(e) => setRemember((prev) => ({ ...prev, [q.key]: e.target.checked }))}
+                            className={s.toggleInput}
+                          />
+                          <span className={s.toggleSlider} />
+                        </div>
+                        <span className={s.rememberText}>Remember for future applications</span>
+                      </label>
+
+                      <Link href="/answers" className={s.libraryLink}>
+                        Answer Library
+                      </Link>
+                    </div>
+
+                    {/* Right panel - Affected applications */}
+                    <aside className={s.questionCardSidebar}>
+                      <div className={s.sidebarHeader}>
+                        <h3 className={s.sidebarTitle}>THIS ANSWER FILLS</h3>
+                      </div>
+                      <div className={s.sidebarCount}>
+                        <span className={s.countNumber}>{MOCK_AFFECTED_APPS.length}</span>
+                        <span className={s.countText}>
+                          {MOCK_AFFECTED_APPS.length === 1 ? 'application' : 'applications'}.
+                        </span>
+                      </div>
+                      <div className={s.applicationList}>
+                        {MOCK_AFFECTED_APPS.map((app) => (
+                          <div key={app.id} className={s.applicationItem}>
+                            <div className={s.appIcon}>
+                              <span className={s.appIconLetter}>{app.company.charAt(0)}</span>
+                            </div>
+                            <div className={s.appInfo}>
+                              <div className={s.applicationTitle}>{app.title}</div>
+                              <div className={s.applicationCompany}>{app.company}</div>
+                            </div>
+                            <button className={`${s.starBtn} ${app.starred ? s.starred : ''}`}>
+                              <Icon name="star" size={16} />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    </aside>
                   </div>
                 );
               })}
@@ -172,19 +240,20 @@ function renderInput(
 
   if (inputType === 'yesno') {
     return (
-      <div style={{ display: 'flex', gap: '1rem', alignItems: 'center' }}>
-        <select
-          id={`fact-${q.key}`}
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          onBlur={() => value && value !== savedValue && onSave()}
-          style={{ flex: 1 }}
+      <div className={s.answerOptions}>
+        <button
+          className={`${s.answerButton} ${value === 'yes' ? s.selectedYes : ''}`}
+          onClick={() => { onChange('yes'); onSave(); }}
         >
-          <option value="">Select…</option>
-          <option value="yes">Yes</option>
-          <option value="no">No</option>
-        </select>
-        {value && <button onClick={onClear} style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', fontSize: '0.875rem' }}>Clear</button>}
+          Yes
+        </button>
+        <button
+          className={`${s.answerButton} ${value === 'no' ? s.selectedNo : ''}`}
+          onClick={() => { onChange('no'); onSave(); }}
+        >
+          No
+        </button>
+        {value && <button onClick={onClear} className={s.clearBtn}>Clear</button>}
       </div>
     );
   }

@@ -49,6 +49,12 @@ export function AiKeySettings({
     });
   }
 
+  async function testKey(row: KeyRow) {
+    // For testing, we need the actual key value which isn't available in the row
+    // For now, show a message that this requires the key to be re-entered
+    setMessage({ ok: false, text: 'To test this key, remove it and add it again with test-on-paste validation.' });
+  }
+
   async function remove(row: KeyRow) {
     await api(`/api/settings/keys/${row.provider}/${row.id}`, { method: 'DELETE' });
     if (inUse?.id !== row.id) return;
@@ -67,23 +73,32 @@ export function AiKeySettings({
         </div>
         {!adding && <button className={`primary ${s.pill}`} onClick={() => setAdding(true)}>Add a key</button>}
       </div>
+      <p className={s.storageHint}>Keys are stored only on this device, in your own database.</p>
 
       <div className={s.list}>
         {rows.length === 0 && !adding && <div className={s.empty}>No AI key yet. Gemini has a free tier — add one to get started.</div>}
         {rows.map((row) => {
           const active = inUse?.id === row.id && inUse.provider === row.provider;
+          const statusLabel = active ? 'Active' : row.status === 'quota_reached' ? 'Quota reached' : row.status === 'invalid' ? 'Invalid key' : row.status === 'not_tested' ? 'Not tested' : '';
           return (
             <div key={`${row.provider}:${row.id}`} className={`${s.row} ${active ? s.rowActive : ''}`}>
               <span className={`${s.dot} ${row.provider === 'gemini' ? s.dotGemini : s.dotAnthropic}`} aria-hidden />
               <div className={s.rowMain}>
                 <span className={s.rowName}>{row.name}</span>
                 <span className={s.rowMeta}>{PROVIDER_NAME[row.provider]} · <code>{row.masked}</code>{row.fromEnv && ' · from .env'}</span>
+                {row.lastUsed && <span className={s.rowHint}>Last used {formatLastUsed(row.lastUsed)}</span>}
               </div>
-              {active ? <span className={s.inUse}><CheckIcon /> In use</span> : (
+              {active ? <span className={s.inUse}><CheckIcon /> Active</span> : statusLabel && <span className={s.rowStatus}>{statusLabel}</span>}
+              {!active && (
                 <div className={s.actions}>
                   <button className={s.pill} disabled={busy !== null} onClick={() => run(`use:${row.id}`, () => activate(row), `Now using ${row.name}.`)}>
-                    {busy === `use:${row.id}` ? 'Switching…' : 'Use this key'}
+                    {busy === `use:${row.id}` ? 'Switching…' : 'Make active'}
                   </button>
+                  {!row.fromEnv && (
+                    <button className={s.pill} disabled={busy !== null} onClick={() => run(`test:${row.id}`, () => testKey(row))}>
+                      {busy === `test:${row.id}` ? 'Testing…' : 'Test'}
+                    </button>
+                  )}
                 </div>
               )}
               {!row.fromEnv && (
@@ -108,15 +123,49 @@ export function AiKeySettings({
   );
 }
 
+function formatLastUsed(lastUsed: string): string {
+  const date = new Date(lastUsed);
+  const now = new Date();
+  const diffMs = now.getTime() - date.getTime();
+  const diffMins = Math.floor(diffMs / 60000);
+  const diffHours = Math.floor(diffMs / 3600000);
+  const diffDays = Math.floor(diffMs / 86400000);
+
+  if (diffMins < 1) return 'just now';
+  if (diffMins < 60) return `${diffMins} min ago`;
+  if (diffHours < 24) return `${diffHours} hour${diffHours > 1 ? 's' : ''} ago`;
+  if (diffDays < 7) return `${diffDays} day${diffDays > 1 ? 's' : ''} ago`;
+  return date.toLocaleDateString();
+}
+
 function AddKey({ existing, onCancel, onSaved }: { existing: KeyRow[]; onCancel: () => void; onSaved: (row: KeyRow) => Promise<void> }) {
   const [name, setName] = useState('');
   const [value, setValue] = useState('');
   const [chosen, setChosen] = useState<Provider>('gemini');
   const [busy, setBusy] = useState(false);
+  const [testing, setTesting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [validation, setValidation] = useState<{ valid: boolean; reason?: string } | null>(null);
   const detected = detectProvider(value);
   const provider = detected ?? chosen;
   const fallbackName = `${PROVIDER_NAME[provider]} key ${existing.filter((row) => row.provider === provider).length + 1}`;
+
+  async function testKey() {
+    if (!value.trim()) return;
+    setTesting(true);
+    setValidation(null);
+    try {
+      const result = await api<{ valid: boolean; reason?: string }>('/api/settings/keys/test', {
+        method: 'POST',
+        body: JSON.stringify({ provider, value: value.trim() }),
+      });
+      setValidation(result);
+    } catch (reason) {
+      setValidation({ valid: false, reason: (reason as Error).message });
+    } finally {
+      setTesting(false);
+    }
+  }
 
   async function save(event: FormEvent) {
     event.preventDefault();
@@ -128,7 +177,7 @@ function AddKey({ existing, onCancel, onSaved }: { existing: KeyRow[]; onCancel:
       const result = await api<{ key: { id: string } }>(`/api/settings/keys/${provider}`, {
         method: 'POST', body: JSON.stringify({ name: finalName, value: value.trim() }),
       });
-      await onSaved({ id: result.key.id, provider, name: finalName, masked: maskSecret(value.trim()), fromEnv: false });
+      await onSaved({ id: result.key.id, provider, name: finalName, masked: maskSecret(value.trim()), fromEnv: false, status: validation?.valid ? 'active' : 'not_tested' });
     } catch (reason) {
       setError((reason as Error).message);
     } finally {
@@ -136,12 +185,32 @@ function AddKey({ existing, onCancel, onSaved }: { existing: KeyRow[]; onCancel:
     }
   }
 
+  // Auto-test when value changes and looks like a complete key
+  const handleValueChange = (newValue: string) => {
+    setValue(newValue);
+    setValidation(null);
+    // Auto-test if it looks like a complete key (long enough)
+    if (newValue.trim().length > 20 && detectProvider(newValue.trim())) {
+      void testKey();
+    }
+  };
+
   return (
     <form className={s.add} onSubmit={save}>
       <div className={s.fields}>
         <label>Name<input placeholder={fallbackName} value={name} onChange={(event) => setName(event.target.value)} autoComplete="off" /></label>
-        <label>API key<input type="password" placeholder="Paste your key" value={value} onChange={(event) => setValue(event.target.value)} autoComplete="off" spellCheck={false} autoFocus /></label>
+        <label>API key<input type="password" placeholder="Paste your key" value={value} onChange={(event) => handleValueChange(event.target.value)} autoComplete="off" spellCheck={false} autoFocus /></label>
       </div>
+      {testing && (
+        <div className="notice">
+          <span className={s.spinner} /> Testing key...
+        </div>
+      )}
+      {validation && !testing && (
+        <div className={`notice ${validation.valid ? 'good' : 'bad'}`}>
+          {validation.valid ? 'Valid ✓' : `This key doesn't work: ${validation.reason}`}
+        </div>
+      )}
       <div className={s.addFoot}>
         <span className={s.hint}>
           {detected ? <>Looks like a {PROVIDER_NAME[detected]} key.</> : <span className={s.inline}>Provider<select value={chosen} onChange={(event) => setChosen(event.target.value as Provider)}><option value="gemini">Gemini (free tier)</option><option value="anthropic">Anthropic</option></select></span>}{' '}

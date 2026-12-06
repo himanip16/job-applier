@@ -307,6 +307,7 @@ model Job {
 }
 
 model Application {
+  prioritized Boolean @default(false)
   executionRequested Boolean @default(false)
   executionOwner String?
   tailorRequested Boolean @default(false)

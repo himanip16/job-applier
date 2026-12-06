@@ -53,7 +53,10 @@ export function SelectionBar({
           type="checkbox"
           checked={allPicked}
           disabled={pageCount === 0 || !eligibleStatus}
-          onChange={onToggleAll}
+          onChange={(e) => {
+            console.log('SelectionBar checkbox onChange', { checked: e.target.checked, allPicked, pageCount, eligibleStatus });
+            onToggleAll();
+          }}
         />
         select this page
       </label>

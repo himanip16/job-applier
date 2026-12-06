@@ -18,6 +18,18 @@ interface Profile {
 
 type Key = keyof Profile;
 
+type Tab = 'resume' | 'contact' | 'links' | 'authorization' | 'preferences' | 'experience' | 'education';
+
+const TABS: { id: Tab; label: string; icon: IconName }[] = [
+  { id: 'resume', label: 'Resume', icon: 'text' },
+  { id: 'contact', label: 'Contact', icon: 'mail' },
+  { id: 'links', label: 'Links', icon: 'link' },
+  { id: 'authorization', label: 'Work authorization', icon: 'shield' },
+  { id: 'preferences', label: 'Preferences', icon: 'settings' },
+  { id: 'experience', label: 'Experience', icon: 'building' },
+  { id: 'education', label: 'Education', icon: 'graduationCap' },
+];
+
 /** The details, in the groups a person thinks of them in. */
 const GROUPS: { title: string; icon: IconName; fields: [Key, string, string?][] }[] = [
   { title: 'Name', icon: 'user', fields: [['fullName', 'Full name'], ['firstName', 'First name'], ['lastName', 'Last name']] },
@@ -53,6 +65,7 @@ export default function ProfilePage() {
   const [filling, setFilling] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const [fresh, setFresh] = useState<Key[]>([]);
+  const [activeTab, setActiveTab] = useState<Tab>('resume');
   // Edits since the last save; only these trigger an autosave.
   const dirty = useRef(false);
 
@@ -205,200 +218,336 @@ export default function ProfilePage() {
   const totalCount = FIELDS.length + 1;
   const canSave = trimmed(profile.fullName) && trimmed(profile.firstName) && trimmed(profile.email);
 
+  const initials = profile.fullName
+    ? profile.fullName.split(' ').map(n => n[0]).join('').toUpperCase().slice(0, 2)
+    : 'HP';
+
   return (
     <div className={s.page}>
-      <header className={s.header}>
-        <div>
-          <span className={s.eyebrow}>Your profile</span>
-          <h1>Profile</h1>
-          <p>What every application is filled from. Start with your resume; the rest mostly fills itself.</p>
+      {/* Profile Header */}
+      <div className={s.profileHeader}>
+        <div className={s.avatar}>
+          <span>{initials}</span>
         </div>
-        <div className={s.meter}>
-          <div className={s.meterLabel}>
+        <div className={s.profileInfo}>
+          <h1>{profile.fullName || 'Your Name'}</h1>
+          <p>Every application is filled in from here.</p>
+        </div>
+        <div className={s.saveStatus}>
+          <div className={s.statusBadge}>
+            <Icon name="check" size={12} />
             <span>Profile complete</span>
-            <strong>{filledCount} of {totalCount}</strong>
           </div>
-          <div className={s.meterTrack}>
-            <div
-              className={`${s.meterFill} ${filledCount === totalCount ? s.done : ''}`}
-              style={{ width: `${Math.round((filledCount / totalCount) * 100)}%` }}
-            />
-          </div>
-          <div className={s.saveActions}>
-            <button
-              type="button"
-              className={s.saveBtn}
-              onClick={() => void persist(profile)}
-              disabled={save.kind === 'saving'}
-              title={!canSave ? 'Fill in your name and email to save' : 'Save your profile'}
-            >
-              {save.kind === 'saving' ? (
-                <>
-                  <Icon name="refresh" size={14} className="spin" /> Saving…
-                </>
-              ) : (
-                <>
-                  <Icon name="check" size={14} /> Save
-                </>
-              )}
-            </button>
-            <SaveStatus state={save} />
-          </div>
+          <div className={s.autosaveText}>Saved automatically</div>
         </div>
-      </header>
+      </div>
 
-      {notice && (
-        <div className={`notice ${notice.ok ? 'good' : 'bad'}`} role="status">
-          <span className={s.toast}>
-            <Icon name={notice.ok ? 'checkCircle' : 'alert'} size={15} /> {notice.text}
-          </span>
-        </div>
-      )}
-
-      {/* ---- Resume: first, because it fills everything else ---- */}
-      <section className={s.section}>
-        <div className={s.sectionHead}>
-          <div className={s.sectionTitle}>
-            <span className={s.sectionIcon}><Icon name="text" size={18} /></span>
-            <div>
-              <h2>Resume</h2>
-              <p>Attached to your applications, and the only thing the AI may make claims from. Adding one fills in your details below.</p>
-            </div>
-          </div>
-        </div>
-
-        <label
-          className={`${s.drop} ${profile.resumes?.length ? s.compact : ''} ${dragOver ? s.over : ''} ${uploading ? s.busy : ''}`}
-          onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
-          onDragLeave={() => setDragOver(false)}
-          onDrop={(e) => {
-            e.preventDefault();
-            setDragOver(false);
-            const f = e.dataTransfer.files?.[0];
-            if (f && !uploading) void upload(f);
-          }}
-        >
-          <input
-            type="file"
-            accept=".pdf,.doc,.docx"
-            disabled={uploading}
-            onChange={(e) => { const f = e.target.files?.[0]; if (f) void upload(f); e.target.value = ''; }}
-          />
-          <span className={s.dropIcon}>
-            <Icon name={uploading ? 'refresh' : 'upload'} size={20} className={uploading ? 'spin' : undefined} />
-          </span>
-          <span className={s.dropTitle}>
-            {uploading ? 'Reading your resume…' : profile.resumes?.length ? 'Add another resume' : 'Drop your resume here, or choose a file'}
-          </span>
-          <span className={s.dropHint}>PDF, DOC or DOCX</span>
-        </label>
-
-        {profile.resumes?.length ? (
-          <div className={s.files}>
-            {profile.resumes.map((r) => (
-              <div key={r.id} className={`${s.file} ${r.isDefault ? s.default : ''}`}>
-                <Icon name="text" size={16} />
-                <span className={s.fileName}>{r.filename}</span>
-                <span className={s.fileMeta}>{(r.bytes / 1024).toFixed(0)} KB</span>
-                {r.isDefault ? (
-                  <span className={s.badge}><Icon name="star" size={12} /> Used for applications</span>
-                ) : (
-                  <button
-                    className={s.ghostBtn}
-                    onClick={() => switchResume(r)}
-                    title="Use this resume for applications, and update your details from it"
-                  >
-                    Use this one
-                  </button>
-                )}
-              </div>
+      {/* Main Layout */}
+      <div className={s.layout}>
+        {/* Left Sidebar */}
+        <aside className={s.sidebar}>
+          <nav className={s.sidebarNav}>
+            {TABS.map((tab) => (
+              <button
+                key={tab.id}
+                className={`${s.navItem} ${activeTab === tab.id ? s.active : ''}`}
+                onClick={() => setActiveTab(tab.id)}
+              >
+                <Icon name={tab.icon} size={16} />
+                {tab.label}
+              </button>
             ))}
-          </div>
-        ) : null}
-      </section>
+          </nav>
+        </aside>
 
-      {/* ---- Details ---- */}
-      <section className={s.section}>
-        <div className={s.sectionHead}>
-          <div className={s.sectionTitle}>
-            <span className={s.sectionIcon}><Icon name="user" size={18} /></span>
-            <div>
-              <h2>Your details</h2>
-              <p>These fill the name and contact half of every form directly, with no AI involved. Changes save automatically.</p>
+        {/* Main Content */}
+        <main className={s.content}>
+          {notice && (
+            <div className={`notice ${notice.ok ? 'good' : 'bad'}`} role="status">
+              <span className={s.toast}>
+                <Icon name={notice.ok ? 'checkCircle' : 'alert'} size={15} /> {notice.text}
+              </span>
             </div>
-          </div>
-          <button
-            type="button"
-            className={s.ghostBtn}
-            onClick={autofill}
-            disabled={filling}
-            title="Fill the empty boxes with the name, email, phone and links on your resume"
-          >
-            <Icon name="sparkles" size={15} className={filling ? 'spin' : undefined} />
-            {filling ? 'Reading…' : 'Autofill from resume'}
-          </button>
-        </div>
+          )}
 
-        <div className={s.groups}>
-          {GROUPS.map((g) => (
-            <div className={s.group} key={g.title}>
-              <div className={s.groupTitle}><Icon name={g.icon} size={14} /> {g.title}</div>
-              <div className={s.row}>
-                {g.fields.map(([k, label, placeholder]) => (
-                  <label className={`${s.field} ${fresh.includes(k) ? s.fresh : ''}`} key={k}>
-                    <span>{label}</span>
+          {activeTab === 'resume' && (
+            <>
+              <section className={s.contentSection}>
+                <div className={s.sectionHeader}>
+                  <h2>Resume</h2>
+                  <p>Attached to every application. It is the only source the AI may use for claims about you.</p>
+                </div>
+
+                <label
+                  className={`${s.addButton} ${dragOver ? s.over : ''} ${uploading ? s.busy : ''}`}
+                  onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
+                  onDragLeave={() => setDragOver(false)}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    setDragOver(false);
+                    const f = e.dataTransfer.files?.[0];
+                    if (f && !uploading) void upload(f);
+                  }}
+                >
+                  <input
+                    type="file"
+                    accept=".pdf,.doc,.docx"
+                    disabled={uploading}
+                    onChange={(e) => { const f = e.target.files?.[0]; if (f) void upload(f); e.target.value = ''; }}
+                  />
+                  <Icon name={uploading ? 'refresh' : 'arrowUp' } size={16} className={uploading ? 'spin' : undefined} />
+                  <span>Add another</span>
+                </label>
+
+                {profile.resumes?.length ? (
+                  <div className={s.fileCard}>
+                    <div className={s.fileIcon}>
+                      <Icon name="text" size={24} />
+                    </div>
+                    <div className={s.fileInfo}>
+                      <div className={s.fileName}>{profile.resumes[0]?.filename}</div>
+                      <div className={s.fileSize}>{profile.resumes[0] ? (profile.resumes[0].bytes / 1024).toFixed(0) : '0'} KB</div>
+                    </div>
+                    <button className={s.usedBadge}>
+                      Used for applications
+                    </button>
+                  </div>
+                ) : null}
+              </section>
+
+              <section className={s.contentSection}>
+                <div className={s.sectionHeader}>
+                  <h2>Contact</h2>
+                  <p>These fill the name and contact half of every form directly, with no AI involved.</p>
+                </div>
+
+                <button
+                  type="button"
+                  className={s.autofillBtn}
+                  onClick={autofill}
+                  disabled={filling}
+                >
+                  <Icon name="sparkles" size={14} className={filling ? 'spin' : undefined} />
+                  {filling ? 'Reading…' : 'Autofill from resume'}
+                </button>
+
+                <div className={s.formFields}>
+                  <label className={s.field}>
+                    <span>Full name</span>
                     <input
-                      type={k === 'email' ? 'email' : k === 'phone' ? 'tel' : 'text'}
-                      value={(profile[k] as string) ?? ''}
-                      placeholder={placeholder}
-                      onChange={(e) => edit({ [k]: e.target.value } as Partial<Profile>)}
-                      onBlur={(e) => {
-                        if (URL_FIELDS.includes(k) && e.target.value.trim()) edit({ [k]: asUrl(e.target.value.trim()) } as Partial<Profile>);
-                      }}
+                      type="text"
+                      value={profile.fullName ?? ''}
+                      placeholder="Your full name"
+                      onChange={(e) => edit({ fullName: e.target.value })}
+                    />
+                    <small>Forms get first name "{profile.firstName || '...'}" and last name "{profile.lastName || '...'}".</small>
+                    <a href="#" className={s.editSplit}>Edit split</a>
+                  </label>
+
+                  <label className={s.field}>
+                    <span>Email</span>
+                    <input
+                      type="email"
+                      value={profile.email ?? ''}
+                      placeholder="you@example.com"
+                      onChange={(e) => edit({ email: e.target.value })}
                     />
                   </label>
+
+                  <label className={s.field}>
+                    <span>Phone</span>
+                    <input
+                      type="tel"
+                      value={profile.phone ?? ''}
+                      placeholder="+91 98765 43210"
+                      onChange={(e) => edit({ phone: e.target.value })}
+                    />
+                  </label>
+                </div>
+              </section>
+            </>
+          )}
+
+          {activeTab === 'contact' && (
+            <section className={s.contentSection}>
+              <div className={s.sectionHeader}>
+                <h2>Contact</h2>
+                <p>These fill the name and contact half of every form directly, with no AI involved.</p>
+              </div>
+
+              <button
+                type="button"
+                className={s.autofillBtn}
+                onClick={autofill}
+                disabled={filling}
+              >
+                <Icon name="sparkles" size={14} className={filling ? 'spin' : undefined} />
+                {filling ? 'Reading…' : 'Autofill from resume'}
+              </button>
+
+              <div className={s.formFields}>
+                {GROUPS.filter(g => g.title === 'Name' || g.title === 'Contact').map((g) => (
+                  <div className={s.group} key={g.title}>
+                    <div className={s.groupTitle}><Icon name={g.icon} size={14} /> {g.title}</div>
+                    <div className={s.row}>
+                      {g.fields.map(([k, label, placeholder]) => (
+                        <label className={`${s.field} ${fresh.includes(k) ? s.fresh : ''}`} key={k}>
+                          <span>{label}</span>
+                          <input
+                            type={k === 'email' ? 'email' : k === 'phone' ? 'tel' : 'text'}
+                            value={(profile[k] as string) ?? ''}
+                            placeholder={placeholder}
+                            onChange={(e) => edit({ [k]: e.target.value } as Partial<Profile>)}
+                            onBlur={(e) => {
+                              if (URL_FIELDS.includes(k) && e.target.value.trim()) edit({ [k]: asUrl(e.target.value.trim()) } as Partial<Profile>);
+                            }}
+                          />
+                        </label>
+                      ))}
+                    </div>
+                  </div>
                 ))}
               </div>
-            </div>
-          ))}
+            </section>
+          )}
 
-          <div className={s.group}>
-            <div className={s.groupTitle}><Icon name="message" size={14} /> About you</div>
-            <label className={s.field}>
-              <span>Summary — used to ground cover letters</span>
-              <textarea
-                value={profile.summary ?? ''}
-                placeholder="Two or three sentences on what you do and what you are looking for."
-                onChange={(e) => edit({ summary: e.target.value })}
-              />
-            </label>
-          </div>
-        </div>
-      </section>
+          {activeTab === 'links' && (
+            <section className={s.contentSection}>
+              <div className={s.sectionHeader}>
+                <h2>Links</h2>
+                <p>Your social profiles and portfolio.</p>
+              </div>
 
-      {profile.id && (
-        <JobSearchFocus
-          facts={profile.facts ?? []}
-          onError={(text) => setNotice({ ok: false, text })}
-        />
-      )}
+              <div className={s.formFields}>
+                {GROUPS.filter(g => g.title === 'Links').map((g) => (
+                  <div className={s.group} key={g.title}>
+                    <div className={s.groupTitle}><Icon name={g.icon} size={14} /> {g.title}</div>
+                    <div className={s.row}>
+                      {g.fields.map(([k, label, placeholder]) => (
+                        <label className={`${s.field} ${fresh.includes(k) ? s.fresh : ''}`} key={k}>
+                          <span>{label}</span>
+                          <input
+                            type="text"
+                            value={(profile[k] as string) ?? ''}
+                            placeholder={placeholder}
+                            onChange={(e) => edit({ [k]: e.target.value } as Partial<Profile>)}
+                            onBlur={(e) => {
+                              if (URL_FIELDS.includes(k) && e.target.value.trim()) edit({ [k]: asUrl(e.target.value.trim()) } as Partial<Profile>);
+                            }}
+                          />
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
 
-      {profile.id && (
-        <History
-          key={profile.id}
-          facts={profile.facts ?? []}
-          onError={(text) => setNotice({ ok: false, text })}
-        />
-      )}
+          {activeTab === 'authorization' && (
+            <section className={s.contentSection}>
+              <div className={s.sectionHeader}>
+                <h2>Work Authorization</h2>
+                <p>Your visa status and work eligibility.</p>
+              </div>
 
-      <a href="/answers" className={`${s.section} ${s.linkCard}`}>
-        <span className={s.sectionIcon}><Icon name="checkCircle" size={18} /></span>
-        <span>
-          <strong>Visa, notice period, salary and other common questions</strong>
-          <span className={s.linkHint}>Answer them once on the Answers page and forms stop asking.</span>
-        </span>
-        <Icon name="arrowRight" size={18} />
-      </a>
+              <div className={s.formFields}>
+                {GROUPS.filter(g => g.title === 'Location').map((g) => (
+                  <div className={s.group} key={g.title}>
+                    <div className={s.groupTitle}><Icon name={g.icon} size={14} /> {g.title}</div>
+                    <div className={s.row}>
+                      {g.fields.map(([k, label, placeholder]) => (
+                        <label className={`${s.field} ${fresh.includes(k) ? s.fresh : ''}`} key={k}>
+                          <span>{label}</span>
+                          <input
+                            type="text"
+                            value={(profile[k] as string) ?? ''}
+                            placeholder={placeholder}
+                            onChange={(e) => edit({ [k]: e.target.value } as Partial<Profile>)}
+                          />
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {activeTab === 'preferences' && (
+            <section className={s.contentSection}>
+              <div className={s.sectionHeader}>
+                <h2>Preferences</h2>
+                <p>Your job search preferences and salary expectations.</p>
+              </div>
+
+              <div className={s.formFields}>
+                {GROUPS.filter(g => g.title === 'Salary').map((g) => (
+                  <div className={s.group} key={g.title}>
+                    <div className={s.groupTitle}><Icon name={g.icon} size={14} /> {g.title}</div>
+                    <div className={s.row}>
+                      {g.fields.map(([k, label, placeholder]) => (
+                        <label className={`${s.field} ${fresh.includes(k) ? s.fresh : ''}`} key={k}>
+                          <span>{label}</span>
+                          <input
+                            type="text"
+                            value={(profile[k] as string) ?? ''}
+                            placeholder={placeholder}
+                            onChange={(e) => edit({ [k]: e.target.value } as Partial<Profile>)}
+                          />
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+
+                <div className={s.group}>
+                  <div className={s.groupTitle}><Icon name="message" size={14} /> About you</div>
+                  <label className={s.field}>
+                    <span>Summary — used to ground cover letters</span>
+                    <textarea
+                      value={profile.summary ?? ''}
+                      placeholder="Two or three sentences on what you do and what you are looking for."
+                      onChange={(e) => edit({ summary: e.target.value })}
+                    />
+                  </label>
+                </div>
+              </div>
+            </section>
+          )}
+
+          {activeTab === 'experience' && (
+            <>
+              {profile.id && (
+                <History
+                  facts={profile.facts ?? []}
+                  onError={(text) => setNotice({ ok: false, text })}
+                  kind="employment"
+                />
+              )}
+
+              {profile.id && (
+                <JobSearchFocus
+                  facts={profile.facts ?? []}
+                  onError={(text) => setNotice({ ok: false, text })}
+                />
+              )}
+            </>
+          )}
+
+          {activeTab === 'education' && (
+            <>
+              {profile.id && (
+                <History
+                  facts={profile.facts ?? []}
+                  onError={(text) => setNotice({ ok: false, text })}
+                  kind="education"
+                />
+              )}
+            </>
+          )}
+        </main>
+      </div>
     </div>
   );
 }

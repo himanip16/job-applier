@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { prisma } from '../lib/db.js';
 import { listLeads } from '../discovery/leadListing.js';
+import { cleanQuery } from '../discovery/leadQuery.js';
 import { backCheck } from '../discovery/backCheck.js';
 import { learnFromDecision } from '../discovery/scoring.js';
 import { cleanupLeads } from '../discovery/rescoring/leadCleanup.js';
@@ -136,7 +137,7 @@ export function registerLeadRoutes(app: FastifyInstance, requireProfile: Require
   const flag = z.enum(['true', 'false', '1', '0']).optional().transform((v) => v === 'true' || v === '1');
   const optionalNumber = z.preprocess((v) => (v === '' || v === undefined ? undefined : v), z.coerce.number().min(0).optional());
   const LeadQuery = z.object({
-    status: z.string().default('NEW'),
+    status: z.enum(['NEW', 'SHORTLISTED', 'REJECTED', 'APPLIED', 'EXPIRED', 'ALL', 'PROCESSING']).default('NEW'),
     page: z.coerce.number().int().min(1).default(1),
     limit: z.coerce.number().int().min(1).max(100).default(25),
     sort: z.enum(['recommended', 'score', 'pay', 'hiring', 'posted', 'discovered']).catch('recommended'),
@@ -163,10 +164,11 @@ export function registerLeadRoutes(app: FastifyInstance, requireProfile: Require
     const profile = await requireProfile(req, reply);
     if (!profile) return;
     const query = LeadQuery.parse(req.query ?? {});
-    const result = await listLeads(profile.id, { ...query, city: query.city || undefined, company: query.company || undefined, tier: query.tier || undefined });
+    const cleaned = cleanQuery(query);
+    const result = await listLeads(profile.id, { ...cleaned, city: cleaned.city || undefined, company: cleaned.company || undefined, tier: cleaned.tier || undefined });
     // A posting that has closed since it was found is not listed: the shown
     // cards are back-checked, and the ones found closed are removed.
-    if (query.status === 'NEW' || query.status === 'SHORTLISTED') {
+    if (cleaned.status === 'NEW' || cleaned.status === 'SHORTLISTED') {
       const closed = await backCheck(profile.id, result.leads);
       if (closed.size) {
         result.leads = result.leads.filter((l) => !closed.has(l.id));

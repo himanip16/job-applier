@@ -1,5 +1,7 @@
 export type Provider = 'gemini' | 'anthropic';
 
+export type KeyStatus = 'active' | 'quota_reached' | 'invalid' | 'not_tested';
+
 export interface Setting {
   key: string;
   label: string;
@@ -24,6 +26,8 @@ export interface NamedKey {
   name: string;
   preview?: string;
   value?: string;
+  status?: 'active' | 'quota_reached' | 'invalid' | 'not_tested';
+  lastUsed?: string;
 }
 
 export interface NamedKeySet {
@@ -43,6 +47,8 @@ export interface KeyRow {
   name: string;
   masked: string;
   fromEnv: boolean;
+  status: KeyStatus;
+  lastUsed?: string;
 }
 
 export interface SignInCopy {

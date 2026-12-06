@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { api } from '../../lib/api';
 import { Icon } from '../../components/Icon';
 import { CommonQuestions } from '../../components/CommonQuestions';
+import { renderInput, isAnswered, type AnswerValue } from '../../components/QuestionField';
 import s from '../profile/profile.module.css';
 
 interface Answer {
@@ -12,6 +13,8 @@ interface Answer {
   rawLabel: string;
   displayValue: string;
   fieldKind: string;
+  value: AnswerValue;
+  options: { label: string; value?: string }[] | null;
   source: 'USER' | 'PROFILE' | 'INFERRED';
   confidence: number;
   scope: string;
@@ -31,7 +34,10 @@ export default function AnswersPage() {
   const [answers, setAnswers] = useState<Answer[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
-  const [draft, setDraft] = useState('');
+  const [draft, setDraft] = useState<AnswerValue>('');
+  const [impact, setImpact] = useState<{ queued: number; waiting: number; inProgress: number; updatedAt: string } | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
   const [draftLabel, setDraftLabel] = useState('');
   const [adding, setAdding] = useState(false);
   const [newLabel, setNewLabel] = useState('');
@@ -47,18 +53,27 @@ export default function AnswersPage() {
   }, []);
 
   async function save(id: string) {
-    if (!draftLabel.trim() || !draft.trim()) return;
+    if (!draftLabel.trim() || !isAnswered(draft) || !impact) return;
+    setSaving(true);
     try {
-      await api(`/api/answers/${id}`, {
+      const result = await api<{ affected: { queued: number; waiting: number } }>(`/api/answers/${id}`, {
         method: 'PATCH',
-        body: JSON.stringify({ rawLabel: draftLabel.trim(), displayValue: draft.trim() }),
+        body: JSON.stringify({ rawLabel: draftLabel.trim(), displayValue: Array.isArray(draft) ? draft.join(', ') : draft.trim(), value: draft, expectedUpdatedAt: impact.updatedAt, expectedAffected: impact.queued + impact.waiting }),
       });
       setEditing(null);
       setError(null);
+      setNote(`Answer updated for ${result.affected.queued} queued and ${result.affected.waiting} waiting applications. Future matching forms will use it automatically.`);
       await load();
     } catch (e) {
       setError((e as Error).message);
-    }
+    } finally { setSaving(false); }
+  }
+
+  async function edit(a: Answer) {
+    setEditing(a.id); setDraft(a.value ?? a.displayValue); setDraftLabel(a.rawLabel);
+    setImpact(null); setError(null); setNote(null);
+    try { setImpact(await api(`/api/answers/${a.id}/impact`)); }
+    catch (e) { setError((e as Error).message); }
   }
 
   async function add() {
@@ -110,7 +125,8 @@ export default function AnswersPage() {
             {!adding && <button className={s.ghostBtn} onClick={() => setAdding(true)}>Add question</button>}
           </div>
         </div>
-        {error && <div className="notice bad">{error}</div>}
+        {error && <div className="notice bad" role="alert">{error}</div>}
+        {note && <div className="notice good" role="status">{note}</div>}
         {adding && (
           <div className={s.answers} style={{ marginBottom: '.75rem' }}>
             <div className={s.answer} style={{ gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr) auto' }}>
@@ -142,7 +158,7 @@ export default function AnswersPage() {
               <div className={s.answer} key={a.id} style={{ gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr) auto' }}>
                 <div>
                   {editing === a.id ? (
-                    <input value={draftLabel} onChange={(e) => setDraftLabel(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') setEditing(null); }} />
+                    <input aria-label="Question wording" disabled={a.canonicalKey?.startsWith('shared:') || saving} value={draftLabel} onChange={(e) => setDraftLabel(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') setEditing(null); }} />
                   ) : (
                     <div style={{ fontSize: 'var(--fs-sm)' }}>{a.rawLabel}</div>
                   )}
@@ -152,24 +168,27 @@ export default function AnswersPage() {
                   </div>
                 </div>
                 {editing === a.id ? (
-                  <input
-                    autoFocus
-                    value={draft}
-                    onChange={(e) => setDraft(e.target.value)}
-                    onKeyDown={(e) => { if (e.key === 'Enter') void save(a.id); if (e.key === 'Escape') setEditing(null); }}
-                  />
+                  <div>
+                    <fieldset disabled={saving} style={{ border: 0, margin: 0, padding: 0 }}>
+                      {renderInput(a, draft, setDraft)}
+                    </fieldset>
+                    <p className="small muted" role="status" style={{ marginTop: '.5rem' }}>
+                      {impact ? `Updates ${impact.queued} queued and ${impact.waiting} waiting applications, plus future matching forms.` : 'Checking affected applications…'}
+                    </p>
+                    {!!impact?.inProgress && <p className="small notice warn">{impact.inProgress} applications are active or awaiting review. Finish or stop them before editing, so an older answer cannot be submitted.</p>}
+                  </div>
                 ) : (
                   <div style={{ fontSize: 'var(--fs-sm)', fontWeight: 600 }}>{a.displayValue}</div>
                 )}
                 <div className="row" style={{ gap: '.3rem', flexWrap: 'nowrap' }}>
                   {editing === a.id ? (
                     <>
-                      <button className={`primary ${s.ghostBtn}`} onClick={() => save(a.id)}>Save</button>
-                      <button className={s.ghostBtn} onClick={() => setEditing(null)}>Cancel</button>
+                      <button className={`primary ${s.ghostBtn}`} disabled={saving || !impact || impact.inProgress > 0 || !isAnswered(draft)} onClick={() => save(a.id)}>{saving ? 'Updating…' : 'Save & update forms'}</button>
+                      <button className={s.ghostBtn} disabled={saving} onClick={() => setEditing(null)}>Cancel</button>
                     </>
                   ) : (
                     <>
-                      <button className={s.ghostBtn} onClick={() => { setEditing(a.id); setDraft(a.displayValue); setDraftLabel(a.rawLabel); }}>Edit</button>
+                      <button className={s.ghostBtn} disabled={saving} onClick={() => edit(a)}>Edit</button>
                       <button className={`ghost ${s.ghostBtn}`} style={{ color: 'var(--muted)' }} onClick={() => remove(a.id, a.rawLabel)}>Forget</button>
                     </>
                   )}

@@ -183,6 +183,7 @@ async function createWalkContext(args: WalkArgs): Promise<WalkContext> {
   const earlierReplies = await answersFromEarlierRuns(applicationId);
   const earlierDerived = await readAnswerCache(applicationId);
   const ctx: ResolveContext = {
+    jobId: app.jobId,
     profile: app.profile,
     candidateContext,
     companyName: meta.company,

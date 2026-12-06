@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { api } from '../../lib/api';
 import { Icon } from '../../components/Icon';
 import type { Company } from '../discover/types';
+import s from './watchlist.module.css';
 
 type AddCompanyModalProps = {
   isOpen: boolean;
@@ -213,9 +214,6 @@ export default function WatchlistPage() {
   const [statusFilter, setStatusFilter] = useState<'all' | 'working' | 'never' | 'partial' | 'failed'>('all');
   const [sourceFilter, setSourceFilter] = useState('all');
   const [sortBy, setSortBy] = useState<'name' | 'lastChecked' | 'status'>('name');
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
-  const [currentPage, setCurrentPage] = useState(1);
-  const itemsPerPage = 20;
 
   const load = useCallback(async () => {
     try {
@@ -269,52 +267,6 @@ export default function WatchlistPage() {
     }
   };
 
-  const handleRemove = async (id: string) => {
-    if (!confirm('Are you sure you want to remove this company?')) return;
-    try {
-      await api(`/api/companies/${id}`, { method: 'DELETE' });
-      await load();
-    } catch (e) {
-      setError((e as Error).message);
-    }
-  };
-
-  const handleBulkRemove = async () => {
-    if (selectedIds.size === 0) return;
-    if (!confirm(`Are you sure you want to remove ${selectedIds.size} companies?`)) return;
-    try {
-      for (const id of selectedIds) {
-        await api(`/api/companies/${id}`, { method: 'DELETE' });
-      }
-      setSelectedIds(new Set());
-      await load();
-    } catch (e) {
-      setError((e as Error).message);
-    }
-  };
-
-  const handleRetryCrawl = async (id: string) => {
-    try {
-      await api(`/api/companies/${id}/retry`, { method: 'POST' });
-      await load();
-    } catch (e) {
-      setError((e as Error).message);
-    }
-  };
-
-  const handleBulkRetry = async () => {
-    if (selectedIds.size === 0) return;
-    try {
-      for (const id of selectedIds) {
-        await api(`/api/companies/${id}/retry`, { method: 'POST' });
-      }
-      setSelectedIds(new Set());
-      await load();
-    } catch (e) {
-      setError((e as Error).message);
-    }
-  };
-
   const getStatus = (company: Company) => {
     if (!company.lastCrawledAt) return 'never';
     if (company.lastCrawlNote?.startsWith('failed')) return 'failed';
@@ -329,6 +281,12 @@ export default function WatchlistPage() {
       .join('')
       .toUpperCase()
       .slice(0, 2);
+  };
+
+  const getAvatarColor = (name: string) => {
+    const colors = ['#3b6fe0', '#1a9a58', '#d33b3e', '#b9791a', '#6b21a8', '#0891b2'];
+    const index = name.charCodeAt(0) % colors.length;
+    return colors[index];
   };
 
   const filteredCompanies = companies
@@ -354,17 +312,6 @@ export default function WatchlistPage() {
       return 0;
     });
 
-  const totalPages = Math.ceil(filteredCompanies.length / itemsPerPage);
-  const paginatedCompanies = filteredCompanies.slice(
-    (currentPage - 1) * itemsPerPage,
-    currentPage * itemsPerPage
-  );
-
-  const total = companies.length;
-  const working = companies.filter((c) => getStatus(c) === 'working').length;
-  const never = companies.filter((c) => getStatus(c) === 'never').length;
-  const neverCrawledCount = never;
-
   const formatRelativeTime = (dateString: string | null) => {
     if (!dateString) return 'Never';
     const date = new Date(dateString);
@@ -380,351 +327,258 @@ export default function WatchlistPage() {
     return `${diffDays}d ago`;
   };
 
-  const uniqueSources = Array.from(new Set(companies.map((c) => c.source))).sort();
+  const total = companies.length;
+  const working = companies.filter((c) => getStatus(c) === 'working').length;
+  const never = companies.filter((c) => getStatus(c) === 'never').length;
+  const other = total - working - never;
+
+  const workingPercent = total > 0 ? (working / total) * 100 : 0;
+  const neverPercent = total > 0 ? (never / total) * 100 : 0;
+  const otherPercent = total > 0 ? (other / total) * 100 : 0;
 
   return (
-    <div className="page">
-      <div className="watchlist-header">
-        <h1 className="watchlist-title">Company Watchlist</h1>
-        <p className="watchlist-subtitle">
-          {total} compan{total === 1 ? 'y' : 'ies'}. We check them for new jobs.
+    <div className={s.container}>
+      {/* Header */}
+      <div className={s.header}>
+        <h1 className={s.title}>Watchlist</h1>
+        <p className={s.subtitle}>
+          We check {total} companies for new jobs.
         </p>
       </div>
 
-      <div className="stat-cards">
-        <div className="stat-card">
-          <div className="stat-value">{total}</div>
-          <div className="stat-label">Total</div>
-        </div>
-        <div className="stat-card">
-          <div className="stat-value">{working}</div>
-          <div className="stat-label">Working</div>
-        </div>
-        <div className="stat-card">
-          <div className="stat-value">{never}</div>
-          <div className="stat-label">Never crawled</div>
-        </div>
+      {/* Action Buttons */}
+      <div className={s.actionButtons}>
+        <button
+          className={s.actionButton}
+          onClick={runRefresh}
+          disabled={refreshBusy}
+        >
+          {refreshBusy ? (
+            <>
+              <Icon name="refresh" size={16} className={s.spin} />
+              Refreshing…
+            </>
+          ) : (
+            <>
+              <Icon name="refresh" size={16} />
+              Refresh boards
+            </>
+          )}
+        </button>
+        <button
+          className={s.actionButton}
+          onClick={runDiscover}
+          disabled={discoverBusy}
+        >
+          {discoverBusy ? (
+            <>
+              <Icon name="sparkles" size={16} className={s.spin} />
+              Discovering…
+            </>
+          ) : (
+            <>
+              <Icon name="sparkles" size={16} />
+              Discover employers
+            </>
+          )}
+        </button>
+        <button
+          className={`${s.actionButton} ${s.primary}`}
+          onClick={() => setShowAddModal(true)}
+        >
+          <Icon name="plus" size={16} />
+          Add company
+        </button>
       </div>
 
-      {neverCrawledCount > 10 && (
-        <div className="banner">
-          <div className="banner-icon">
-            <Icon name="alert" size={20} />
-          </div>
-          <div className="banner-content">
-            {neverCrawledCount} companies can't be crawled. Add their career page to get jobs.
-          </div>
-          <button className="btn primary banner-button" onClick={() => setShowAddModal(true)}>
-            Fix now
-          </button>
+      {/* Progress Card */}
+      <div className={s.progressCard}>
+        <div className={s.progressBar}>
+          <div
+            className={s.progressSegment}
+            style={{ width: `${workingPercent}%`, backgroundColor: '#1a9a58' }}
+          />
+          <div
+            className={s.progressSegment}
+            style={{ width: `${neverPercent}%`, backgroundColor: '#d33b3e' }}
+          />
+          <div
+            className={s.progressSegment}
+            style={{ width: `${otherPercent}%`, backgroundColor: '#1a9a5866' }}
+          />
         </div>
-      )}
-
-      <div className="action-buttons">
-        <div className="action-button-group">
-          <button
-            className="btn primary"
-            onClick={runDiscover}
-            disabled={discoverBusy}
-          >
-            {discoverBusy ? (
-              <>
-                <Icon name="refresh" size={16} className="spin" />
-                Discovering…
-              </>
-            ) : (
-              <>
-                <Icon name="sparkles" size={16} />
-                Discover employers
-              </>
-            )}
-          </button>
-          <div className="action-description">
-            Find new companies that fit your profile
+        <div className={s.progressStats}>
+          <div className={s.stat}>
+            <span className={s.statValue}>{working}</span>
+            <span className={s.statLabel}>working</span>
+          </div>
+          <div className={s.stat}>
+            <span className={s.statValue}>{never}</span>
+            <span className={s.statLabel}>never checked</span>
+          </div>
+          <div className={s.stat}>
+            <span className={s.statValue}>{other}</span>
+            <span className={s.statLabel}>other</span>
           </div>
         </div>
-        <div className="action-button-group">
-          <button
-            className="btn"
-            onClick={runRefresh}
-            disabled={refreshBusy}
-          >
-            {refreshBusy ? (
-              <>
-                <Icon name="refresh" size={16} className="spin" />
-                Refreshing…
-              </>
-            ) : (
-              <>
-                <Icon name="refresh" size={16} />
-                Refresh boards
-              </>
-            )}
-          </button>
-          <div className="action-description">
-            Check saved companies for new jobs
+        {never > 0 && (
+          <div className={s.progressAction}>
+            <p className={s.progressMessage}>
+              {never} companies have no career page yet, so we can't find their jobs.
+            </p>
+            <button
+              className={`${s.actionButton} ${s.primary}`}
+              onClick={() => setShowAddModal(true)}
+            >
+              Add their pages
+            </button>
           </div>
-        </div>
-        <div className="action-button-group">
-          <button
-            className="btn primary"
-            onClick={() => setShowAddModal(true)}
-          >
-            <Icon name="plus" size={16} />
-            Add company
-          </button>
-        </div>
+        )}
       </div>
-
-      {lastDiscovered && (
-        <div className="action-status">
-          Last discovered {formatRelativeTime(lastDiscovered)}
-        </div>
-      )}
-      {lastRefreshed && (
-        <div className="action-status">
-          Last refreshed {formatRelativeTime(lastRefreshed)}
-        </div>
-      )}
 
       {error && <div className="notice bad">{error}</div>}
       {result && <div className="notice good">{result}</div>}
 
-      <div className="filters-bar">
-        <div className="search-box">
-          <Icon name="search" size={16} className="search-box-icon" />
+      {/* Search and Filter Bar */}
+      <div className={s.filterBar}>
+        <div className={s.searchBox}>
+          <Icon name="search" size={16} className={s.searchIcon} />
           <input
             type="text"
-            placeholder="Search companies..."
+            placeholder="Search companies"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            aria-label="Search companies"
+            className={s.searchInput}
           />
         </div>
-        <select
-          className="filter-select"
-          value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value as any)}
-          aria-label="Filter by status"
-        >
-          <option value="all">All statuses</option>
-          <option value="working">Working</option>
-          <option value="never">Never crawled</option>
-          <option value="partial">Partial results</option>
-          <option value="failed">Failed</option>
-        </select>
-        <select
-          className="filter-select"
-          value={sourceFilter}
-          onChange={(e) => setSourceFilter(e.target.value)}
-          aria-label="Filter by source"
-        >
-          <option value="all">All sources</option>
-          {uniqueSources.map((s) => (
-            <option key={s} value={s}>
-              {s}
-            </option>
-          ))}
-        </select>
-        <select
-          className="filter-select"
-          value={sortBy}
-          onChange={(e) => setSortBy(e.target.value as any)}
-          aria-label="Sort by"
-        >
-          <option value="name">Sort by name</option>
-          <option value="lastChecked">Sort by last checked</option>
-          <option value="status">Sort by status</option>
-        </select>
-      </div>
-
-      {selectedIds.size > 0 && (
-        <div className="bulk-bar">
-          <span className="bulk-count">{selectedIds.size} selected</span>
-          <button className="btn" onClick={handleBulkRetry}>
-            <Icon name="refresh" size={14} />
-            Retry crawl
+        <div className={s.filterButtons}>
+          <button
+            className={`${s.filterButton} ${statusFilter === 'all' ? s.active : ''}`}
+            onClick={() => setStatusFilter('all')}
+          >
+            All
           </button>
-          <button className="btn danger" onClick={handleBulkRemove}>
-            <Icon name="x" size={14} />
-            Remove selected
+          <button
+            className={`${s.filterButton} ${statusFilter === 'working' ? s.active : ''}`}
+            onClick={() => setStatusFilter('working')}
+          >
+            Working
           </button>
-          <button className="btn ghost" onClick={() => setSelectedIds(new Set())}>
-            Clear selection
+          <button
+            className={`${s.filterButton} ${statusFilter === 'never' ? s.active : ''}`}
+            onClick={() => setStatusFilter('never')}
+          >
+            Needs a page
+          </button>
+          <button
+            className={`${s.filterButton} ${sourceFilter === 'all' ? s.active : ''}`}
+            onClick={() => setSourceFilter('all')}
+          >
+            All sources
+          </button>
+          <button
+            className={`${s.filterButton} ${sortBy === 'name' ? s.active : ''}`}
+            onClick={() => setSortBy('name')}
+          >
+            Name A to Z
           </button>
         </div>
-      )}
+      </div>
 
+      {/* Company Table */}
       {companies.length === 0 ? (
-        <div className="empty-state">
-          <div className="empty-state-icon">
+        <div className={s.emptyState}>
+          <div className={s.emptyIcon}>
             <Icon name="building" size={48} />
           </div>
-          <div className="empty-state-title">No companies yet</div>
-          <div className="empty-state-description">
+          <div className={s.emptyTitle}>No companies yet</div>
+          <div className={s.emptyDescription}>
             Add companies to your watch list to track their job postings.
           </div>
-          <button className="btn primary" onClick={() => setShowAddModal(true)}>
+          <button className={`${s.actionButton} ${s.primary}`} onClick={() => setShowAddModal(true)}>
             <Icon name="plus" size={16} />
             Add company
           </button>
         </div>
       ) : filteredCompanies.length === 0 ? (
-        <div className="empty-state">
-          <div className="empty-state-icon">
+        <div className={s.emptyState}>
+          <div className={s.emptyIcon}>
             <Icon name="search" size={48} />
           </div>
-          <div className="empty-state-title">No match</div>
-          <div className="empty-state-description">
+          <div className={s.emptyTitle}>No match</div>
+          <div className={s.emptyDescription}>
             Clear filters to see all companies.
           </div>
-          <button className="btn" onClick={() => { setSearchQuery(''); setStatusFilter('all'); setSourceFilter('all'); }}>
+          <button className={s.actionButton} onClick={() => { setSearchQuery(''); setStatusFilter('all'); setSourceFilter('all'); }}>
             Clear filters
           </button>
         </div>
       ) : (
-        <>
-          <table className="companies-table">
+        <div className={s.tableContainer}>
+          <table className={s.companyTable}>
             <thead>
               <tr>
-                <th>
-                  <input
-                    type="checkbox"
-                    checked={selectedIds.size === paginatedCompanies.length && paginatedCompanies.length > 0}
-                    onChange={(e) => {
-                      if (e.target.checked) {
-                        setSelectedIds(new Set(paginatedCompanies.map((c) => c.id)));
-                      } else {
-                        setSelectedIds(new Set());
-                      }
-                    }}
-                    aria-label="Select all"
-                  />
-                </th>
-                <th>Company</th>
-                <th>Source</th>
-                <th>Status</th>
-                <th>Jobs found</th>
-                <th>Last checked</th>
-                <th></th>
+                <th className={s.columnHeader}>COMPANY</th>
+                <th className={s.columnHeader}>SOURCE</th>
+                <th className={s.columnHeader}>STATUS</th>
+                <th className={s.columnHeader}>JOBS</th>
+                <th className={s.columnHeader}>CHECKED</th>
               </tr>
             </thead>
             <tbody>
-              {paginatedCompanies.map((c) => {
+              {filteredCompanies.map((c) => {
                 const status = getStatus(c);
                 return (
-                  <tr key={c.id}>
-                    <td data-label="Select">
-                      <input
-                        type="checkbox"
-                        checked={selectedIds.has(c.id)}
-                        onChange={(e) => {
-                          const newSelected = new Set(selectedIds);
-                          if (e.target.checked) {
-                            newSelected.add(c.id);
-                          } else {
-                            newSelected.delete(c.id);
-                          }
-                          setSelectedIds(newSelected);
-                        }}
-                        aria-label={`Select ${c.name}`}
-                      />
-                    </td>
-                    <td data-label="Company">
-                      <div className="company-cell">
-                        <div className="company-avatar">
+                  <tr key={c.id} className={s.tableRow}>
+                    <td className={s.tableCell}>
+                      <div className={s.companyCell}>
+                        <div
+                          className={s.companyAvatar}
+                          style={{ backgroundColor: getAvatarColor(c.name) }}
+                        >
                           {getInitials(c.name)}
                         </div>
                         <Link
                           href={`/discover?company=${encodeURIComponent(c.name)}`}
-                          className="company-name-link"
+                          className={s.companyName}
                         >
                           {c.name}
                         </Link>
                       </div>
                     </td>
-                    <td data-label="Source">
-                      <span className="source-badge">
-                        {c.source}
-                      </span>
+                    <td className={s.tableCell}>
+                      <span className={s.sourceTag}>{c.source}</span>
                     </td>
-                    <td data-label="Status">
-                      {status === 'working' && (
-                        <span className="status-badge status-working" title="Working">
-                          <Icon name="check" size={12} />
-                          Working
+                    <td className={s.tableCell}>
+                      <div className={s.statusCell}>
+                        <span
+                          className={`${s.statusDot} ${
+                            status === 'working' ? s.statusWorking :
+                            status === 'never' ? s.statusNever :
+                            status === 'partial' ? s.statusPartial :
+                            s.statusFailed
+                          }`}
+                        />
+                        <span className={s.statusText}>
+                          {status === 'working' ? 'Working' :
+                           status === 'never' ? 'Never checked' :
+                           status === 'partial' ? 'Partial' :
+                           'Failed'}
                         </span>
-                      )}
-                      {status === 'never' && (
-                        <span className="status-badge status-never" title="Never crawled">
-                          Never crawled
-                        </span>
-                      )}
-                      {status === 'partial' && (
-                        <span className="status-badge status-partial" title="Partial results">
-                          Partial
-                        </span>
-                      )}
-                      {status === 'failed' && (
-                        <span className="status-badge status-failed" title={c.lastCrawlNote || 'Failed'}>
-                          <Icon name="alert" size={12} />
-                          Failed
-                        </span>
-                      )}
+                      </div>
                     </td>
-                    <td data-label="Jobs found">
-                      <span className="muted">—</span>
+                    <td className={s.tableCell}>
+                      <span className={s.jobsCount}>None yet</span>
                     </td>
-                    <td data-label="Last checked">
-                      {formatRelativeTime(c.lastCrawledAt)}
-                    </td>
-                    <td data-label="Actions">
-                      <details className="row-menu">
-                        <summary aria-label="Actions">
-                          <Icon name="sliders" size={16} />
-                        </summary>
-                        <div className="row-menu-body">
-                          <button onClick={() => window.open(`/discover?company=${encodeURIComponent(c.name)}`, '_blank')}>
-                            <Icon name="search" size={14} />
-                            View jobs
-                          </button>
-                          <button onClick={() => handleRetryCrawl(c.id)}>
-                            <Icon name="refresh" size={14} />
-                            Retry crawl
-                          </button>
-                          <button className="danger" onClick={() => handleRemove(c.id)}>
-                            <Icon name="x" size={14} />
-                            Remove
-                          </button>
-                        </div>
-                      </details>
+                    <td className={s.tableCell}>
+                      <span className={s.checkedTime}>{formatRelativeTime(c.lastCrawledAt)}</span>
                     </td>
                   </tr>
                 );
               })}
             </tbody>
           </table>
-
-          {totalPages > 1 && (
-            <div className="pagination">
-              <button
-                onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
-                disabled={currentPage === 1}
-              >
-                Previous
-              </button>
-              <span className="pagination-info">
-                Page {currentPage} of {totalPages}
-              </span>
-              <button
-                onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
-                disabled={currentPage === totalPages}
-              >
-                Next
-              </button>
-            </div>
-          )}
-        </>
+        </div>
       )}
 
       <AddCompanyModal

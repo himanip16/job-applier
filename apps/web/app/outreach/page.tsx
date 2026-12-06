@@ -340,7 +340,7 @@ export default function OutreachPage() {
     : null;
 
   return (
-    <div className="panel">
+    <div className="panel outreach">
       <div className="panel-head">
         <div>
           <h2>Outreach</h2>

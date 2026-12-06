@@ -1,5 +1,6 @@
 'use client';
 
+import { useState } from 'react';
 import { CITIES, COUNTRIES, countryByCode } from '@ja/shared/countries';
 import { Icon } from '../../../components/Icon';
 import type { LeadPage } from '../types';
@@ -24,11 +25,7 @@ interface Option {
 }
 
 /**
- * Every way to narrow the list, in one card.
- *
- * Search on top, one row of filters under it, and underneath those a line
- * that says exactly what is applied - each as a chip you can remove - and how
- * many jobs that leaves. Nothing hides behind a disclosure you forget is open.
+ * Simplified filter bar with 5 primary filters visible, and the rest in a collapsible panel.
  */
 export function FilterBar({
   view,
@@ -45,9 +42,22 @@ export function FilterBar({
   onTyped: (v: string) => void;
   onChange: (patch: Partial<View>) => void;
 }) {
+  const [showAllFilters, setShowAllFilters] = useState(false);
   const cities = facets.cities.filter((c) => !view.country || CITIES.find((x) => x.name === c.name)?.country === view.country);
   const withCount = (f: { name: string; count: number }, label = f.name): Option => ({ value: f.name, label: `${label} (${f.count})` });
   const sort = SORTS.find((s) => s.value === view.sort) ?? SORTS[0]!;
+
+  // Check if any secondary filters are active
+  const hasActiveSecondaryFilters =
+    !isDefault(view, 'maxYears') ||
+    !isDefault(view, 'tier') ||
+    !isDefault(view, 'city') ||
+    !isDefault(view, 'company') ||
+    view.notCompanies.length > 0 ||
+    !isDefault(view, 'autoApply') ||
+    !isDefault(view, 'hiring') ||
+    !isDefault(view, 'excludeSenior') ||
+    !isDefault(view, 'depth');
 
   return (
     <section className={styles.filterCard} aria-label="Search and filter jobs">
@@ -78,17 +88,10 @@ export function FilterBar({
         </label>
       </div>
 
-      <div className={styles.filterRow} role="group" aria-label="Filters">
+      <div className={styles.filterRow} role="group" aria-label="Primary filters">
         <Pill label="Match" value={view.minScore} options={MATCH_OPTIONS} onChange={(minScore) => onChange({ minScore })} />
         <Pill label="Posted" value={view.postedWithin} options={POSTED_OPTIONS} onChange={(postedWithin) => onChange({ postedWithin })} />
-        <Pill label="Experience" value={view.maxYears} options={YEARS_OPTIONS} onChange={(maxYears) => onChange({ maxYears })} />
         <Pill label="Pay" value={view.minPay} options={PAY_OPTIONS} onChange={(minPay) => onChange({ minPay })} />
-        <Pill
-          label="Company type"
-          value={view.tier}
-          options={[{ value: '', label: 'Any type' }, ...facets.tiers.map((t) => withCount(t, TIER_LABELS[t.name] ?? t.name))]}
-          onChange={(tier) => onChange({ tier })}
-        />
         <Pill
           label="Country"
           value={view.country}
@@ -96,64 +99,86 @@ export function FilterBar({
           onChange={(country) => onChange({ country, city: '' })}
         />
         <Pill
-          label="City"
-          value={view.city}
-          options={[{ value: '', label: 'Any city' }, ...cities.map((c) => withCount(c))]}
-          onChange={(city) => onChange({ city })}
-        />
-        <Pill
           label="Work mode"
           value={view.remote}
           options={Object.entries(WORK_MODE_LABELS).map(([value, label]) => ({ value, label }))}
           onChange={(remote) => onChange({ remote: remote as View['remote'] })}
         />
-        <Pill
-          label="Company"
-          value={view.company}
-          options={[{ value: '', label: 'Any company' }, ...facets.companies.map((c) => withCount(c))]}
-          onChange={(company) => onChange({ company, notCompanies: view.notCompanies.filter((c) => c !== company) })}
-        />
-        <Pill
-          label="Hide company"
-          value=""
-          options={[
-            { value: '', label: 'Hide company' },
-            ...facets.companies.filter((c) => !view.notCompanies.includes(c.name)).map((c) => withCount(c)),
-          ]}
-          onChange={(name) =>
-            name &&
-            onChange({ notCompanies: [...view.notCompanies, name], company: view.company === name ? '' : view.company })
-          }
-        />
-        <Toggle
-          label="Auto-apply only"
-          hint="Only Greenhouse, Lever, Ashby and Workable jobs, whose forms the app can fill in by itself."
-          on={view.autoApply}
-          onChange={(autoApply) => onChange({ autoApply })}
-        />
-        <Toggle
-          label="Hiring now"
-          hint="Only companies with interview-experience posts on LeetCode in the last 90 days."
-          on={view.hiring}
-          onChange={(hiring) => onChange({ hiring })}
-        />
-        <Toggle
-          label="Hide senior roles"
-          hint="Leave out Staff, Principal, Manager and above, and roles asking for 6+ years."
-          on={view.excludeSenior}
-          onChange={(excludeSenior) => onChange({ excludeSenior })}
-        />
-        <Pill
-          label="Scored by"
-          value={view.depth}
-          options={[
-            { value: 'any', label: 'Any scoring' },
-            { value: 'deep', label: 'Read by AI' },
-            { value: 'quick', label: 'Keywords only' },
-          ]}
-          onChange={(depth) => onChange({ depth: depth as View['depth'] })}
-        />
+        <button
+          type="button"
+          className={`${styles.pill} ${hasActiveSecondaryFilters ? styles.pillOn : ''}`}
+          onClick={() => setShowAllFilters(!showAllFilters)}
+          aria-expanded={showAllFilters}
+        >
+          <Icon name="sliders" size={13} />
+          Filters
+          {hasActiveSecondaryFilters && <Icon name="check" size={13} />}
+        </button>
       </div>
+
+      {showAllFilters && (
+        <div className={styles.filterRow} role="group" aria-label="All filters">
+          <Pill label="Experience" value={view.maxYears} options={YEARS_OPTIONS} onChange={(maxYears) => onChange({ maxYears })} />
+          <Pill
+            label="Company type"
+            value={view.tier}
+            options={[{ value: '', label: 'Any type' }, ...facets.tiers.map((t) => withCount(t, TIER_LABELS[t.name] ?? t.name))]}
+            onChange={(tier) => onChange({ tier })}
+          />
+          <Pill
+            label="City"
+            value={view.city}
+            options={[{ value: '', label: 'Any city' }, ...cities.map((c) => withCount(c))]}
+            onChange={(city) => onChange({ city })}
+          />
+          <Pill
+            label="Company"
+            value={view.company}
+            options={[{ value: '', label: 'Any company' }, ...facets.companies.map((c) => withCount(c))]}
+            onChange={(company) => onChange({ company, notCompanies: view.notCompanies.filter((c) => c !== company) })}
+          />
+          <Pill
+            label="Hide company"
+            value=""
+            options={[
+              { value: '', label: 'Hide company' },
+              ...facets.companies.filter((c) => !view.notCompanies.includes(c.name)).map((c) => withCount(c)),
+            ]}
+            onChange={(name) =>
+              name &&
+              onChange({ notCompanies: [...view.notCompanies, name], company: view.company === name ? '' : view.company })
+            }
+          />
+          <Pill
+            label="Scored by"
+            value={view.depth}
+            options={[
+              { value: 'any', label: 'Any scoring' },
+              { value: 'deep', label: 'Read by AI' },
+              { value: 'quick', label: 'Keywords only' },
+            ]}
+            onChange={(depth) => onChange({ depth: depth as View['depth'] })}
+          />
+          <ToggleSwitch
+            label="Hiring now"
+            hint="Only companies with interview-experience posts on LeetCode in the last 90 days."
+            on={view.hiring}
+            onChange={(hiring) => onChange({ hiring })}
+          />
+          <ToggleSwitch
+            label="Hide senior roles"
+            hint="Leave out Staff, Principal, Manager and above, and roles asking for 6+ years."
+            on={view.excludeSenior}
+            onChange={(excludeSenior) => onChange({ excludeSenior })}
+          />
+          <ToggleSwitch
+            label="Auto-apply only"
+            hint="Only Greenhouse, Lever, Ashby and Workable jobs, whose forms the app can fill in by itself."
+            on={view.autoApply}
+            onChange={(autoApply) => onChange({ autoApply })}
+          />
+        </div>
+      )}
 
       <ActiveFilters view={view} total={total} sortLabel={sort.label} onChange={onChange} />
     </section>
@@ -179,11 +204,13 @@ function Pill({ label, value, options, onChange }: { label: string; value: strin
   );
 }
 
-function Toggle({ label, hint, on, onChange }: { label: string; hint: string; on: boolean; onChange: (v: boolean) => void }) {
+function ToggleSwitch({ label, hint, on, onChange }: { label: string; hint: string; on: boolean; onChange: (v: boolean) => void }) {
   return (
-    <button type="button" className={`${styles.pill} ${on ? styles.pillOn : ''}`} aria-pressed={on} title={hint} onClick={() => onChange(!on)}>
-      {on && <Icon name="check" size={13} />} {label}
-    </button>
+    <label className={styles.toggleSwitch} title={hint}>
+      <input type="checkbox" checked={on} onChange={(e) => onChange(e.target.checked)} />
+      <span className={styles.toggleSlider}></span>
+      <span className={styles.toggleLabel}>{label}</span>
+    </label>
   );
 }
 

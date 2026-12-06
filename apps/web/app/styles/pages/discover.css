@@ -35,7 +35,9 @@
 .discover-results .tabs { display: inline-flex; flex-wrap: wrap; gap: 4px; padding: 5px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel-2); }
 .discover-results .tabs button { padding: .5rem .85rem; border: 0; border-radius: 10px; background: transparent; color: var(--text-dim); font-weight: 500; font-size: var(--fs-sm); }
 .discover-results .tabs button:hover:not(:disabled) { background: var(--panel); color: var(--text); }
+.discover-results .tabs button.active,
 .discover-results .tabs button[aria-pressed='true'] { background: var(--accent); color: var(--accent-contrast); font-weight: 600; box-shadow: 0 2px 6px var(--accent-soft); }
+.discover-results .tabs button.active .muted,
 .discover-results .tabs button[aria-pressed='true'] .muted { color: inherit; opacity: .8; }
 
 /* Floating filter bar: each control its own pill on the page ground */

@@ -1,4 +1,5 @@
-import { getCanonical, type FormField, type ResolvedAnswer } from '@ja/shared';
+import { getCanonical, questionKey, type FormField, type ResolvedAnswer } from '@ja/shared';
+import { prisma } from '../lib/db.js';
 import { bus } from '../lib/events.js';
 import { rememberAnswer } from './answerBank.js';
 import { thisApplicationOnly } from './browserEdits.js';
@@ -16,9 +17,10 @@ export async function persistLearnedAnswers(
   companyKey: string,
 ): Promise<void> {
   const byId = new Map(fields.map((f) => [f.id, f]));
+  const application = await prisma.application.findUnique({ where: { id: applicationId }, include: { job: true } });
   let saved = 0;
   for (const [fieldId, answer] of answers) {
-    if (!answer.remember && answer.source !== 'USER') continue;
+    if (!answer.remember) continue;
     if (thisApplicationOnly.has(answer)) continue;
     if (answer.source === 'GENERATED' || answer.source === 'SKIPPED') continue;
     const field = byId.get(fieldId);
@@ -26,7 +28,11 @@ export async function persistLearnedAnswers(
     const canonical = answer.canonicalKey ? getCanonical(answer.canonicalKey) : undefined;
     await rememberAnswer({
       profileId,
-      canonicalKey: answer.canonicalKey,
+      // Human answers retain the same scope as the shared question queue,
+      // including country, employer context and available choices.
+      canonicalKey: answer.source === 'USER' && application
+        ? questionKey({ rawLabel: field.label, helpText: field.helpText, fieldKind: field.kind, options: field.options }, application.job)
+        : answer.canonicalKey,
       rawLabel: field.label,
       value: answer.value,
       displayValue: answer.displayValue,
