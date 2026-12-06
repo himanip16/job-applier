@@ -1,6 +1,7 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
 import { countryByCode, countryFromText } from '@ja/shared/countries';
 import { api, ApiError, needsProfile } from '../../lib/api';
 import { Icon, type IconName } from '../../components/Icon';
@@ -28,6 +29,33 @@ const TABS: { status: string; label: string; icon: IconName }[] = [
   { status: 'REJECTED', label: 'Dismissed', icon: 'archive' },
   { status: 'ALL', label: 'All jobs', icon: 'list' },
 ];
+
+function FeaturedCard({ lead, tone, busy, onApply, onShortlist, onReject }: {
+  lead: Lead; tone: 'green' | 'coral'; busy: boolean;
+  onApply: () => void; onShortlist: () => void; onReject: () => void;
+}) {
+  const score = Math.round(lead.score);
+  return (
+    <article className={`${styles.fcard} ${styles[tone]}`}>
+      <div className={styles.fhead}>
+        <div>
+          <div className={styles.fmeta}>{lead.companyName}{lead.location ? ` · ${lead.location}` : ''}</div>
+          <h2 className={styles.ftitle}>{lead.title}</h2>
+        </div>
+        <div className={styles.ring} style={{ '--pct': `${score}%` } as React.CSSProperties}
+             role="img" aria-label={`${score}% match`}>
+          <b aria-hidden="true">{score}%</b>
+        </div>
+      </div>
+      {lead.scoreReasons?.verdict && <p className={styles.fwhy}>{lead.scoreReasons.verdict}</p>}
+      <div className={styles.factions}>
+        <button type="button" className={styles.fapply} disabled={busy} onClick={onApply} aria-label={`Apply to ${lead.title} at ${lead.companyName}`}>Apply</button>
+        <button type="button" disabled={busy} onClick={onShortlist} aria-label={`Save ${lead.title} at ${lead.companyName}`}>Save</button>
+        <button type="button" disabled={busy} onClick={onReject} aria-label={`Skip ${lead.title} at ${lead.companyName}`}>Skip</button>
+      </div>
+    </article>
+  );
+}
 
 /** The match score, in percent, that "Auto-apply" treats as good enough. */
 const AUTO_APPLY_MIN_MATCH = 70;
@@ -75,9 +103,13 @@ export default function DiscoverPage() {
   // Ticked leads, by id. Kept across pages on purpose: picking three here and
   // two on the next page, then rescoring all five, is the point.
   const [picked, setPicked] = useState<string[]>([]);
+  // Memoized Set for efficient lookups
+  const pickedSet = useMemo(() => new Set(picked), [picked]);
   const [applying, setApplying] = useState<string | null>(null);
   const [confirmAuto, setConfirmAuto] = useState<{ ids: string[]; which: string; leads?: Lead[] } | null>(null);
   const [cleaning, setCleaning] = useState(false);
+  const [featured, setFeatured] = useState<Lead[]>([]);
+  const [strongTotal, setStrongTotal] = useState(0);
 
   // The address bar wins; a bare /discover (the nav link) falls back to the
   // last view, so opening a job or another page and coming back keeps the
@@ -167,6 +199,31 @@ export default function DiscoverPage() {
   }, [fetchList]);
   const refresh = useCallback(() => fetchList(true), [fetchList]);
 
+  // Refs to track search start time and refresh function for progress effect
+  const searchSince = useRef(0);
+  const refreshRef = useRef(refresh);
+  refreshRef.current = refresh;
+
+  // Ref for the More menu to close it on item click
+  const menuRef = useRef<HTMLDetailsElement>(null);
+
+  // Ref for the confirm modal cancel button
+  const cancelAutoRef = useRef<HTMLButtonElement>(null);
+
+  // Handle Escape key for confirm modal
+  useEffect(() => {
+    if (!confirmAuto) return;
+    const handleEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setConfirmAuto(null);
+      }
+    };
+    window.addEventListener('keydown', handleEscape);
+    // Focus the cancel button when modal opens
+    cancelAutoRef.current?.focus();
+    return () => window.removeEventListener('keydown', handleEscape);
+  }, [confirmAuto]);
+
   // A search saves each company's jobs as soon as that company answers. While
   // one runs, ask how far it has got and pull in new jobs as they land, rather
   // than showing nothing until every company has been read.
@@ -176,18 +233,16 @@ export default function DiscoverPage() {
       setProgress(null);
       return;
     }
-    // The server keeps the last finished search too; only this one counts.
-    const since = Date.now() - 5000;
     let shown = 0;
     let stopped = false;
     const tick = async () => {
       try {
         const { progress: p } = await api<{ progress: SearchProgress | null }>('/api/discovery/progress');
-        if (stopped || !p || new Date(p.startedAt).getTime() < since) return;
+        if (stopped || !p || new Date(p.startedAt).getTime() < searchSince.current) return;
         setProgress(p);
         if (p.newLeads > shown) {
           shown = p.newLeads;
-          await refresh();
+          await refreshRef.current();
         }
       } catch {
         // A missed tick is caught up by the next one, and the search's own result follows.
@@ -199,7 +254,7 @@ export default function DiscoverPage() {
       stopped = true;
       clearInterval(timer);
     };
-  }, [busy, refresh]);
+  }, [busy]);
 
   /** Any change to what is being shown starts again at page one. */
   function change(patch: Partial<View>) {
@@ -233,6 +288,18 @@ export default function DiscoverPage() {
       .catch(() => {});
   }, []);
 
+  // Top matches, independent of the user's search and filters
+  useEffect(() => {
+    if (!ready) return;
+    const qs = queryString(
+      { ...DEFAULT_VIEW, status: 'NEW', sort: 'score', minScore: String(AUTO_APPLY_MIN_MATCH), limit: 2 },
+      1,
+    );
+    api<LeadPage>(`/api/leads?${qs}`)
+      .then((r) => { setFeatured(r.leads); setStrongTotal(r.total); })
+      .catch(() => {});
+  }, [ready, counts['NEW']]);
+
   // ---- country-scoped actions ------------------------------------------------
   //
   // Everything that reads or prunes jobs works in one country (or worldwide),
@@ -244,15 +311,21 @@ export default function DiscoverPage() {
   const [findScope, setFindScope] = useState<'find' | 'company'>('find');
   const [fullRefresh, setFullRefresh] = useState(false);
   const [profileCountry, setProfileCountry] = useState<string | null>(null);
+
+  // Load profile country separately from saved search country
+  useEffect(() => {
+    api<{ profile: { country: string | null } | null }>('/api/profile')
+      .then((d) => setProfileCountry(d.profile?.country ?? null))
+      .catch(() => {});
+  }, []);
+
+  // Load saved search country
   useEffect(() => {
     let saved = '';
     try { saved = window.localStorage.getItem('ja.searchCountry') ?? ''; } catch { /* default below */ }
     if (saved === WORLDWIDE || countryByCode(saved)) { setCountry(saved); return; }
     api<{ profile: { country: string | null } | null }>('/api/profile')
-      .then((d) => {
-        setCountry(countryFromText(d.profile?.country)?.code ?? 'IN');
-        setProfileCountry(d.profile?.country ?? null);
-      })
+      .then((d) => setCountry(countryFromText(d.profile?.country)?.code ?? 'IN'))
       .catch(() => setCountry('IN'));
   }, []);
 
@@ -264,6 +337,7 @@ export default function DiscoverPage() {
     const name = worldwide ? 'worldwide' : countryByCode(country)?.name ?? country;
     // No country: the server searches everywhere and keeps jobs open to India.
     const target = worldwide ? undefined : country;
+    searchSince.current = Date.now() - 5000;
     setBusy(action);
     setError(null);
     setFlash(null);
@@ -413,25 +487,24 @@ export default function DiscoverPage() {
    * The server queues the lot in one request and works through them a few at
    * a time (five by default), so nothing here has to stay open once it returns.
    */
-  async function autoApplyPicked() {
+  function autoApplyPicked() {
     setBusy('collect');
     setError(null);
     setFlash(null);
-    try {
-      // Fetch all picked leads from the server (not just current page)
-      const r = await api<{ leads: Lead[] }>('/api/leads/by-ids', {
-        method: 'POST',
-        body: JSON.stringify({ ids: picked }),
+    // Fetch all picked leads from the server (not just current page)
+    api<{ leads: Lead[] }>('/api/leads/by-ids', {
+      method: 'POST',
+      body: JSON.stringify({ ids: picked }),
+    })
+      .then((r) => {
+        const allPickedLeads = r.leads;
+        const allPickedIds = allPickedLeads.map((l) => l.id);
+        void autoApply(allPickedIds, (n) => `${n} ticked job${n === 1 ? '' : 's'}`, allPickedLeads);
+      })
+      .catch((e) => {
+        setError((e as Error).message);
+        setBusy(null);
       });
-      const allPickedLeads = r.leads;
-      const allPickedIds = allPickedLeads.map((l) => l.id);
-      console.log('autoApplyPicked called:', { picked, allPickedIds, allPickedLeadsCount: allPickedLeads.length });
-      await autoApply(allPickedIds, (n) => `${n} ticked job${n === 1 ? '' : 's'}`, allPickedLeads);
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(null);
-    }
   }
 
   /**
@@ -472,6 +545,10 @@ export default function DiscoverPage() {
       return;
     }
     const ids = leadsToApply.map((l) => l.id);
+    const totalFound = leadsToApply.length;
+    if (totalFound >= MAX_BULK_SIZE) {
+      setFlash(`Showing first ${MAX_BULK_SIZE} of ${totalFound} jobs at ${AUTO_APPLY_MIN_MATCH}%+ match. Narrow your filters or search country to see more.`);
+    }
     await autoApply(ids, (n) => `${n} job${n === 1 ? '' : 's'} at ${AUTO_APPLY_MIN_MATCH}%+ match`, leadsToApply);
   }
 
@@ -555,35 +632,41 @@ export default function DiscoverPage() {
   }
 
   const pageIds = leads.map((l) => l.id);
-  const allPicked = pageIds.length > 0 && pageIds.every((id) => picked.includes(id));
+  const allPicked = pageIds.length > 0 && pageIds.every((id) => pickedSet.has(id));
   const filtered = FILTER_KEYS.some((k) => !isDefault(view, k));
   const canPick = view.status === 'NEW' || view.status === 'SHORTLISTED';
+  const profileCode = countryFromText(profileCountry)?.code;
 
   if (noProfile) return <Welcome />;
 
   // Calculate summary stats
   const newCount = counts['NEW'] ?? 0;
-  const strongCount = leads.filter((l) => l.score >= 70).length;
-  const remainingCount = newCount - strongCount;
-  const summaryText = view.status === 'NEW'
-    ? strongCount > 0
-      ? `${strongCount} strong match${strongCount === 1 ? '' : 'es'} today${remainingCount > 0 ? `, ${remainingCount} more to review` : ''}`
-      : `${newCount} job${newCount === 1 ? '' : 's'} to review`
-    : `${counts[view.status] ?? 0} ${TABS.find((t) => t.status === view.status)?.label.toLowerCase() ?? 'jobs'}`;
 
   return (
     <div className="discover-page">
       <div className="discover-heading">
         <div className="spread">
-          <div style={{ minWidth: 0 }}>
-            <span className="section-title">Your next opportunity</span>
-            <h1>Find work</h1>
-            <p className="sub" style={{ margin: 0, maxWidth: '46rem' }}>
-              Roles at the best-paying companies, ranked by how well they fit you.
-            </p>
+          <div className={styles.minWidthZero}>
+            {view.status === 'NEW' && featured.length > 0 ? (
+              <>
+                <h1>Today's best fits</h1>
+                <p className={`sub ${styles.subNoMargin}`}>
+                  {strongTotal} strong match{strongTotal === 1 ? '' : 'es'}, {Math.max(newCount - strongTotal, 0)} more to review.
+                </p>
+              </>
+            ) : (
+              <>
+                <span className="section-title">Your next opportunity</span>
+                <h1>Find work</h1>
+                <p className={`sub ${styles.subNoMargin}`}>
+                  Roles at the best-paying companies, ranked by how well they fit you.
+                </p>
+              </>
+            )}
           </div>
           <div className={styles.actions}>
             <button
+              type="button"
               className="primary"
               disabled={busy !== null}
               onClick={() => setAsking(findScope)}
@@ -600,10 +683,18 @@ export default function DiscoverPage() {
                       : 'Searching…'
                   : 'Find new jobs'}
             </button>
-            <details className={styles.menu}>
+            <details ref={menuRef} className={styles.menu}>
               <summary>More <Icon name="chevron" size={14} /></summary>
-              <div className={styles.menuBody}>
+              <div
+                className={styles.menuBody}
+                onClick={(e) => {
+                  if ((e.target as HTMLElement).closest('button, a')) {
+                    menuRef.current?.removeAttribute('open');
+                  }
+                }}
+              >
                 <button
+                  type="button"
                   disabled={busy !== null || applying !== null}
                   onClick={autoApplyGoodMatches}
                   title={`Apply to every job at ${AUTO_APPLY_MIN_MATCH}%+ match and submit each without asking. You confirm the count first.`}
@@ -611,61 +702,53 @@ export default function DiscoverPage() {
                   <Icon name="send" className={busy === 'collect' ? 'spin' : undefined} />
                   <span>{applying ?? (busy === 'collect' ? 'Finding matches…' : `Apply to all ${AUTO_APPLY_MIN_MATCH}%+ matches`)}<span className={styles.menuHint}>Auto-apply to all jobs with strong match scores</span></span>
                 </button>
-                <button disabled={busy !== null} onClick={() => setAsking('recheck')} title="Re-check every job in For you and Saved: remove the ones no longer available, too old, too senior or junior, or in the wrong country, and keep only the best few per company. Never adds jobs.">
+                <button type="button" disabled={busy !== null} onClick={() => setAsking('recheck')} title="Re-check every job in For you and Saved: remove the ones no longer available, too old, too senior or junior, or in the wrong country, and keep only the best few per company. Never adds jobs.">
                   <Icon name="checkCircle" className={busy === 'recheck' ? 'spin' : undefined} />
                   <span>{busy === 'recheck' ? 'Cleaning up…' : 'Clean up'}<span className={styles.menuHint}>Remove closed, too old, or off-target jobs</span></span>
                 </button>
-                <button disabled={busy !== null} onClick={() => setAsking('crawl')}>
+                <button type="button" disabled={busy !== null} onClick={() => setAsking('crawl')}>
                   <Icon name="refresh" className={busy === 'crawl' ? 'spin' : undefined} />
                   <span>Search my watch list<span className={styles.menuHint}>Re-read every company on your watch list for new jobs</span></span>
                 </button>
-                <button disabled={busy !== null} onClick={rescoreAll}>
+                <button type="button" disabled={busy !== null} onClick={rescoreAll}>
                   <Icon name="sparkles" className={busy === 'rescore-all' ? 'spin' : undefined} />
                   <span>{busy === 'rescore-all' ? 'Rescoring…' : 'Rescore all new jobs'}<span className={styles.menuHint}>Read the top 50 in For you in full and re-rank them</span></span>
                 </button>
-                <button disabled={busy !== null} onClick={() => setCleaning(true)}>
+                <button type="button" disabled={busy !== null} onClick={() => setCleaning(true)}>
                   <Icon name="archive" />
                   <span>Clean up old jobs<span className={styles.menuHint}>Delete jobs older and lower-scoring than you choose, after a preview</span></span>
                 </button>
-                <a href="/watchlist" className={styles.menuLink}>
+                <Link href="/watchlist" className={styles.menuLink}>
                   <Icon name="list" />
                   <span>Edit watch list<span className={styles.menuHint}>See, add or remove the companies it checks</span></span>
-                </a>
+                </Link>
+                <div className={styles.prefs}>
+                  <ApplyPreferences prefs={prefs} onChange={setPrefs} />
+                </div>
               </div>
             </details>
           </div>
         </div>
 
         {/* One-line summary with primary action */}
-        {view.status === 'NEW' && newCount > 0 && (
-          <div className={styles.summaryBanner} style={{ marginTop: '1rem' }}>
-            <span className={styles.summaryText}>
-              {strongCount > 0 ? (
-                <>
-                  <strong>{strongCount}</strong> strong match{strongCount === 1 ? '' : 'es'} today
-                  {remainingCount > 0 && <span className="muted"> · {remainingCount} more to review</span>}
-                </>
-              ) : (
-                <>
-                  <strong>{newCount}</strong> job{newCount === 1 ? '' : 's'} to review
-                </>
-              )}
-            </span>
-            <button
-              className="primary"
-              style={{ marginLeft: '1rem' }}
-              onClick={() => {
-                // Scroll to job list
-                document.querySelector('.discover-job-list')?.scrollIntoView({ behavior: 'smooth' });
-              }}
-            >
-              Review matches
-            </button>
-          </div>
+        {view.status === 'NEW' && featured.length > 0 && (
+          <section className={styles.featured} aria-label="Today's best fits">
+            {featured.map((lead, i) => (
+              <FeaturedCard
+                key={lead.id}
+                lead={lead}
+                tone={i === 0 ? 'green' : 'coral'}
+                busy={busy === lead.id}
+                onApply={() => decide(lead, 'apply')}
+                onShortlist={() => decide(lead, 'shortlist')}
+                onReject={() => setRejecting(lead)}
+              />
+            ))}
+          </section>
         )}
 
         {busy === 'company' && (
-          <div className="notice" role="status" aria-live="polite" style={{ marginTop: '.9rem' }}>
+          <div className={`notice ${styles.marginTop09}`} role="status" aria-live="polite">
             {!progress
               ? `Finding where ${companyName.trim()} posts its jobs…`
               : progress.phase === 'reading'
@@ -674,25 +757,28 @@ export default function DiscoverPage() {
           </div>
         )}
         {busy === 'find' && progress && (
-          <div className="notice" role="status" aria-live="polite" style={{ marginTop: '.9rem' }}>
+          <div className={`notice ${styles.marginTop09}`} role="status" aria-live="polite">
             {progress.phase === 'reading'
               ? `Read ${progress.companiesDone} of ${progress.companiesTotal} companies · ${progress.newLeads} new job${progress.newLeads === 1 ? '' : 's'} added so far` +
                 (progress.reading.length ? ` · now reading ${progress.reading.slice(0, 3).join(', ')}` : '')
               : `All ${progress.companiesTotal} companies read · ${progress.newLeads} new job${progress.newLeads === 1 ? '' : 's'} added · ranking the best matches`}
           </div>
         )}
-        {flash && <div className="notice good" style={{ marginTop: '.9rem' }}>{flash}</div>}
-        {error && <div className="notice bad" style={{ marginTop: '.9rem' }}>{error}</div>}
+        {flash && <div className={`notice good ${styles.marginTop09}`} role="status">{flash}</div>}
+        {error && <div className={`notice bad ${styles.marginTop09}`} role="alert">{error}</div>}
         {report && <SearchReportPanel report={report} onClose={() => setReport(null)} />}
       </div>
 
       <div className={styles.tabsRow}>
-        <div className="tabs" aria-label="Job status">
-          {TABS.map((t) => (
+        <div className="tabs" role="tablist" aria-label="Job status">
+          {TABS.filter((t) => t.status === 'NEW' || t.status === view.status || (counts[t.status] ?? 0) > 0)
+            .map((t) => (
             <button
+              type="button"
               key={t.status}
+              role="tab"
               className={view.status === t.status ? 'active' : ''}
-              aria-pressed={view.status === t.status}
+              aria-selected={view.status === t.status}
               onClick={() => change({ status: t.status })}
             >
               <Icon name={t.icon} size={15} />
@@ -701,7 +787,6 @@ export default function DiscoverPage() {
             </button>
           ))}
         </div>
-        <ApplyPreferences prefs={prefs} onChange={setPrefs} />
       </div>
 
 
@@ -715,7 +800,6 @@ export default function DiscoverPage() {
           pageCount={pageIds.length}
           busy={busy === 'rescore'}
           onToggleAll={() => {
-            console.log('onToggleAll called', { allPicked, pageIds, currentPicked: picked });
             setPicked((p) => (allPicked ? p.filter((id) => !pageIds.includes(id)) : [...new Set([...p, ...pageIds])]));
           }}
           onClear={() => setPicked([])}
@@ -743,9 +827,9 @@ export default function DiscoverPage() {
                     : 'No jobs here yet. Use Find new jobs to get started.'}
             </p>
             {error ? (
-              <button onClick={() => { setError(null); load().catch((e) => setError(e.message)); }}>Try again</button>
+              <button type="button" onClick={() => { setError(null); load().catch((e) => setError(e.message)); }}>Try again</button>
             ) : (
-              filtered && <button onClick={() => change(Object.fromEntries(FILTER_KEYS.map((k) => [k, DEFAULT_VIEW[k]])))}>Clear all filters</button>
+              filtered && <button type="button" onClick={() => change(Object.fromEntries(FILTER_KEYS.map((k) => [k, DEFAULT_VIEW[k]])))}>Clear all filters</button>
             )}
           </div>
         ) : (
@@ -757,9 +841,8 @@ export default function DiscoverPage() {
                 lead={lead}
                 busy={busy === lead.id || busy === 'rescore'}
                 error={leadErrors[lead.id]}
-                picked={picked.includes(lead.id)}
+                picked={pickedSet.has(lead.id)}
                 onPick={() => {
-                  console.log('onPick called for lead:', lead.id, 'canPick:', canPick);
                   setPicked((p) => (p.includes(lead.id) ? p.filter((x) => x !== lead.id) : [...p, lead.id]));
                 }}
                 onApply={() => decide(lead, 'apply')}
@@ -772,9 +855,9 @@ export default function DiscoverPage() {
           </div>
         )}
 
-        <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '.5rem' }}>
+        <div className={`row ${styles.spaceBetween}`}>
           <Pager page={page} pages={pageInfo.pages} total={pageInfo.total} limit={view.limit} shown={leads.length} onPage={setPage} />
-          <label className="row small muted" style={{ gap: '.4rem', marginTop: '.9rem' }}>
+          <label className={`row small muted ${styles.gap04} ${styles.marginTop09}`}>
             Per page
             <select value={view.limit} onChange={(e) => change({ limit: Number(e.target.value) })}>
               {[10, 25, 50, 100].map((n) => <option key={n} value={n}>{n}</option>)}
@@ -819,20 +902,24 @@ export default function DiscoverPage() {
               carry on.
             </p>
             {confirmAuto.leads && confirmAuto.leads.length > 0 && (
-              <div style={{ margin: '1rem 0', maxHeight: '20rem', overflowY: 'auto', fontSize: '0.9rem' }}>
+              <div className={styles.modalList}>
                 <p className="muted" style={{ margin: '0 0 0.5rem' }}>
-                  {confirmAuto.leads.length} job{confirmAuto.leads.length === 1 ? '' : 's'} will be submitted at a rate of 5 per hour.
+                  {confirmAuto.leads.length} job{confirmAuto.leads.length === 1 ? '' : 's'} will be submitted a few at a time.
                 </p>
                 <ul style={{ margin: 0, paddingLeft: '1.2rem' }}>
-                  {confirmAuto.leads.slice(0, 20).map((lead) => (
-                    <li key={lead.id} style={{ marginBottom: '0.3rem' }}>
-                      <strong>{lead.companyName}</strong> · {lead.title}
-                      {lead.location && ` · ${lead.location}`}
-                      {profileCountry && lead.location && !lead.location.toLowerCase().includes(profileCountry.toLowerCase()) && (
-                        <span style={{ color: 'var(--color-warn)', marginLeft: '0.5rem' }}>⚠️ Outside your country</span>
-                      )}
-                    </li>
-                  ))}
+                  {confirmAuto.leads.slice(0, 20).map((lead) => {
+                    const leadCode = countryFromText(lead.location)?.code;
+                    const outside = !!profileCode && !!leadCode && profileCode !== leadCode;
+                    return (
+                      <li key={lead.id} className={styles.modalListItem}>
+                        <strong>{lead.companyName}</strong> · {lead.title}
+                        {lead.location && ` · ${lead.location}`}
+                        {outside && (
+                          <span className={styles.countryWarning}>⚠️ Outside your country</span>
+                        )}
+                      </li>
+                    );
+                  })}
                   {confirmAuto.leads.length > 20 && (
                     <li className="muted">… and {confirmAuto.leads.length - 20} more</li>
                   )}
@@ -840,10 +927,10 @@ export default function DiscoverPage() {
               </div>
             )}
             <div className="row">
-              <button className="primary" onClick={() => void runAutoApply(confirmAuto.ids)}>
+              <button type="button" className="primary" onClick={() => void runAutoApply(confirmAuto.ids)}>
                 Apply and submit
               </button>
-              <button onClick={() => setConfirmAuto(null)}>Cancel</button>
+              <button type="button" ref={cancelAutoRef} onClick={() => setConfirmAuto(null)}>Cancel</button>
             </div>
           </div>
         </div>
@@ -861,7 +948,7 @@ export default function DiscoverPage() {
             listVersion.current++;
             setRejecting(null);
             setFlash(msg);
-            setPicked(ids => ids.filter(id => id !== rejectedId));
+            setPicked((ids) => ids.filter((id) => id !== rejectedId));
             setLeads(rows => view.status === 'ALL' || view.status === 'REJECTED'
               ? rows.map(row => row.id === rejectedId ? { ...row, status: 'REJECTED' } : row)
               : rows.filter(row => row.id !== rejectedId));
@@ -894,9 +981,9 @@ function Welcome() {
           <li><Icon name="checkCircle" size={16} /> Check the details it read</li>
           <li><Icon name="target" size={16} /> Come back here for your matches</li>
         </ol>
-        <a href="/profile" className="btn primary discover-welcome-cta">
+        <Link href="/profile" className="btn primary discover-welcome-cta">
           Set up my profile <Icon name="arrowRight" size={16} />
-        </a>
+        </Link>
       </section>
     </div>
   );

@@ -22,19 +22,19 @@ export function Pager({
       className="row"
       style={{ gap: '.5rem', alignItems: 'center', marginTop: '.9rem', borderTop: '1px solid var(--border)', paddingTop: '.8rem' }}
     >
-      <button disabled={page <= 1} onClick={() => onPage(1)}>
+      <button type="button" disabled={page <= 1} onClick={() => onPage(1)}>
         « first
       </button>
-      <button disabled={page <= 1} onClick={() => onPage(page - 1)}>
+      <button type="button" disabled={page <= 1} onClick={() => onPage(page - 1)}>
         ‹ previous
       </button>
       <span className="muted small" style={{ fontVariantNumeric: 'tabular-nums' }}>
         {first}–{first + shown - 1} of {total} · page {page} of {pages}
       </span>
-      <button disabled={page >= pages} onClick={() => onPage(page + 1)}>
+      <button type="button" disabled={page >= pages} onClick={() => onPage(page + 1)}>
         next ›
       </button>
-      <button disabled={page >= pages} onClick={() => onPage(pages)}>
+      <button type="button" disabled={page >= pages} onClick={() => onPage(pages)}>
         last »
       </button>
     </div>

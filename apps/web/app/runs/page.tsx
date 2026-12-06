@@ -66,10 +66,15 @@ function canRetry(r: AppRow, active: string[]): boolean {
   return !/Submit was pressed|mid-submit/i.test(r.blockedReason ?? '');
 }
 
-/** Review and approval first, then other things waiting on you. Priority jobs lead. */
+/** Review and approval first, then other things waiting on you. Priority jobs lead. Fewest questions first. */
 function sortNeedsYouFirst(rows: AppRow[]): AppRow[] {
   const rank = (r: AppRow) => (r.status === 'REVIEW' ? 0 : needsYou(r) ? 1 : 2);
-  return [...rows].sort((a, b) => Number(b.prioritized) - Number(a.prioritized) || rank(a) - rank(b));
+  return [...rows].sort(
+    (a, b) =>
+      Number(b.prioritized) - Number(a.prioritized) ||
+      rank(a) - rank(b) ||
+      (a._count.pending || 99) - (b._count.pending || 99),
+  );
 }
 
 /** Playwright errors carry the whole launch log. Show the message only; the tooltip has the rest. */
@@ -79,7 +84,8 @@ function shortReason(reason: string): string {
 
 /** The one thing to do next on a row, if there is one. */
 function nextStep(r: AppRow): { label: string; href: string } | null {
-  if (r._count.pending > 0 && !['SUBMITTED', 'CANCELLED'].includes(r.status)) return { label: 'Answer', href: QUESTIONS_HREF };
+  if (r._count.pending > 0 && !['SUBMITTED', 'CANCELLED'].includes(r.status))
+    return { label: `Answer ${r._count.pending}`, href: `${QUESTIONS_HREF}?app=${r.id}` };
   if (r.status === 'REVIEW') return { label: 'Review', href: `/applications/${r.id}` };
   if (r.status === 'NEEDS_HUMAN') return { label: 'Take over', href: `/applications/${r.id}` };
   return null;
@@ -105,30 +111,41 @@ export default function RunsPage() {
   const [busy, setBusy] = useState(false);
   const [working, setWorking] = useState<string | null>(null); // row id with an action running
   const [menu, setMenu] = useState<{ id: string; top: number; right: number } | null>(null);
+  const [confirming, setConfirming] = useState<{ id: string; name: string } | null>(null);
   const [bucket, setBucket] = useState<Bucket>('ALL');
   const [query, setQuery] = useState('');
   const [ats, setAts] = useState('');
   const [since, setSince] = useState('');
   const [page, setPage] = useState(1);
   const inFlight = useRef(false);
+  const picked = useRef(false);
 
   // Any filter change goes back to the first page; polling does not.
   useEffect(() => { setPage(1); }, [bucket, query, ats, since]);
+
+  // Default to "Needs you" tab on first load if there are items that need you
+  useEffect(() => {
+    if (picked.current || rows.length === 0) return;
+    picked.current = true;
+    if (rows.some(needsYou)) setBucket('NEEDS_YOU');
+  }, [rows]);
 
   const load = useCallback(async () => {
     if (inFlight.current) return; // a slow response must not stack up behind the next tick
     inFlight.current = true;
     try {
-      const [d, questions] = await Promise.all([
+      const [apps, questions] = await Promise.allSettled([
         api<{ applications: AppRow[]; active?: string[] }>('/api/applications'),
         api<QuestionQueue>('/api/questions'),
       ]);
-      setRows(d.applications);
-      setActive(d.active ?? []);
-      setQuestionQueue(questions);
-      setLoadError(null);
-    } catch (e) {
-      setLoadError((e as Error).message);
+      if (apps.status === 'fulfilled') {
+        setRows(apps.value.applications);
+        setActive(apps.value.active ?? []);
+        setLoadError(null);
+      } else {
+        setLoadError(apps.reason.message);
+      }
+      if (questions.status === 'fulfilled') setQuestionQueue(questions.value);
     } finally {
       inFlight.current = false;
     }
@@ -177,7 +194,7 @@ export default function RunsPage() {
   const current = Math.min(page, pages); // a run leaving the list can shrink it under the current page
   const pageRows = shown.slice((current - 1) * PAGE_SIZE, current * PAGE_SIZE);
   const filtering = bucket !== 'ALL' || q !== '' || ats !== '' || since !== '';
-  const clearFilters = () => { setBucket('ALL'); setQuery(''); setAts(''); setSince(''); };
+  const clearFilters = () => { setQuery(''); setAts(''); setSince(''); };
 
   /** Run one action on one row, then refresh. */
   async function act(id: string, fn: () => Promise<unknown>) {
@@ -191,8 +208,14 @@ export default function RunsPage() {
     act(r.id, () => api(`/api/applications/${r.id}/priority`, { method: 'PATCH', body: JSON.stringify({ prioritized: !r.prioritized }) }));
   const markSubmitted = (r: AppRow) => {
     const name = r.job.title === 'pending' ? r.job.url : `${r.job.title} at ${r.job.company}`;
-    if (!window.confirm(`Mark ${name} as submitted?`)) return;
-    act(r.id, () => api(`/api/applications/${r.id}/outcome`, { method: 'POST', body: JSON.stringify({ submitted: true }) }));
+    setConfirming({ id: r.id, name });
+  };
+
+  const confirmMarkSubmitted = () => {
+    if (!confirming) return;
+    const { id } = confirming;
+    setConfirming(null);
+    act(id, () => api(`/api/applications/${id}/outcome`, { method: 'POST', body: JSON.stringify({ submitted: true }) }));
   };
 
   async function add(e: React.FormEvent) {
@@ -288,11 +311,11 @@ export default function RunsPage() {
               <span className={s.srOnly}>Search</span>
               <input type="search" placeholder="Search role, company or URL" value={query} onChange={(e) => setQuery(e.target.value)} />
             </label>
-            <select aria-label="ATS" value={ats} onChange={(e) => setAts(e.value)}>
+            <select aria-label="ATS" value={ats} onChange={(e) => setAts(e.target.value)}>
               <option value="">All ATS</option>
               {atsOptions.map((a) => <option key={a} value={a}>{a}</option>)}
             </select>
-            <select aria-label="Started" value={since} onChange={(e) => setSince(e.value)}>
+            <select aria-label="Started" value={since} onChange={(e) => setSince(e.target.value)}>
               {SINCE.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
             </select>
             <span className={s.count}>{shown.length} of {rows.length}</span>
@@ -309,7 +332,7 @@ export default function RunsPage() {
             <div className={s.tableWrap}>
               <table className={s.table}>
                 <thead>
-                  <tr><th>Role</th><th>Status</th><th>Needs you</th><th>Started</th><th><span className={s.srOnly}>Actions</span></th></tr>
+                  <tr><th>Role</th><th>Status</th><th>Started</th><th><span className={s.srOnly}>Actions</span></th></tr>
                 </thead>
                 <tbody>
                   {pageRows.map((r) => {
@@ -336,11 +359,14 @@ export default function RunsPage() {
                             </div>
                           </div>
                         </td>
-                        <td><span className={`pill ${r.status}`}>{r.status.replace(/_/g, ' ')}</span></td>
-                        <td className={s.needs}>
-                          {r._count.pending > 0
-                            ? `${r._count.pending} question${r._count.pending === 1 ? '' : 's'}`
-                            : r.status === 'REVIEW' ? 'Approval' : <span className={s.muted}>None</span>}
+                        <td>
+                          {step
+                            ? <span className={s.needs}>
+                                {r._count.pending > 0
+                                  ? `${r._count.pending} question${r._count.pending === 1 ? '' : 's'}`
+                                  : r.status === 'REVIEW' ? 'Ready for review' : 'Needs you'}
+                              </span>
+                            : <span className={`pill ${r.status}`}>{r.status.replace(/_/g, ' ')}</span>}
                         </td>
                         <td className={s.muted} title={new Date(r.createdAt).toLocaleString()}>{ago(r.createdAt)}</td>
                         <td className={s.actions}>
@@ -384,6 +410,20 @@ export default function RunsPage() {
           {menuRow.status !== 'SUBMITTED' && (
             <button role="menuitem" onClick={() => { setMenu(null); markSubmitted(menuRow); }}>Mark as submitted</button>
           )}
+        </div>
+      )}
+
+      {/* In-page confirmation modal - window.confirm silently returns false in embedded browsers */}
+      {confirming && (
+        <div className={s.modalBackdrop} onClick={() => setConfirming(null)}>
+          <div className={s.modal} role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
+            <h2>Mark as submitted?</h2>
+            <p className={s.modalSub}>Mark {confirming.name} as submitted? This cannot be undone.</p>
+            <div className={s.modalActions}>
+              <button className={s.primary} onClick={confirmMarkSubmitted}>Mark as submitted</button>
+              <button onClick={() => setConfirming(null)}>Cancel</button>
+            </div>
+          </div>
         </div>
       )}
     </div>

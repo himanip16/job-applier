@@ -343,3 +343,20 @@
   animation: spin 0.6s linear infinite;
 }
 
+.retryBtn {
+  margin-left: var(--space-2);
+  padding: 4px 12px;
+  font-size: var(--fs-xs);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--text);
+  cursor: pointer;
+  transition: background var(--fast) var(--ease), border-color var(--fast) var(--ease);
+}
+
+.retryBtn:hover {
+  background: var(--panel-hover);
+  border-color: var(--border-strong);
+}
+

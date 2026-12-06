@@ -137,23 +137,25 @@ export function LeadCard({
       <footer className="jc-foot">
         <div className="jc-quiet">
           {actionable && lead.status === 'NEW' && (
-            <button disabled={busy} onClick={onShortlist}><Icon name="bookmark" size={14} />Save</button>
+            <button type="button" disabled={busy} onClick={onShortlist} aria-label={`Save ${lead.title} at ${lead.companyName}`}><Icon name="bookmark" size={14} />Save</button>
           )}
           {actionable && (
             <button
+              type="button"
               disabled={busy}
               onClick={onApplied}
               title="You applied to this one yourself — record it and take it out of the queue"
+              aria-label={`Mark ${lead.title} at ${lead.companyName} as already applied`}
             >
               <Icon name="checkCircle" size={14} />Already applied
             </button>
           )}
           {actionable && (
-            <button className="jc-reject" disabled={busy} onClick={onReject}>
+            <button type="button" className="jc-reject" disabled={busy} onClick={onReject} aria-label={`Skip ${lead.title} at ${lead.companyName}`}>
               <Icon name="x" size={14} />Not for me
             </button>
           )}
-          <button aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+          <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
             <Icon name="text" size={14} />{open ? 'Hide description' : 'Description'}
             <Icon name="chevron" size={13} className={open ? 'chev open' : 'chev'} />
           </button>
@@ -163,7 +165,7 @@ export function LeadCard({
             <Icon name="eye" size={15} />View details
           </a>
           {actionable ? (
-            <button className="primary jc-btn jc-apply" disabled={busy} onClick={onApply}>
+            <button type="button" className="primary jc-btn jc-apply" disabled={busy} onClick={onApply} aria-label={`Apply to ${lead.title} at ${lead.companyName}`}>
               <Icon name="send" size={15} />Apply
               <Icon name="arrowRight" size={15} className="jc-arrow" />
             </button>

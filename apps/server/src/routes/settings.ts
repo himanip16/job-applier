@@ -15,8 +15,10 @@ import {
   secretOrigin,
   setActiveApiKey,
   setSetting,
+  updateKeyStatus,
   type SettingKey,
 } from '../lib/secrets.js';
+import { decryptFromStorage, encryptForStorage, isEncryptionConfigured } from '../lib/encryption.js';
 import { provider, resetProvider, isConfigured } from '../llm/client.js';
 import { activeModels } from '../llm/models.js';
 import { firecrawlSearch, isFirecrawlConfigured } from '../discovery/firecrawl.js';
@@ -63,10 +65,15 @@ export function registerSettingsRoutes(app: FastifyInstance) {
         id: z.string().optional(),
         name: z.string().min(1),
         value: z.string().min(1),
+        activate: z.boolean().default(false),
       })
       .parse(req.body ?? {});
 
     const saved = await saveNamedApiKey(provider, body);
+    if (body.activate) {
+      await setActiveApiKey(provider, saved.id);
+      await setSetting('LLM_PROVIDER', provider);
+    }
     resetProvider();
     return { key: saved, provider };
   });
@@ -75,6 +82,7 @@ export function registerSettingsRoutes(app: FastifyInstance) {
     const provider = z.enum(['anthropic', 'gemini']).parse(req.params.provider);
     const body = z.object({ id: z.string().min(1) }).parse(req.body ?? {});
     await setActiveApiKey(provider, body.id);
+    await setSetting('LLM_PROVIDER', provider);
     resetProvider();
     return { provider, activeId: body.id };
   });
@@ -82,9 +90,61 @@ export function registerSettingsRoutes(app: FastifyInstance) {
   app.delete<{ Params: { provider: string; id: string } }>('/api/settings/keys/:provider/:id', async (req, reply) => {
     const provider = z.enum(['anthropic', 'gemini']).parse(req.params.provider);
     const id = z.string().min(1).parse(req.params.id);
-    await clearNamedApiKey(provider, id);
+    const result = await clearNamedApiKey(provider, id);
     resetProvider();
-    return { provider, id };
+    return { provider, id, nextActiveId: result.nextActiveId };
+  });
+
+  app.post<{ Params: { provider: string; id: string } }>('/api/settings/keys/:provider/:id/test', async (req, reply) => {
+    const provider = z.enum(['anthropic', 'gemini']).parse(req.params.provider);
+    const id = z.string().min(1).parse(req.params.id);
+
+    // Get the key value from the database
+    const keys = readNamedApiKeys(provider);
+    const key = keys.find((k) => k.id === id);
+    if (!key) {
+      return reply.code(404).send({ error: 'Key not found' });
+    }
+
+    const envKey = provider === 'anthropic' ? 'ANTHROPIC_API_KEY' : 'GEMINI_API_KEY';
+    const originalValue = process.env[envKey];
+    process.env[envKey] = key.value;
+
+    try {
+      const { resetProvider } = await import('../llm/client.js');
+      resetProvider();
+
+      // Make a minimal test call
+      if (provider === 'anthropic') {
+        const { AnthropicProvider } = await import('../llm/anthropicProvider.js');
+        const testProvider = new AnthropicProvider();
+        await testProvider.generate({ task: 'test', system: 'Test', prompt: 'Say "OK" and nothing else.', schema: z.object({ result: z.string() }) });
+      } else {
+        const { GeminiProvider } = await import('../llm/geminiProvider.js');
+        const testProvider = new GeminiProvider();
+        await testProvider.generate({ task: 'test', system: 'Test', prompt: 'Say "OK" and nothing else.', schema: z.object({ result: z.string() }) });
+      }
+
+      // Update key status to active if test passed
+      await updateKeyStatus(provider, id, 'active');
+
+      return { valid: true };
+    } catch (error) {
+      const { describeLlmError } = await import('../llm/client.js');
+      const reason = describeLlmError(error);
+      // Update key status based on error type
+      const status = reason.toLowerCase().includes('quota') || reason.toLowerCase().includes('limit') ? 'quota_reached' : 'invalid';
+      await updateKeyStatus(provider, id, status);
+      return { valid: false, reason };
+    } finally {
+      if (originalValue !== undefined) {
+        process.env[envKey] = originalValue;
+      } else {
+        delete process.env[envKey];
+      }
+      const { resetProvider } = await import('../llm/client.js');
+      resetProvider();
+    }
   });
 
   app.post('/api/settings/keys/test', async (req, reply) => {
@@ -147,6 +207,7 @@ export function registerSettingsRoutes(app: FastifyInstance) {
       })
       .parse(req.body ?? {});
 
+    // Allow-list: only known setting keys are accepted to prevent arbitrary writes
     if (!isSettingKey(body.key)) {
       return reply.code(400).send({ error: `"${body.key}" is not a setting this app uses.` });
     }

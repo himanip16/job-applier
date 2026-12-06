@@ -1,45 +1,69 @@
-import type { KeyRow, Provider, Setting, SettingsResponse } from './types';
+import type { KeyRow, Setting, SettingsResponse } from './types';
 
-export const PROVIDER_NAME: Record<Provider, string> = { gemini: 'Gemini', anthropic: 'Anthropic' };
-const ENV_KEY: Record<Provider, string> = { gemini: 'GEMINI_API_KEY', anthropic: 'ANTHROPIC_API_KEY' };
+type ProviderConfig = {
+  name: string;
+  envVar: string;
+  keyUrl: string;
+  domain: string;
+  prefixes: RegExp[];
+};
 
-export const maskSecret = (value: string) =>
-  value.length <= 8 ? '••••' : `${value.slice(0, 4)}••••${value.slice(-4)}`;
+export const PROVIDERS = {
+  gemini: {
+    name: 'Gemini',
+    envVar: 'GEMINI_API_KEY',
+    keyUrl: 'https://aistudio.google.com/apikey',
+    domain: 'aistudio.google.com',
+    prefixes: [/^AIza/, /^AQ\./],
+  },
+  anthropic: {
+    name: 'Anthropic',
+    envVar: 'ANTHROPIC_API_KEY',
+    keyUrl: 'https://console.anthropic.com/settings/keys',
+    domain: 'console.anthropic.com',
+    prefixes: [/^sk-ant-/],
+  },
+} as const satisfies Record<string, ProviderConfig>;
 
-/** Both supported providers use distinctive key prefixes. */
+export type Provider = keyof typeof PROVIDERS;
+export const PROVIDER_IDS = Object.keys(PROVIDERS) as Provider[];
+
+// Object.hasOwn, not `in`: 'toString' in obj is true because of the prototype
+export const isProvider = (v: unknown): v is Provider =>
+  typeof v === 'string' && Object.hasOwn(PROVIDERS, v);
+
 export function detectProvider(value: string): Provider | null {
-  const trimmed = value.trim();
-  if (/^sk-ant-/.test(trimmed)) return 'anthropic';
-  if (/^(AIza|AQ\.)/.test(trimmed)) return 'gemini';
-  return null;
+  const v = value.trim();
+  return PROVIDER_IDS.find((id) => PROVIDERS[id].prefixes.some((re) => re.test(v))) ?? null;
 }
 
 export function keyRows(data: SettingsResponse, byKey: Map<string, Setting>): KeyRow[] {
   const rows: KeyRow[] = [];
-  for (const provider of ['gemini', 'anthropic'] as Provider[]) {
+  for (const provider of PROVIDER_IDS) {
     const saved = data.namedKeys[provider]?.keys ?? [];
     for (const key of saved) {
       rows.push({
         id: key.id,
         provider,
         name: key.name,
-        masked: key.preview ?? (key.value ? maskSecret(key.value) : '••••'),
+        masked: key.preview,
         fromEnv: false,
         status: key.status ?? 'not_tested',
         lastUsed: key.lastUsed,
       });
     }
-    const env = byKey.get(ENV_KEY[provider]);
-    if (!saved.length && env?.origin === 'env') {
-      rows.push({ id: `env:${provider}`, provider, name: `${PROVIDER_NAME[provider]} key`, masked: env.preview, fromEnv: true, status: 'active' });
+    // Always show env row if it exists, even when saved keys are present
+    const env = byKey.get(PROVIDERS[provider].envVar);
+    if (env?.origin === 'env') {
+      rows.push({ id: `env:${provider}`, provider, name: `${PROVIDERS[provider].name} key`, masked: env.preview, fromEnv: true, status: 'not_tested' });
     }
   }
   return rows;
 }
 
 export function activeKeyRow(data: SettingsResponse, rows: KeyRow[]): KeyRow | undefined {
-  if (!data.effect.modelReady) return undefined;
-  const provider = data.effect.provider as Provider;
+  const { provider } = data.effect;
+  if (!isProvider(provider)) return undefined;
   const activeId = data.namedKeys[provider]?.activeId;
-  return rows.find((row) => row.provider === provider && row.id === activeId) ?? rows.find((row) => row.provider === provider);
+  return rows.find((row) => row.provider === provider && row.id === activeId);
 }

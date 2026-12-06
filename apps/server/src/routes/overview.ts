@@ -133,6 +133,16 @@ export function registerOverviewRoutes(app: FastifyInstance) {
           .catch(() => null)
       : null;
 
+    const inputIds = profile
+      ? await prisma.application
+          .findMany({
+            where: { profileId: profile.id, status: { in: ['NEEDS_INPUT', 'NEEDS_HUMAN', 'REVIEW'] } },
+            select: { id: true },
+          })
+          .then((apps) => apps.map((a) => a.id))
+          .catch(() => [])
+      : [];
+
     const standingAnswers = profile?.facts.length ?? 0;
 
     const setup = [
@@ -199,6 +209,7 @@ export function registerOverviewRoutes(app: FastifyInstance) {
         inReview,
         needsHuman,
         total: needsInput + inReview + needsHuman,
+        inputIds,
         first: urgent
           ? {
               id: urgent.id,

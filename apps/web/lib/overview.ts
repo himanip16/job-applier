@@ -24,6 +24,8 @@ export interface Overview {
     inReview: number;
     needsHuman: number;
     total: number;
+    /** IDs of all applications needing input, for tracking seen items. */
+    inputIds: string[];
     /** The one to go to, so a nudge can be a single click. */
     first: {
       id: string;

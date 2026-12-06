@@ -66,6 +66,7 @@ export function RejectDialog({
         <div className="row" style={{ marginBottom: '.8rem', display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '.5rem' }}>
           {categories.map((c) => (
             <button
+              type="button"
               key={c}
               onClick={() => toggleCategory(c)}
               style={selectedCategories.includes(c) ? { background: 'var(--accent-soft)', borderColor: 'var(--accent-border)', color: 'var(--accent)' } : undefined}
@@ -91,10 +92,10 @@ export function RejectDialog({
         {error && <div className="notice bad" style={{ marginBottom: '.8rem' }}>{error}</div>}
 
         <div className="row">
-          <button className="primary" disabled={busy} onClick={submit}>
+          <button type="button" className="primary" disabled={busy} onClick={submit}>
             {busy ? 'Saving…' : 'Save reason'}
           </button>
-          <button onClick={onClose}>Skip</button>
+          <button type="button" onClick={onClose}>Skip</button>
           <span className="muted small">Skipping the reason is fine.</span>
         </div>
       </div>

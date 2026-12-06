@@ -1,15 +1,28 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
-import { usePathname } from 'next/navigation';
+import { useEffect, useState } from 'react';
+import { usePathname, useRouter } from 'next/navigation';
+import Link from 'next/link';
 import { useOverview } from '../lib/overview';
 import { useAuth } from '../lib/auth';
 import { AllQuestions } from './AllQuestions';
 import { AccountPassword } from './AccountPassword';
 import { SsoProvider } from './SsoProvider';
 
-/** How many runs were waiting on questions when the popup last opened, this tab session. */
-const SEEN_KEY = 'ja.questionsSeen';
+/** IDs of applications needing input when the popup last opened, this tab session. */
+const SEEN_KEY = 'ja.questionsSeen.v2';
+/** ID of the last item we notified for, persisted across reloads. */
+const NOTIFIED_KEY = 'ja.notifiedFor';
+
+function readSeen(): string[] {
+  try {
+    const raw = window.sessionStorage.getItem(SEEN_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
 
 /**
  * The nudge.
@@ -29,67 +42,94 @@ const SEEN_KEY = 'ja.questionsSeen';
 export function NeedsYou() {
   const auth = useAuth();
   // Only fetch overview if authenticated and has a profile.
-  const { data } = useOverview(auth.authenticated && !!auth.profile);
+  const { data, error } = useOverview(auth.authenticated && !!auth.profile);
   const pathname = usePathname();
+  const router = useRouter();
   const [dismissed, setDismissed] = useState<string | null>(null);
-  const notifiedFor = useRef<string | null>(null);
+  const [notifiedFor, setNotifiedFor] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    try {
+      return window.localStorage.getItem(NOTIFIED_KEY);
+    } catch {
+      return null;
+    }
+  });
   const [asking, setAsking] = useState(false);
   const [autoOpened, setAutoOpened] = useState(false);
 
   const needsInput = data?.needsYou.needsInput ?? 0;
-  // Only unanswered questions interrupt you. Questions sort first on the
-  // server, so when there are any, `first` is one of them.
+  const inputIds = data?.needsYou.inputIds ?? [];
+  const inputIdsKey = inputIds.join(',');
   const urgent = data?.needsYou.first ?? null;
-  const first = urgent?.status === 'NEEDS_INPUT' ? urgent : null;
-  const total = needsInput;
+  const first = urgent;
+  const total = data?.needsYou.total ?? 0;
   const onRunPage = pathname?.startsWith('/applications/') ?? false;
   // A job page is for reading about that job; popping every waiting question
   // over it on open gets in the way. The bar's button still opens them.
   const onJobPage = pathname?.startsWith('/jobs/') ?? false;
+  // The questions page handles its own error state; don't show duplicate error
+  const onQuestionsPage = pathname?.startsWith('/questions') ?? false;
 
   // Pop the questions up by themselves when a new run starts waiting on them,
   // rather than waiting for you to notice the bar. Remembered per tab session,
   // so moving between pages does not reopen it for the same questions.
   useEffect(() => {
-    // Before the first poll lands needsInput reads 0. Recording that as seen
+    // Before the first poll lands inputIds is empty. Recording that as seen
     // would make every page load look like new questions arrived.
-    if (!data || onRunPage || onJobPage) return;
-    let seen = 0;
-    try {
-      seen = Number(window.sessionStorage.getItem(SEEN_KEY) ?? 0);
-    } catch {
-      // Blocked storage: it may reopen on navigation, which is the lesser problem.
-    }
-    if (needsInput > seen) {
+    if (inputIds.length === 0 || onRunPage || onJobPage || onQuestionsPage) return;
+    const seen = readSeen();
+    const hasNew = inputIds.some((id) => !seen.includes(id));
+    if (hasNew) {
       setAsking(true);
       setAutoOpened(true);
     }
     try {
-      window.sessionStorage.setItem(SEEN_KEY, String(needsInput));
+      window.sessionStorage.setItem(SEEN_KEY, JSON.stringify(inputIds));
     } catch {
-      // As above.
+      // Blocked storage: it may reopen on navigation, which is the lesser problem.
     }
-  }, [data, needsInput, onRunPage, onJobPage]);
+  }, [inputIdsKey, onRunPage, onJobPage, onQuestionsPage]);
 
   // Notify on a *new* item, not on every poll. Keyed by id so a second run
   // needing you still gets through while the first is unresolved.
   useEffect(() => {
     if (!first || typeof Notification === 'undefined') return;
-    if (notifiedFor.current === first.id) return;
+    if (notifiedFor === first.id) return;
     if (Notification.permission !== 'granted') return;
+    // Skip if tab is already visible and focused
+    if (document.visibilityState === 'visible') return;
 
-    notifiedFor.current = first.id;
+    setNotifiedFor(first.id);
+    try {
+      window.localStorage.setItem(NOTIFIED_KEY, first.id);
+    } catch {
+      // Storage blocked: notifications will repeat on reload, which is acceptable.
+    }
     const n = new Notification(describe(first.status), {
       body: `${first.title} — ${first.company}\n${first.reason ?? 'Open it to see what it needs.'}`,
       tag: first.id,
+      requireInteraction: true,
     });
     n.onclick = () => {
       window.focus();
-      window.location.href = `/applications/${first.id}`;
+      router.push(`/applications/${first.id}`);
     };
-  }, [first]);
+  }, [first?.id, first, notifiedFor, router]);
 
-  const questions = asking && !onRunPage ? <AllQuestions auto={autoOpened} onClose={() => { setAsking(false); setAutoOpened(false); }} /> : null;
+  // Tab-title badge for background tabs when notifications aren't granted.
+  useEffect(() => {
+    if (total === 0) {
+      document.title = 'Job Applier';
+      return;
+    }
+    const originalTitle = 'Job Applier';
+    document.title = `(${total}) Needs you`;
+    return () => {
+      document.title = originalTitle;
+    };
+  }, [total]);
+
+  const questions = asking && !onRunPage && !onQuestionsPage ? <AllQuestions auto={autoOpened} onClose={() => { setAsking(false); setAutoOpened(false); }} /> : null;
   // Shown on every page, the run's own included: the run is waiting on it.
   const popup = (
     <>
@@ -99,16 +139,37 @@ export function NeedsYou() {
     </>
   );
 
+  // Show error state if overview fetch failed
+  // Skip on questions page since it handles its own state
+  if (error && !onQuestionsPage) {
+    return (
+      <>
+        {popup}
+        <div
+          role="alert"
+          style={{
+            background: 'var(--error-soft)',
+            borderBottom: '1px solid var(--error-border)',
+            padding: '.5rem 1.25rem',
+            fontSize: '0.9rem',
+          }}
+        >
+          Could not load current status. Some features may be out of date.
+        </div>
+      </>
+    );
+  }
+
   if (!first || total === 0) return popup;
   if (dismissed === first.id) return popup;
-  // Already looking at it.
-  if (pathname === `/applications/${first.id}`) return popup;
+  // Already looking at it. Use regex for consistent route matching.
+  if (pathname?.match(/^\/applications\/[^/]+$/)) return popup;
 
   return (
     <>
     {popup}
     <div
-      role="status"
+      role="alert"
       style={{
         // Deliberately not sticky. The header already is (top: 0, z-index:
         // 30), and this sat right below it doing the same thing - on scroll,
@@ -128,6 +189,7 @@ export function NeedsYou() {
           gap: '.8rem',
           alignItems: 'center',
           padding: '.55rem 1.25rem',
+          flexWrap: 'wrap',
         }}
       >
         <div className="row" style={{ minWidth: 0, gap: '.55rem', flexWrap: 'nowrap' }}>
@@ -155,6 +217,7 @@ export function NeedsYou() {
             <span
               className="muted"
               style={{
+                display: 'block',
                 whiteSpace: 'nowrap',
                 overflow: 'hidden',
                 textOverflow: 'ellipsis',
@@ -165,19 +228,23 @@ export function NeedsYou() {
             </span>
           </div>
         </div>
-        <div className="row" style={{ gap: '.4rem', flex: 'none' }}>
-          <NotifyOptIn />
-          {needsInput > 0 && !onRunPage && (
+        <div className="row" style={{ gap: '.4rem', flex: 'none', flexWrap: 'wrap' }}>
+          {needsInput > 0 && !onRunPage && !onQuestionsPage && (
             <button className="primary" onClick={() => { setAutoOpened(false); setAsking(true); }}>
               Answer all questions
             </button>
           )}
-          <a href={`/applications/${first.id}`}>
-            <button className="primary">Take the action</button>
-          </a>
+          <Link
+            href={`/applications/${first.id}`}
+            className="btn"
+            style={{ textDecoration: 'none' }}
+          >
+            Take the action
+          </Link>
           <button className="ghost" onClick={() => setDismissed(first.id)} title="Hide until the next one">
             Later
           </button>
+          <NotifyOptIn />
         </div>
       </div>
     </div>
@@ -188,7 +255,7 @@ export function NeedsYou() {
 function describe(status: string): string {
   switch (status) {
     case 'NEEDS_INPUT':
-      return 'A question needs answering';
+      return 'Needs you';
     case 'NEEDS_HUMAN':
       return 'Waiting for you in the browser';
     case 'REVIEW':
@@ -209,9 +276,18 @@ function NotifyOptIn() {
     setState(typeof Notification === 'undefined' ? 'unsupported' : Notification.permission);
   }, []);
 
+  if (state === 'unsupported') return null;
+  if (state === 'denied') {
+    return (
+      <span className="muted" style={{ fontSize: '0.85rem' }}>
+        Notifications blocked in browser settings
+      </span>
+    );
+  }
   if (state !== 'default') return null;
   return (
     <button
+      className="ghost"
       onClick={async () => setState(await Notification.requestPermission())}
       title="Get told when a run needs you, even when this tab is in the background"
     >

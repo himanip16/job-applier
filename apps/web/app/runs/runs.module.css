@@ -91,6 +91,16 @@
 .empty h2 { margin: 0 0 6px; font: 600 24px var(--serif); color: var(--ink); }
 .empty p { margin: 0 0 14px; }
 
+/* Modal */
+.modalBackdrop { position: fixed; inset: 0; z-index: 100; background: rgba(0,0,0,.4); display: flex; align-items: center; justify-content: center; padding: 20px; }
+.modal { background: #fff; border-radius: 22px; padding: 28px; max-width: 400px; width: 100%; box-shadow: 0 20px 60px rgba(0,0,0,.2); }
+.modal h2 { margin: 0 0 8px; font: 600 22px var(--serif); color: var(--ink); }
+.modalSub { margin: 0 0 20px; font-size: 15px; line-height: 1.5; color: var(--muted, #6b6a62); }
+.modalActions { display: flex; gap: 12px; justify-content: flex-end; }
+.modalActions button { height: 42px; padding: 0 18px; border-radius: 14px; font: inherit; font-size: 15px; font-weight: 600; cursor: pointer; }
+.modalActions button:not(.primary) { background: none; border: 2px solid var(--line); color: var(--ink); }
+.modalActions button:not(.primary):hover { background: #f3efe3; }
+
 @media (max-width: 640px) {
   .page { padding: 24px 16px 64px; }
   .hero { padding: 20px; }

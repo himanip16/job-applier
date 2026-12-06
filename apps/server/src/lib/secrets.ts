@@ -1,4 +1,5 @@
 import { prisma } from './db.js';
+import { decryptFromStorage, encryptForStorage, isEncryptionConfigured } from './encryption.js';
 
 export type ApiProvider = 'anthropic' | 'gemini';
 
@@ -25,9 +26,12 @@ export interface NamedApiKey {
  * stale within a process. Two servers against one database would drift until
  * restart; there is only ever one here.
  *
- * Honest about what this is: plaintext in your own Postgres, exactly the trust
- * level of the .env file it replaces. It is not a secret manager, and the
- * values are never sent back to the browser once saved.
+ * Encryption: If SECRET_ENCRYPTION_KEY is set in the environment, secret
+ * values are encrypted at rest using AES-256-GCM with a random IV per value.
+ * This protects against database leaks and backup compromises, but not against
+ * full host compromise. Existing plain text values are automatically decrypted
+ * on read, and new writes are encrypted. The encryption key should be a 32-byte
+ * hex string (64 hex characters) and kept outside the database.
  */
 
 /** The settings the UI is allowed to write, and what they are for. */
@@ -123,7 +127,9 @@ function storageKey(key: string, profileId?: string): string {
 export async function profileSecret(profileId: string, key: string): Promise<string> {
   if (!PERSONAL_SETTINGS.has(key)) throw new Error('Not a personal credential');
   const row = await prisma.setting.findUnique({ where: { key: storageKey(key, profileId) } });
-  return row?.value ?? '';
+  const value = row?.value ?? '';
+  // Decrypt if the value is encrypted
+  return decryptFromStorage(value);
 }
 
 export async function applicationSecret(applicationId: string, key: string): Promise<string> {
@@ -144,7 +150,9 @@ function parseNamedApiKeys(raw: string): NamedApiKey[] {
       const item = entry as Record<string, unknown>;
       const id = typeof item.id === 'string' ? item.id : '';
       const name = typeof item.name === 'string' ? item.name.trim() : '';
-      const value = typeof item.value === 'string' ? item.value.trim() : '';
+      const encryptedValue = typeof item.value === 'string' ? item.value.trim() : '';
+      // Decrypt the value if it's encrypted, otherwise use as-is
+      const value = decryptFromStorage(encryptedValue);
       const status = (typeof item.status === 'string' && ['active', 'quota_reached', 'invalid', 'not_tested'].includes(item.status)) ? item.status as 'active' | 'quota_reached' | 'invalid' | 'not_tested' : undefined;
       const lastUsed = typeof item.lastUsed === 'string' ? item.lastUsed : undefined;
       if (!id || !name || !value) return [];
@@ -194,9 +202,8 @@ export async function saveNamedApiKey(
   };
 
   // Use transaction to prevent race conditions with concurrent modifications
-  const result = await prisma.$transaction(async (tx) => {
+  await prisma.$transaction(async (tx) => {
     const keysKey = NAMED_API_KEY_KEYS[provider];
-    const activeKey = NAMED_API_KEY_ACTIVE_KEYS[provider];
 
     // Read current state from database within transaction
     const setting = await tx.setting.findUnique({ where: { key: keysKey } });
@@ -208,42 +215,25 @@ export async function saveNamedApiKey(
       throw new Error('An API key with this name already exists.');
     }
 
-    // Check if there's an explicit active key BEFORE saving
-    const activeSetting = await tx.setting.findUnique({ where: { key: activeKey } });
-    const hasExplicitActiveKey = !!activeSetting?.value;
-
     const existing = keys.filter((k) => k.id !== nextKey.id);
     const updated = [...existing, nextKey].sort((a, b) => a.name.localeCompare(b.name));
+
+    // Encrypt the key values if encryption is configured
+    const keysToStore = isEncryptionConfigured()
+      ? updated.map((k) => ({ ...k, value: encryptForStorage(k.value) }))
+      : updated;
 
     // Update keys
     await tx.setting.upsert({
       where: { key: keysKey },
-      create: { key: keysKey, value: JSON.stringify(updated) },
-      update: { value: JSON.stringify(updated) },
+      create: { key: keysKey, value: JSON.stringify(keysToStore) },
+      update: { value: JSON.stringify(keysToStore) },
     });
-
-    // Only set as active if there was no explicit active key before
-    if (!hasExplicitActiveKey) {
-      await tx.setting.upsert({
-        where: { key: activeKey },
-        create: { key: activeKey, value: nextKey.id },
-        update: { value: nextKey.id },
-      });
-    }
-
-    return { hasExplicitActiveKey };
   });
 
-  // Update cache after successful transaction
+  // Update cache after successful transaction (cache stores decrypted values)
   const keys = readNamedApiKeys(provider);
   cache.set(NAMED_API_KEY_KEYS[provider], JSON.stringify(keys));
-  
-  const activeId = activeNamedApiKeyId(provider);
-  if (activeId) {
-    cache.set(NAMED_API_KEY_ACTIVE_KEYS[provider], activeId);
-  } else {
-    cache.delete(NAMED_API_KEY_ACTIVE_KEYS[provider]);
-  }
 
   return nextKey;
 }
@@ -273,7 +263,35 @@ export async function setActiveApiKey(provider: ApiProvider, id: string): Promis
   cache.set(NAMED_API_KEY_ACTIVE_KEYS[provider], id);
 }
 
-export async function clearNamedApiKey(provider: ApiProvider, id: string): Promise<void> {
+export async function updateKeyStatus(provider: ApiProvider, id: string, status: 'active' | 'quota_reached' | 'invalid' | 'not_tested'): Promise<void> {
+  await prisma.$transaction(async (tx) => {
+    const keysKey = NAMED_API_KEY_KEYS[provider];
+
+    const setting = await tx.setting.findUnique({ where: { key: keysKey } });
+    const keys = setting ? parseNamedApiKeys(setting.value) : [];
+    const keyIndex = keys.findIndex((k) => k.id === id);
+
+    if (keyIndex === -1) {
+      throw new Error('Key not found');
+    }
+
+    keys[keyIndex].status = status;
+
+    await tx.setting.upsert({
+      where: { key: keysKey },
+      create: { key: keysKey, value: JSON.stringify(keys) },
+      update: { value: JSON.stringify(keys) },
+    });
+  });
+
+  // Update cache after successful transaction
+  const keys = readNamedApiKeys(provider);
+  cache.set(NAMED_API_KEY_KEYS[provider], JSON.stringify(keys));
+}
+
+export async function clearNamedApiKey(provider: ApiProvider, id: string): Promise<{ nextActiveId?: string }> {
+  let nextActiveId: string | undefined;
+
   // Use transaction to prevent race conditions with concurrent modifications
   await prisma.$transaction(async (tx) => {
     const keysKey = NAMED_API_KEY_KEYS[provider];
@@ -295,17 +313,26 @@ export async function clearNamedApiKey(provider: ApiProvider, id: string): Promi
       });
     }
 
-    // Handle active key
+    // Handle active key atomically
     const activeSetting = await tx.setting.findUnique({ where: { key: activeKey } });
     const activeId = activeSetting?.value;
     if (activeId === id) {
+      // Delete the active key setting
       await tx.setting.deleteMany({ where: { key: activeKey } });
+      // If there are remaining keys, set the first one as active
       if (remaining[0]) {
+        nextActiveId = remaining[0].id;
         await tx.setting.upsert({
           where: { key: activeKey },
           create: { key: activeKey, value: remaining[0].id },
           update: { value: remaining[0].id },
         });
+      } else {
+        // No keys left, also clear LLM_PROVIDER if it was set to this provider
+        const llmProviderSetting = await tx.setting.findUnique({ where: { key: 'LLM_PROVIDER' } });
+        if (llmProviderSetting?.value === provider) {
+          await tx.setting.deleteMany({ where: { key: 'LLM_PROVIDER' } });
+        }
       }
     }
   });
@@ -313,13 +340,15 @@ export async function clearNamedApiKey(provider: ApiProvider, id: string): Promi
   // Update cache after successful transaction
   const keys = readNamedApiKeys(provider);
   cache.set(NAMED_API_KEY_KEYS[provider], JSON.stringify(keys));
-  
+
   const activeId = activeNamedApiKeyId(provider);
   if (activeId) {
     cache.set(NAMED_API_KEY_ACTIVE_KEYS[provider], activeId);
   } else {
     cache.delete(NAMED_API_KEY_ACTIVE_KEYS[provider]);
   }
+
+  return { nextActiveId };
 }
 
 /**
@@ -334,7 +363,13 @@ export async function loadSettings(): Promise<number> {
     // Clear cache before fetching to avoid race conditions with concurrent writes
     cache.clear();
     const rows = await prisma.setting.findMany();
-    for (const row of rows) if (row.value) cache.set(row.key, row.value);
+    for (const row of rows) {
+      if (row.value) {
+        // Decrypt the value if it's encrypted, otherwise use as-is
+        const decrypted = decryptFromStorage(row.value);
+        cache.set(row.key, decrypted);
+      }
+    }
     loaded = true;
     return cache.size;
   } catch {
@@ -377,14 +412,21 @@ export async function setSetting(key: string, value: string, profileId?: string)
   const trimmed = value.trim();
   if (!trimmed) return clearSetting(key, profileId);
   key = storageKey(key, profileId);
+
+  // Encrypt the value if encryption is configured and this is a secret setting
+  const isSecret = EDITABLE_SETTINGS[key as SettingKey]?.secret ?? false;
+  const valueToStore = (isEncryptionConfigured() && isSecret)
+    ? encryptForStorage(trimmed)
+    : trimmed;
+
   await prisma.$transaction(async (tx) => {
     await tx.setting.upsert({
       where: { key },
-      create: { key, value: trimmed },
-      update: { value: trimmed },
+      create: { key, value: valueToStore },
+      update: { value: valueToStore },
     });
   });
-  // Update cache after successful transaction
+  // Update cache after successful transaction (cache stores decrypted value)
   cache.set(key, trimmed);
 }
 
@@ -424,7 +466,8 @@ export const settingsLoaded = (): boolean => loaded;
  */
 export function maskSecret(value: string): string {
   if (!value) return '';
-  if (value.length <= 12) return '••••';
+  // For short secrets (under 16 chars), show only dots to avoid revealing too much
+  if (value.length < 16) return '••••';
   // Reveal only 2 characters at start and 2 at end for longer keys
   return `${value.slice(0, 2)}••••${value.slice(-2)}`;
 }

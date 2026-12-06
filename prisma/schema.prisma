@@ -1,14 +1,3 @@
-// Job Applier — data model
-//
-// Design notes that matter:
-//  * AnswerBank is the long-term memory. Every question a human answers is
-//    stored here and reused forever. It is keyed two ways: by a canonical
-//    key (when a deterministic rule recognised the question) and by the raw
-//    normalised label + embedding (for everything else).
-//  * PendingQuestion is what makes a run *block*. A run cannot submit while
-//    one is open. That is the whole "pop up and ask" mechanism.
-//  * ApplicationEvent is an append-only audit log; the UI replays it.
-
 generator client {
   provider = "prisma-client-js"
   output   = "../generated/prisma"
@@ -27,16 +16,15 @@ datasource db {
 /// anchor, so signing in never touches the dossier and a future "two resumes,
 /// one login" needs no rework of the tables that matter.
 model User {
-  id           String    @id @default(cuid())
-  email        String    @unique
+  id             String          @id @default(cuid())
+  email          String          @unique
   /// scrypt, as "scrypt$N$r$p$salt$hash". Never the password.
-  passwordHash String
-  createdAt    DateTime  @default(now())
-  lastLoginAt  DateTime?
-
+  passwordHash   String
+  createdAt      DateTime        @default(now())
+  lastLoginAt    DateTime?
+  passwordResets PasswordReset[]
   profile        Profile?
   sessions       Session[]
-  passwordResets PasswordReset[]
 
   @@map("users")
 }
@@ -51,10 +39,10 @@ model Session {
   /// The value in the cookie. Random, 32 bytes, base64url.
   token     String   @unique
   userId    String
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   expiresAt DateTime
   createdAt DateTime @default(now())
   userAgent String?
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
   @@map("sessions")
@@ -69,95 +57,69 @@ model PasswordReset {
   /// SHA-256 hash of the random token sent to the user's email.
   tokenHash String    @unique
   userId    String
-  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   expiresAt DateTime
   createdAt DateTime  @default(now())
   /// Set when the token is successfully used, to prevent reuse.
   usedAt    DateTime?
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
   @@index([tokenHash])
   @@map("password_resets")
 }
 
-// ---------------------------------------------------------------------------
-// Enums
-// ---------------------------------------------------------------------------
-
-enum WorkMode {
-  ON_SITE
-  HYBRID
-  REMOTE
-}
-
 model Profile {
-  automationSchedule AutomationSchedule?
-  automationRuns AutomationRun[]
-  id          String  @id @default(cuid())
+  id                       String                   @id @default(cuid())
+  email                    String                   @unique
+  fullName                 String
+  firstName                String
+  lastName                 String
+  phone                    String?
+  city                     String?
+  region                   String?
+  country                  String?
+  countryCode              String?
+  linkedin                 String?
+  github                   String?
+  website                  String?
+  portfolio                String?
+  summary                  String?
+  resumeText               String?
+  createdAt                DateTime                 @default(now())
+  updatedAt                DateTime                 @updatedAt
   /// Null only for the single profile that predates sign-in; the adopt script
   /// attaches it to a user on first run.
-  userId      String? @unique
-  user        User?   @relation(fields: [userId], references: [id], onDelete: Cascade)
-  email       String  @unique
-  fullName    String
-  firstName   String
-  lastName    String
-  phone       String?
-  // Structured location so adapters can fill city/state/country separately.
-  city        String?
-  region      String?
-  country     String?
-  countryCode String? // ISO-2, for phone/country comboboxes
-  citizenship String? // Citizenship country for visa sponsorship determination
-  currentCTC  String? // Current salary/CTC
-  expectedCTC String? // Expected salary/CTC
-  yearsOfExperience Float? // Total years of work experience
-  // Work mode preferences (nullable = any)
-  preferredWorkMode WorkMode?
-  // Location preferences (nullable = any location)
-  preferredLocation String? // City, region, or "remote"
-  // Whether willing to relocate
-  willingToRelocate Boolean @default(false)
-  discoveryCountry String?
-  discoveryOpenToIndia Boolean @default(true)
-  matchDigests MatchDigest[]
-  postingExposures PostingExposure[]
-  linkedin    String?
-  github      String?
-  website     String?
-  portfolio   String?
-
-  // Free-form narrative used to ground cover letters and answer inference.
-  summary    String? @db.Text
-  // Full plain-text of the resume. Extracted once at upload; the LLM reads
-  // this, never the raw PDF bytes.
-  resumeText String? @db.Text
-
-  // Extracted keywords from resume for job matching and search
-  resumeKeywords Json? // Array of {keyword, weight, category}
-
-  // Extracted experience and education from resume for form autofill
-  extractedExperience Json? // Array of {company, title, location, startDate, endDate, isCurrent, description}
-  extractedEducation Json? // Array of {institution, degree, field, location, startDate, endDate, gpa, honors}
-
-  // LinkedIn connection state
+  userId                   String?                  @unique
+  citizenship              String?
+  expectedCTC              String?
+  currentCTC               String?
   linkedinConnectionStatus LinkedInConnectionStatus @default(NOT_CONNECTED)
-
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-
-  facts         ProfileFact[]
-  resumes       ResumeFile[]
-  answers       Answer[]
-  applications  Application[]
-  linkedinSyncs LinkedInSync[]
-  conversations LinkedInConversation[]
-  outreachItems OutreachItem[]
-  companyExclusions CompanyExclusion[]
-  applicationBudgets ApplicationBudget[]
-  validationResults ValidationResult[]
-  autoApplyDecisions AutoApplyDecision[]
-  interviewPrepBanks InterviewPrepBank[]
+  resumeKeywords           Json?
+  discoveryCountry         String?
+  discoveryOpenToIndia     Boolean                  @default(true)
+  extractedEducation       Json?
+  extractedExperience      Json?
+  preferredLocation        String?
+  preferredWorkMode        WorkMode?
+  willingToRelocate        Boolean                  @default(false)
+  yearsOfExperience        Float?
+  automationRuns           AutomationRun[]
+  automationSchedule       AutomationSchedule?
+  answers                  Answer[]
+  applicationBudgets       ApplicationBudget[]
+  applications             Application[]
+  autoApplyDecisions       AutoApplyDecision[]
+  companyExclusions        CompanyExclusion[]
+  interviewPrepBanks       InterviewPrepBank[]
+  conversations            LinkedInConversation[]
+  linkedinSyncs            LinkedInSync[]
+  matchDigests             MatchDigest[]
+  outreachItems            OutreachItem[]
+  postingExposures         PostingExposure[]
+  facts                    ProfileFact[]
+  user                     User?                    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  resumes                  ResumeFile[]
+  validationResults        ValidationResult[]
 
   @@map("profiles")
 }
@@ -165,19 +127,1277 @@ model Profile {
 /// Atomic, checkable facts about the candidate. The LLM may only answer a
 /// form question if the answer is derivable from these + resumeText.
 model ProfileFact {
-  id        String  @id @default(cuid())
+  id        String   @id @default(cuid())
   profileId String
-  profile   Profile @relation(fields: [profileId], references: [id], onDelete: Cascade)
-
-  key       String // e.g. "work_authorization.us"
-  label     String // human-readable question this fact answers
-  value     String   @db.Text
+  key       String
+  label     String
+  value     String
   kind      FactKind @default(TEXT)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+  profile   Profile  @relation(fields: [profileId], references: [id], onDelete: Cascade)
 
   @@unique([profileId, key])
   @@map("profile_facts")
+}
+
+model ResumeFile {
+  id              String           @id @default(cuid())
+  profileId       String
+  label           String
+  filename        String
+  mimeType        String
+  path            String
+  bytes           Int
+  isDefault       Boolean          @default(false)
+  text            String?
+  createdAt       DateTime         @default(now())
+  profile         Profile          @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  tailoredResumes TailoredResume[] @relation("TailoredResumeBase")
+
+  @@map("resume_files")
+}
+
+/// The persistent answer bank — the thing that makes application #2 faster
+/// than application #1.
+model Answer {
+  id              String       @id @default(cuid())
+  profileId       String
+  /// Canonical key when a rule matched (e.g. "visa.sponsorship_required"),
+  /// otherwise null and matching falls back to label similarity.
+  canonicalKey    String?
+  /// Normalised question text, used for exact-hash and fuzzy matching.
+  normalizedLabel String
+  /// The exact label as it appeared, for display.
+  rawLabel        String
+  /// Sparse lexical vector for similarity search, stored as {term: weight}.
+  vector          Json
+  /// The answer itself. `value` is the canonical machine value; `displayValue`
+  /// is what gets typed/selected in a form.
+  value           Json
+  displayValue    String
+  fieldKind       FieldKind
+  /// Option set this answer was given against, if any. Reusing an answer
+  /// requires the new field's options to be compatible.
+  options         Json?
+  source          AnswerSource
+  confidence      Float        @default(1)
+  /// PER_COMPANY answers (essays like "why do you want to work here") are
+  /// never reused verbatim across companies.
+  scope           AnswerScope  @default(GLOBAL)
+  companyKey      String?
+  timesUsed       Int          @default(0)
+  lastUsedAt      DateTime?
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+  profile         Profile      @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@index([profileId, canonicalKey])
+  @@index([profileId, normalizedLabel])
+  @@map("answers")
+}
+
+model Job {
+  id                 String              @id @default(cuid())
+  url                String              @unique
+  ats                String
+  company            String
+  title              String
+  location           String?
+  descriptionText    String?
+  discoveredAt       DateTime            @default(now())
+  experienceMax      Float?
+  experienceMin      Float?
+  salaryMax          Int?
+  salaryMin          Int?
+  /// Extracted job metadata
+  workMode           WorkMode?
+  applications       Application[]
+  autoApplyDecisions AutoApplyDecision[]
+  llmUsage           LLMUsage[]          @relation("LLMUsageJob")
+  tailoredResumes    TailoredResume[]    @relation("TailoredResumeJob")
+  validationResults  ValidationResult[]
+
+  @@map("jobs")
+}
+
+model Application {
+  id                     String               @id @default(cuid())
+  profileId              String
+  jobId                  String
+  status                 AppStatus            @default(QUEUED)
+  /// Set when status = NEEDS_INPUT / BLOCKED so the UI can explain itself.
+  blockedReason          String?
+  /// Snapshot of every field we discovered plus what we filled. This is the
+  /// audit trail — you can prove exactly what was submitted on your behalf.
+  fieldPlan              Json?
+  coverLetter            String?
+  resumeFileId           String?
+  requiresReview         Boolean              @default(true)
+  submittedAt            DateTime?
+  confirmation           String?
+  attempts               Int                  @default(0)
+  createdAt              DateTime             @default(now())
+  updatedAt              DateTime             @updatedAt
+  /// Where this stands with the employer, as opposed to `status`, which is
+  /// where the automation got to. A run can be SUBMITTED and the outcome
+  /// REJECTED; they are different facts and conflating them loses both.
+  outcome                Outcome              @default(IN_PROGRESS)
+  outcomeAt              DateTime?
+  outcomeNote            String?
+  /// The tailored resume that actually went out, if one did.
+  tailoredResumeId       String?
+  /// Free-form notes: recruiter name, referral, salary discussed.
+  notes                  String?
+  /// Whether to write one at all. Off by default: most applications do not
+  /// need a cover letter, and generating one for every job spends a model
+  /// call and thirty seconds on something nobody reads. A form that *requires*
+  /// one still gets one - the run says so in its log.
+  writeCoverLetter       Boolean              @default(false)
+  deadLetterReason       String?
+  /// Whether this is in the dead-letter queue (permanently failed)
+  deadLettered           Boolean              @default(false)
+  /// Retry tracking
+  lastRetryAt            DateTime?
+  /// When to attempt next retry (exponential backoff)
+  nextRetryAt            DateTime?
+  retryCount             Int                  @default(0)
+  /// Whether this was a dry-run (simulated without actual submission)
+  dryRun                 Boolean              @default(false)
+  /// Submit may have reached the employer; only reconciliation can permit a retry.
+  reconciliationRequired Boolean              @default(false)
+  automationRunId        String?
+  browserSessionId       String?
+  executionOwner         String?
+  executionRequested     Boolean              @default(false)
+  tailorRequested        Boolean              @default(false)
+  prioritized            Boolean              @default(false)
+  commands               ApplicationCommand[]
+  events                 ApplicationEvent[]
+  automationRun          AutomationRun?       @relation(fields: [automationRunId], references: [id])
+  job                    Job                  @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  profile                Profile              @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  tailoredResume         TailoredResume?      @relation("ApplicationTailoredResume", fields: [tailoredResumeId], references: [id])
+  artifacts              Artifact[]
+  autoApplyDecisions     AutoApplyDecision[]
+  deadLetterRecords      DeadLetterRecord[]
+  rounds                 InterviewRound[]
+  lessons                Lesson[]
+  llmUsage               LLMUsage[]
+  pending                PendingQuestion[]
+  validationResults      ValidationResult[]
+
+  @@unique([profileId, jobId])
+  @@index([status])
+  @@map("applications")
+}
+
+/// An open question the run is blocked on. Answering it writes to Answer.
+model PendingQuestion {
+  id                  String      @id @default(cuid())
+  applicationId       String
+  /// The run-scoped handle the runner addresses this control by.
+  fieldId             String
+  fieldSelector       String
+  rawLabel            String
+  helpText            String?
+  fieldKind           FieldKind
+  options             Json?
+  required            Boolean     @default(true)
+  /// Why we are asking rather than answering: NO_MATCH | LOW_CONFIDENCE | POLICY
+  reason              String
+  /// The LLM's best guess, shown as a prefill the human can accept or correct.
+  suggestion          Json?
+  suggestionRationale String?
+  answeredAt          DateTime?
+  answerValue         Json?
+  /// Whether the human wants this remembered for future applications.
+  remember            Boolean     @default(true)
+  createdAt           DateTime    @default(now())
+  application         Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+
+  @@index([applicationId, answeredAt])
+  @@map("pending_questions")
+}
+
+model ApplicationEvent {
+  id            String      @id @default(cuid())
+  applicationId String
+  type          String
+  message       String
+  data          Json?
+  createdAt     DateTime    @default(now())
+  application   Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+
+  @@index([applicationId, createdAt])
+  @@map("application_events")
+}
+
+model Artifact {
+  id            String      @id @default(cuid())
+  applicationId String
+  kind          String
+  label         String
+  path          String
+  createdAt     DateTime    @default(now())
+  application   Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+
+  @@index([applicationId, createdAt])
+  @@map("artifacts")
+}
+
+/// A company whose board we watch. Most of these have a public, unauthenticated
+/// postings API - the boards publish them so aggregators can read them - which
+/// is far kinder and far more reliable than scraping the rendered page.
+model Company {
+  id                String                   @id @default(cuid())
+  name              String
+  /// greenhouse | lever | ashby | workable | careers-page
+  source            String
+  /// Board slug for API sources, or the careers-page URL for crawling.
+  handle            String
+  enabled           Boolean                  @default(true)
+  lastCrawledAt     DateTime?
+  lastCrawlNote     String?
+  createdAt         DateTime                 @default(now())
+  careersUrl        String?
+  countries         String[]                 @default([])
+  discoveryMethod   String?
+  discoveryNote     String?
+  discoveryUrl      String?
+  /// Company-level evidence never establishes sponsorship for a particular role.
+  evidence          Json?
+  lastDiscoveryAt   DateTime?
+  legalEntities     String[]                 @default([])
+  officialDomain    String?
+  verificationUrl   String?
+  verifiedAt        DateTime?
+  postings          CatalogPosting[]
+  applicationLimits CompanyApplicationLimit?
+  leads             JobLead[]
+  snapshots         SourceSnapshot[]
+
+  @@unique([source, handle])
+  @@map("companies")
+}
+
+/// Company-specific application limits.
+///
+/// Limits the number of applications a profile can submit to a company within a time window.
+/// These are global limits that apply to all profiles equally.
+model CompanyApplicationLimit {
+  id              String   @id @default(cuid())
+  companyId       String   @unique
+  /// Maximum number of applications allowed (null = no limit)
+  maxApplications Int?
+  /// Time window in days (e.g., 180 for "5 times in 180 days")
+  windowDays      Int      @default(180)
+  /// When this limit was last updated
+  updatedAt       DateTime @updatedAt
+  /// When this limit was created
+  createdAt       DateTime @default(now())
+  company         Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@index([companyId])
+  @@map("company_application_limits")
+}
+
+/// A discovered posting, before you have decided anything about it.
+model JobLead {
+  id              String          @id @default(cuid())
+  profileId       String
+  companyId       String?
+  url             String
+  ats             String
+  title           String
+  companyName     String
+  location        String?
+  remote          Boolean         @default(false)
+  descriptionText String?
+  postedAt        DateTime?
+  /// 0-100. Lexical prior blended with the model's read of the description.
+  score           Float           @default(0)
+  /// Short human-readable reasons behind the score, good and bad.
+  scoreReasons    Json?
+  scoredAt        DateTime?
+  /// True once a model has looked at it; false means lexical score only.
+  deepScored      Boolean         @default(false)
+  status          LeadStatus      @default(NEW)
+  /// Free-text reason the candidate gave when rejecting. Optional by design -
+  /// a forced reason produces noise, and noise trains the scorer badly.
+  rejectReason    String?
+  /// Coarse bucket the reason maps to, used as a training signal.
+  rejectCategory  String?
+  decidedAt       DateTime?
+  /// Set once this lead turns into a real application.
+  applicationId   String?
+  discoveredAt    DateTime        @default(now())
+  /// When the job posting expires/closes (estimated or actual)
+  expiresAt       DateTime?
+  /// Version for optimistic concurrency control when claiming leads
+  version         Int             @default(0)
+  postingId       String?
+  digestItems     DigestItem[]
+  company         Company?        @relation(fields: [companyId], references: [id])
+  posting         CatalogPosting? @relation(fields: [postingId], references: [id])
+
+  @@unique([profileId, url])
+  @@unique([profileId, postingId])
+  @@index([profileId, status, score])
+  @@index([profileId, status, expiresAt])
+  @@map("job_leads")
+}
+
+/// Shared employer data. User decisions belong to JobLead, never this record.
+model CatalogPosting {
+  id                 String            @id @default(cuid())
+  companyId          String
+  sourcePostingId    String
+  url                String
+  applyUrl           String
+  title              String
+  location           String?
+  workMode           String
+  descriptionText    String
+  postedAt           DateTime?
+  sourceUpdatedAt    DateTime?
+  lastPublishedAt    DateTime?
+  firstSeenAt        DateTime          @default(now())
+  lastSeenAt         DateTime
+  lastVerifiedOpenAt DateTime?
+  availability       String            @default("unknown")
+  closedAt           DateTime?
+  needsVerification  Boolean           @default(false)
+  contentHash        String
+  evidence           Json
+  compensation       Json?
+  company            Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  digestItems        DigestItem[]
+  leads              JobLead[]
+  exposures          PostingExposure[]
+
+  @@unique([companyId, sourcePostingId])
+  @@index([availability, lastSeenAt])
+  @@map("catalog_postings")
+}
+
+/// Full feeds use scopeKey=all; bounded sources include normalized query/country.
+model SourceSnapshot {
+  id           String    @id @default(cuid())
+  companyId    String
+  scopeKey     String
+  scope        Json
+  postingIds   String[]  @default([])
+  fetchedCount Int       @default(0)
+  keptCount    Int       @default(0)
+  complete     Boolean   @default(false)
+  fetchedAt    DateTime?
+  attemptedAt  DateTime?
+  lastError    String?
+  warnings     String[]  @default([])
+  leaseToken   String?
+  leaseUntil   DateTime?
+  company      Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@unique([companyId, scopeKey])
+  @@map("source_snapshots")
+}
+
+model PostingExposure {
+  id          String         @id @default(cuid())
+  profileId   String
+  postingId   String
+  firstSeenAt DateTime       @default(now())
+  posting     CatalogPosting @relation(fields: [postingId], references: [id], onDelete: Cascade)
+  profile     Profile        @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@unique([profileId, postingId])
+  @@map("posting_exposures")
+}
+
+/// An in-app delivery, committed atomically with its items. One per UTC day.
+model MatchDigest {
+  id                String       @id @default(cuid())
+  profileId         String
+  day               String
+  createdAt         DateTime     @default(now())
+  checked           Int          @default(0)
+  open              Int          @default(0)
+  closed            Int          @default(0)
+  unknown           Int          @default(0)
+  repeatsSuppressed Int          @default(0)
+  items             DigestItem[]
+  profile           Profile      @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@unique([profileId, day])
+  @@map("match_digests")
+}
+
+model DigestItem {
+  id         String         @id @default(cuid())
+  digestId   String
+  profileId  String
+  postingId  String
+  leadId     String?
+  reason     String
+  verifiedAt DateTime
+  digest     MatchDigest    @relation(fields: [digestId], references: [id], onDelete: Cascade)
+  lead       JobLead?       @relation(fields: [leadId], references: [id])
+  posting    CatalogPosting @relation(fields: [postingId], references: [id], onDelete: Cascade)
+
+  @@unique([profileId, postingId])
+  @@map("digest_items")
+}
+
+/// What the candidate's accept/reject history has taught us.
+///
+/// Kept as explicit, inspectable rows rather than opaque weights: you can read
+/// why a job was ranked down, and delete a signal that has gone stale.
+model PreferenceSignal {
+  id        String   @id @default(cuid())
+  profileId String
+  /// A term, phrase or attribute, e.g. "on-site", "series a", "php".
+  term      String
+  /// Positive = the candidate leans toward this, negative = away from it.
+  weight    Float
+  /// LEXICAL (derived from decisions) or STATED (the candidate said so).
+  origin    String   @default("LEXICAL")
+  /// How many decisions contributed.
+  evidence  Int      @default(1)
+  updatedAt DateTime @updatedAt
+
+  @@unique([profileId, term])
+  @@index([profileId, weight])
+  @@map("preference_signals")
+}
+
+/// A resume rewritten for one specific job.
+///
+/// The only interesting field is `insertions`: every keyword this version adds
+/// that the base resume did not contain, together with the evidence that let
+/// us add it. Nothing lands in a tailored resume without a line in there.
+model TailoredResume {
+  id           String        @id @default(cuid())
+  profileId    String
+  jobId        String?
+  baseResumeId String
+  label        String
+  text         String
+  /// Paths to the generated files, relative to the storage dir.
+  txtPath      String?
+  docxPath     String?
+  /// [{ keyword, evidence, sourceField }]
+  insertions   Json
+  /// Keywords the job wants that could NOT be grounded, and so were left out.
+  /// Surfaced to the candidate as honest gaps, never written into the resume.
+  unsupported  Json
+  /// [{ keyword, where }] - already present before tailoring.
+  covered      Json
+  /// 0-100 estimate of keyword coverage against the job description.
+  coverage     Float         @default(0)
+  createdAt    DateTime      @default(now())
+  applications Application[] @relation("ApplicationTailoredResume")
+  baseResume   ResumeFile    @relation("TailoredResumeBase", fields: [baseResumeId], references: [id], onDelete: Cascade)
+  job          Job?          @relation("TailoredResumeJob", fields: [jobId], references: [id])
+
+  @@index([profileId, createdAt])
+  @@map("tailored_resumes")
+}
+
+model InterviewRound {
+  id            String               @id @default(cuid())
+  applicationId String
+  name          String
+  sequence      Int                  @default(0)
+  scheduledAt   DateTime?
+  completedAt   DateTime?
+  /// SCHEDULED | PASSED | FAILED | CANCELLED | PENDING_RESULT
+  status        String               @default("SCHEDULED")
+  interviewers  String?
+  format        String?
+  notes         String?
+  createdAt     DateTime             @default(now())
+  updatedAt     DateTime             @updatedAt
+  questions     InterviewQuestion[]
+  prepBanks     InterviewRoundPrep[]
+  application   Application          @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  lessons       Lesson[]
+  todos         PrepToDo[]
+
+  @@index([applicationId, sequence])
+  @@map("interview_rounds")
+}
+
+/// A question you were actually asked. Worth recording twice over: it tells you
+/// what this company probes for, and the good answers become reusable material.
+model InterviewQuestion {
+  id         String         @id @default(cuid())
+  roundId    String
+  question   String
+  myAnswer   String?
+  /// How it went, in your own judgement: GOOD | OK | POOR
+  selfRating String?
+  category   String?
+  createdAt  DateTime       @default(now())
+  round      InterviewRound @relation(fields: [roundId], references: [id], onDelete: Cascade)
+
+  @@index([roundId])
+  @@map("interview_questions")
+}
+
+/// "What I think I got wrong." The most useful table in here after six months.
+model Lesson {
+  id            String          @id @default(cuid())
+  applicationId String
+  roundId       String?
+  text          String
+  category      String?
+  createdAt     DateTime        @default(now())
+  application   Application     @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  round         InterviewRound? @relation(fields: [roundId], references: [id])
+
+  @@index([applicationId])
+  @@map("lessons")
+}
+
+/// Global interview preparation banks keyed by company, role, and round type.
+///
+/// These are shareable question banks that can be reused across applications.
+/// Users can opt-in to share their prep banks with the community.
+model InterviewPrepBank {
+  id          String               @id @default(cuid())
+  profileId   String?
+  /// Normalized company name (for matching)
+  companyKey  String
+  /// Original company name as provided
+  companyName String
+  /// Role type (e.g., "Backend", "Frontend", "Full Stack", "Data Engineer")
+  role        String
+  /// Round type (e.g., "DSA", "System Design", "Behavioral", "Technical", "Take-home")
+  roundType   String
+  /// Description of what this prep bank covers
+  description String?
+  /// Study resources (links, docs, etc.)
+  resources   Json?
+  /// Whether this prep bank is shared with the community
+  isPublic    Boolean              @default(false)
+  /// Usage statistics
+  timesUsed   Int                  @default(0)
+  createdAt   DateTime             @default(now())
+  updatedAt   DateTime             @updatedAt
+  profile     Profile?             @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  roundPreps  InterviewRoundPrep[]
+  questions   PrepQuestion[]
+
+  @@unique([profileId, companyKey, role, roundType])
+  @@index([companyKey, role, roundType])
+  @@index([isPublic])
+  @@map("interview_prep_banks")
+}
+
+/// Questions/topics to study for a specific interview round.
+///
+/// These can be global (in a shared prep bank) or per-application (overridden).
+model PrepQuestion {
+  id          String            @id @default(cuid())
+  bankId      String
+  /// The question or topic (e.g., "Binary Search Trees", "Two Pointers")
+  question    String
+  /// Category (e.g., "Arrays", "Trees", "DP", "System Design")
+  category    String?
+  /// Difficulty level (Easy, Medium, Hard)
+  difficulty  String?
+  /// Practice link (LeetCode, etc.)
+  practiceUrl String?
+  /// Notes about this question (patterns, edge cases, etc.)
+  notes       String?
+  /// Whether this question has been mastered
+  mastered    Boolean           @default(false)
+  /// Order in the list
+  sequence    Int               @default(0)
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+  bank        InterviewPrepBank @relation(fields: [bankId], references: [id], onDelete: Cascade)
+
+  @@index([bankId])
+  @@map("prep_questions")
+}
+
+/// Links an interview round to a prep bank.
+///
+/// Allows per-application overrides of global prep banks.
+model InterviewRoundPrep {
+  id         String            @id @default(cuid())
+  roundId    String
+  bankId     String
+  /// Whether this overrides the global prep bank
+  isOverride Boolean           @default(false)
+  createdAt  DateTime          @default(now())
+  bank       InterviewPrepBank @relation(fields: [bankId], references: [id], onDelete: Cascade)
+  round      InterviewRound    @relation(fields: [roundId], references: [id], onDelete: Cascade)
+
+  @@unique([roundId, bankId])
+  @@index([roundId])
+  @@map("interview_round_preps")
+}
+
+/// Study to-dos for an interview round.
+///
+/// Action items that need to be completed before the interview.
+model PrepToDo {
+  id        String         @id @default(cuid())
+  roundId   String
+  /// The task description (e.g., "Practice 10 tree problems", "Read system design guide")
+  task      String
+  /// Priority (low, medium, high)
+  priority  String         @default("medium")
+  /// Due date for this task
+  dueAt     DateTime?
+  /// Whether the task is completed
+  completed Boolean        @default(false)
+  /// Order in the list
+  sequence  Int            @default(0)
+  createdAt DateTime       @default(now())
+  updatedAt DateTime       @updatedAt
+  round     InterviewRound @relation(fields: [roundId], references: [id], onDelete: Cascade)
+
+  @@index([roundId])
+  @@map("prep_todos")
+}
+
+/// Settings you can change from the UI instead of editing .env and restarting.
+///
+/// API keys live here so the app is usable without a text editor. That is the
+/// same trust level as .env - plaintext, readable by anyone who can read the
+/// database - and no worse, but no better either. The values are never sent
+/// back to the browser once saved; the UI only ever sees a masked preview.
+model Setting {
+  key       String   @id
+  value     String
+  updatedAt DateTime @updatedAt
+
+  @@map("settings")
+}
+
+/// Transactional outbox for reliable event delivery.
+///
+/// Events are written here in the same transaction as the state change that
+/// produced them, then a background worker reads and delivers them. This
+/// guarantees that no event is lost if the process crashes between the state
+/// change and the event delivery.
+model OutboxEvent {
+  id               String    @id @default(cuid())
+  /// The event type (e.g., 'application.queued', 'application.submitted')
+  eventType        String
+  /// Event payload as JSON
+  payload          Json
+  /// Which entity this event is about (for idempotency)
+  entityId         String
+  /// Entity type (e.g., 'application', 'lead')
+  entityType       String
+  /// When this event was created
+  createdAt        DateTime  @default(now())
+  /// When this event was successfully delivered
+  deliveredAt      DateTime?
+  /// Number of delivery attempts
+  attempts         Int       @default(0)
+  /// Error message from last failed delivery attempt
+  lastError        String?
+  /// Reason for dead-lettering
+  deadLetterReason String?
+  /// Whether this event is in the dead-letter queue (permanently failed)
+  deadLettered     Boolean   @default(false)
+  /// When to attempt next retry (exponential backoff)
+  nextRetryAt      DateTime?
+
+  @@index([deliveredAt, createdAt])
+  @@index([entityId, entityType])
+  @@index([nextRetryAt])
+  @@index([deadLettered])
+  @@map("outbox_events")
+}
+
+/// Company exclusion list per profile.
+///
+/// Companies that the user has opted out of applying to automatically.
+model CompanyExclusion {
+  id          String   @id @default(cuid())
+  profileId   String
+  /// Normalized company name (lowercased, punctuation stripped)
+  companyKey  String
+  /// Original company name as it appeared
+  companyName String
+  /// Reason for exclusion
+  reason      String?
+  createdAt   DateTime @default(now())
+  profile     Profile  @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@unique([profileId, companyKey])
+  @@index([profileId, companyKey])
+  @@map("company_exclusions")
+}
+
+/// Someone at a company worth talking to alongside the application.
+///
+/// Scoped to a profile rather than global, because "who I found while looking
+/// for work" is part of one person's search and not a shared directory. The
+/// unique key is the profile URL, which is the only stable identifier
+/// LinkedIn exposes without an API - names collide and headlines change
+/// weekly.
+model Contact {
+  id                   String                 @id @default(cuid())
+  profileId            String
+  fullName             String
+  headline             String?
+  companyName          String
+  /// Lowercased, punctuation-stripped company name, so "Mercury," and
+  /// "mercury" are one company when grouping messages.
+  companyKey           String
+  location             String?
+  /// Canonicalised to https://www.linkedin.com/in/<slug> - the search results
+  /// carry tracking query strings that would otherwise defeat the unique key.
+  profileUrl           String
+  role                 ContactRole
+  /// The words that produced the classification, so a wrong one is debuggable
+  /// from the UI instead of from the regex.
+  roleReason           String?
+  /// "1st" | "2nd" | "3rd+", as LinkedIn reports it. This decides whether the
+  /// approach is a connection request or a direct message, so it is recorded
+  /// rather than guessed at send time.
+  degree               String?
+  discoveredAt         DateTime               @default(now())
+  isConnection         Boolean                @default(false)
+  lastSyncedAt         DateTime?
+  /// When you decided this conversation is finished.
+  ///
+  /// Nothing infers this. A thread that has gone quiet is not the same as one
+  /// that ended - being ghosted by a recruiter looks identical in the message
+  /// history to a polite "we'll keep you in mind", and only you know which it
+  /// was. So it is set by an explicit action and never by a timer, which also
+  /// makes it reversible: reopening is just clearing the date.
+  conversationClosedAt DateTime?
+  conversations        LinkedInConversation[]
+  outreachItems        OutreachItem[]
+  messages             OutreachMessage[]
+
+  @@unique([profileId, profileUrl])
+  @@index([profileId, companyKey])
+  @@map("contacts")
+}
+
+/// One drafted approach, waiting for you.
+///
+/// Nothing in this table is ever sent by a background job. `status` leaves
+/// DRAFT only inside a request a human initiated, and the row keeps both what
+/// the model wrote (`draftBody`) and what was actually approved (`finalBody`)
+/// so the two can be compared after the fact. That separation is the audit
+/// trail for anything that went out under your name.
+model OutreachMessage {
+  id            String          @id @default(cuid())
+  profileId     String
+  contactId     String
+  /// The posting this is about. Denormalised on purpose: the lead can be
+  /// rejected, expire or be deleted, and a sent message still has to be able
+  /// to say what it was about.
+  leadId        String?
+  jobTitle      String
+  jobUrl        String
+  companyName   String
+  channel       OutreachChannel
+  /// What the model wrote. Never overwritten by an edit.
+  draftBody     String
+  /// What you approved. Null until you approve it.
+  finalBody     String?
+  /// The channel's hard cap, so the editor can enforce the same number the
+  /// send step will.
+  charLimit     Int
+  status        OutreachStatus  @default(DRAFT)
+  /// Why it is SKIPPED or FAILED. Null otherwise.
+  statusReason  String?
+  /// Whether approving this should also queue the job application. Per-message
+  /// rather than a global setting: reaching out about a role you are not ready
+  /// to apply to is a normal thing to want.
+  alsoApply     Boolean         @default(true)
+  applicationId String?
+  editedAt      DateTime?
+  approvedAt    DateTime?
+  sentAt        DateTime?
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
+  contact       Contact         @relation(fields: [contactId], references: [id], onDelete: Cascade)
+
+  @@unique([profileId, contactId, jobUrl])
+  @@index([profileId, status, createdAt])
+  @@map("outreach_messages")
+}
+
+model LinkedInSync {
+  id          String     @id @default(cuid())
+  profileId   String
+  syncType    SyncType
+  lastSyncAt  DateTime?
+  status      SyncStatus @default(PENDING)
+  error       String?
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+  heartbeatAt DateTime?
+  startedAt   DateTime?
+  profile     Profile    @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@unique([profileId, syncType])
+  @@map("linkedin_sync")
+}
+
+model LinkedInConversation {
+  id                     String            @id @default(cuid())
+  profileId              String
+  contactId              String
+  linkedinConversationId String
+  linkedinProfileUrl     String
+  lastMessageAt          DateTime?
+  lastSyncedAt           DateTime?
+  createdAt              DateTime          @default(now())
+  updatedAt              DateTime          @updatedAt
+  contact                Contact           @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  profile                Profile           @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  messages               LinkedInMessage[]
+  outreachItems          OutreachItem[]
+
+  @@unique([profileId, linkedinConversationId])
+  @@index([profileId, lastMessageAt])
+  @@index([contactId])
+  @@map("linkedin_conversations")
+}
+
+model LinkedInMessage {
+  id                String               @id @default(cuid())
+  conversationId    String
+  linkedinMessageId String
+  senderProfileUrl  String
+  isFromMe          Boolean
+  body              String
+  sentAt            DateTime
+  createdAt         DateTime             @default(now())
+  conversation      LinkedInConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@unique([conversationId, linkedinMessageId])
+  @@index([conversationId, sentAt])
+  @@map("linkedin_messages")
+}
+
+model OutreachItem {
+  id             String                @id @default(cuid())
+  profileId      String
+  contactId      String
+  type           OutreachType
+  leadId         String?
+  jobTitle       String?
+  jobUrl         String?               @default("")
+  companyName    String?
+  channel        OutreachChannel
+  draftBody      String
+  finalBody      String?
+  charLimit      Int
+  status         OutreachStatus        @default(DRAFT)
+  statusReason   String?
+  conversationId String?
+  lastMessages   Json?
+  editedAt       DateTime?
+  approvedAt     DateTime?
+  sentAt         DateTime?
+  createdAt      DateTime              @default(now())
+  updatedAt      DateTime              @updatedAt
+  contact        Contact               @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  conversation   LinkedInConversation? @relation(fields: [conversationId], references: [id])
+  profile        Profile               @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@unique([profileId, contactId, type, jobUrl])
+  @@index([profileId, status, type, createdAt])
+  @@index([contactId])
+  @@map("outreach_items")
+}
+
+/// Database-backed lease for distributed locks with expiration.
+///
+/// This table provides lease expiration and stale-lock recovery for distributed
+/// locks. Works in combination with PostgreSQL advisory locks for fast acquisition
+/// and reliable crash handling.
+model SchedulerLease {
+  id          String      @id @default(cuid())
+  /// Lease key (e.g., 'job-discovery' for the scheduler)
+  leaseKey    String      @unique
+  /// Instance identifier (hostname:pid) to track which instance holds the lease
+  instanceId  String
+  /// When the lease was acquired
+  acquiredAt  DateTime    @default(now())
+  /// When the lease expires (must be refreshed via heartbeat)
+  expiresAt   DateTime
+  /// Last heartbeat timestamp
+  heartbeatAt DateTime    @default(now())
+  /// Lease status
+  status      LeaseStatus @default(ACTIVE)
+
+  @@index([leaseKey, status])
+  @@index([expiresAt])
+  @@map("scheduler_leases")
+}
+
+/// Detailed failure attempt records for the dead-letter queue.
+///
+/// Each failed application gets one or more DLQ records documenting every
+/// failure attempt. This enables inspection, filtering, and manual retry
+/// with full attempt history.
+model DeadLetterRecord {
+  id              String      @id @default(cuid())
+  applicationId   String
+  /// When this failure occurred
+  failedAt        DateTime    @default(now())
+  /// Error type/category (e.g., 'NETWORK_ERROR', 'CAPTCHA', 'ATS_TIMEOUT')
+  errorType       String
+  /// Detailed error message
+  errorMessage    String
+  /// Stack trace if available
+  stackTrace      String?
+  /// Application status at time of failure
+  statusAtFailure AppStatus
+  /// Additional context about the failure (e.g., step in the process)
+  failureContext  Json?
+  /// Whether this record has been retried
+  retried         Boolean     @default(false)
+  /// When this record was retried
+  retriedAt       DateTime?
+  /// Result of retry (SUCCESS, FAILED, SKIPPED)
+  retryResult     String?
+  /// Error message from retry attempt
+  retryError      String?
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+  application     Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+
+  @@index([applicationId, failedAt])
+  @@index([errorType])
+  @@index([retried])
+  @@map("dead_letter_records")
+}
+
+/// Application budget tracking per profile.
+///
+/// Tracks application counts and limits over different time windows (daily, weekly, monthly).
+/// Prevents exceeding configured application limits.
+model ApplicationBudget {
+  id          String       @id @default(cuid())
+  profileId   String
+  /// Budget window: DAILY | WEEKLY | MONTHLY
+  window      BudgetWindow
+  /// The start of the current budget window
+  windowStart DateTime
+  /// The end of the current budget window
+  windowEnd   DateTime
+  /// Number of applications submitted in this window
+  count       Int          @default(0)
+  /// Configured limit for this window (null = no limit)
+  limit       Int?
+  /// When this budget record was last updated
+  updatedAt   DateTime     @updatedAt
+  profile     Profile      @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@unique([profileId, window, windowStart])
+  @@index([profileId, window, windowStart])
+  @@index([profileId, window, windowEnd])
+  @@map("application_budgets")
+}
+
+/// Validation results for job applications.
+///
+/// Records every validation check performed before an application is created or submitted.
+/// Provides a complete audit trail of why an application was allowed or blocked.
+model ValidationResult {
+  id            String             @id @default(cuid())
+  profileId     String
+  /// The job being validated (if applicable)
+  jobId         String?
+  /// The lead being validated (if applicable)
+  leadId        String?
+  /// The application being validated (if applicable)
+  applicationId String?
+  /// The validation category.
+  category      ValidationCategory
+  /// Whether this validation passed
+  passed        Boolean
+  /// The reason for the result
+  reason        String
+  /// Additional context (JSON)
+  context       Json?
+  /// When this validation was performed
+  createdAt     DateTime           @default(now())
+  application   Application?       @relation(fields: [applicationId], references: [id])
+  job           Job?               @relation(fields: [jobId], references: [id])
+  profile       Profile            @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@index([profileId, createdAt])
+  @@index([applicationId, category])
+  @@index([leadId, category])
+  @@index([createdAt])
+  @@map("validation_results")
+}
+
+/// Auto-apply decision audit log.
+///
+/// Records every automatic application decision made by the scheduler or auto-apply logic.
+/// Critical for understanding why jobs were auto-applied to or skipped.
+model AutoApplyDecision {
+  id            String       @id @default(cuid())
+  profileId     String
+  /// The lead that was considered for auto-apply
+  leadId        String?
+  /// The job being applied to
+  jobId         String?
+  /// The application that was created (if approved)
+  applicationId String?
+  /// Whether auto-apply was approved
+  approved      Boolean
+  /// The job score
+  score         Float?
+  /// The decision reason
+  reason        String
+  /// Any validation failures that blocked this
+  failures      Json?
+  /// Source of the auto-apply: SCHEDULER | BULK_APPLY | API
+  source        String       @default("SCHEDULER")
+  /// Whether this was a dry-run (simulated without actual application)
+  dryRun        Boolean      @default(false)
+  createdAt     DateTime     @default(now())
+  application   Application? @relation(fields: [applicationId], references: [id])
+  job           Job?         @relation(fields: [jobId], references: [id])
+  profile       Profile      @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@index([profileId, createdAt])
+  @@index([leadId])
+  @@index([applicationId])
+  @@index([approved, createdAt])
+  @@map("auto_apply_decisions")
+}
+
+/// LLM token usage and cost tracking.
+///
+/// Tracks all LLM API calls with token counts and estimated costs.
+/// Enables cost monitoring and budgeting for AI usage.
+model LLMUsage {
+  id            String       @id @default(cuid())
+  profileId     String?
+  /// The LLM provider: anthropic | gemini
+  provider      String
+  /// The model used
+  model         String
+  /// The operation that triggered the call: RESOLVE_FIELD | GENERATE_COVER_LETTER | SCORE_JOB | TAILOR_RESUME
+  operation     String
+  /// Associated application (if applicable)
+  applicationId String?
+  /// Associated job (if applicable)
+  jobId         String?
+  /// Associated lead (if applicable)
+  leadId        String?
+  /// Token counts
+  inputTokens   Int
+  outputTokens  Int
+  totalTokens   Int
+  /// Estimated cost in USD
+  estimatedCost Float
+  /// The request ID (for debugging)
+  requestId     String?
+  /// When this call was made
+  createdAt     DateTime     @default(now())
+  application   Application? @relation(fields: [applicationId], references: [id])
+  job           Job?         @relation("LLMUsageJob", fields: [jobId], references: [id])
+
+  @@index([profileId, createdAt])
+  @@index([applicationId])
+  @@index([provider, model])
+  @@index([createdAt])
+  @@map("llm_usage")
+}
+
+/// Global emergency kill switch.
+///
+/// When enabled, prevents all new applications from being created or started.
+/// Allows immediate halt of auto-apply operations in case of issues.
+model EmergencyKillSwitch {
+  id        String    @id @default(cuid())
+  /// Whether the kill switch is currently active
+  enabled   Boolean   @default(false)
+  /// Who enabled it (user ID or 'SYSTEM')
+  enabledBy String?
+  /// When it was enabled
+  enabledAt DateTime?
+  /// Reason for enabling
+  reason    String?
+  /// When it was last updated
+  updatedAt DateTime  @updatedAt
+
+  @@map("emergency_kill_switch")
+}
+
+/// Per-source health tracking for job discovery.
+///
+/// Tracks success/failure rates, error patterns, and circuit breaker state
+/// for each job discovery source (ATS boards, career sites, etc.).
+model SourceHealth {
+  id                  String       @id @default(cuid())
+  /// Source identifier (e.g., 'greenhouse', 'lever', 'workday', 'google')
+  sourceId            String       @unique
+  /// Circuit breaker state: CLOSED | OPEN | HALF_OPEN
+  circuitState        CircuitState @default(CLOSED)
+  /// When the circuit breaker opened (if OPEN)
+  openedAt            DateTime?
+  /// When to attempt recovery (if OPEN)
+  nextAttemptAt       DateTime?
+  /// Number of consecutive failures that triggered the circuit
+  failureCount        Int          @default(0)
+  /// Threshold of consecutive failures to open the circuit
+  failureThreshold    Int          @default(5)
+  /// Success count since last failure (for HALF_OPEN recovery)
+  successCount        Int          @default(0)
+  /// Success count threshold to close the circuit from HALF_OPEN
+  successThreshold    Int          @default(3)
+  /// Total requests made to this source
+  totalRequests       Int          @default(0)
+  /// Total successful requests
+  successfulRequests  Int          @default(0)
+  /// Total failed requests
+  failedRequests      Int          @default(0)
+  /// Total requests that hit rate limits (429)
+  rateLimitedRequests Int          @default(0)
+  /// Average response time in milliseconds
+  avgResponseTime     Float?
+  /// Response time samples (for calculating average)
+  responseTimeSamples Int          @default(0)
+  /// Last successful request timestamp
+  lastSuccessAt       DateTime?
+  /// Last failure timestamp
+  lastFailureAt       DateTime?
+  /// Last error message
+  lastError           String?
+  /// When this record was last updated
+  updatedAt           DateTime     @updatedAt
+  /// When this record was created
+  createdAt           DateTime     @default(now())
+
+  @@index([circuitState])
+  @@index([nextAttemptAt])
+  @@map("source_health")
+}
+
+/// Rate limit tracking using token bucket algorithm.
+///
+/// Tracks request quotas per source to respect API limits and prevent blocking.
+model RateLimitBucket {
+  id               String        @id @default(cuid())
+  /// Source identifier
+  sourceId         String
+  /// Rate limit type: REQUESTS_PER_MINUTE | REQUESTS_PER_HOUR | REQUESTS_PER_DAY
+  limitType        RateLimitType
+  /// Maximum tokens (the rate limit)
+  maxTokens        Int
+  /// Current token count
+  tokens           Int           @default(0)
+  /// When tokens were last refilled
+  lastRefillAt     DateTime      @default(now())
+  /// Token refill interval in milliseconds
+  refillIntervalMs Int
+  /// Timestamp of last request
+  lastRequestAt    DateTime?
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+
+  @@unique([sourceId, limitType])
+  @@index([sourceId])
+  @@map("rate_limit_buckets")
+}
+
+/// Job fingerprinting for incremental discovery.
+///
+/// Tracks discovered jobs by their content hash to avoid re-processing
+/// unchanged jobs and support incremental discovery.
+model JobFingerprint {
+  id            String   @id @default(cuid())
+  /// Stable job identifier (URL or unique key from the source)
+  jobKey        String   @unique
+  /// SHA-256 hash of job content (title + description + location)
+  contentHash   String
+  /// When this job was first discovered
+  firstSeenAt   DateTime @default(now())
+  /// When this job's content last changed
+  lastChangedAt DateTime @default(now())
+  /// Number of times content has changed
+  changeCount   Int      @default(0)
+  /// Previous content hash (if changed)
+  previousHash  String?
+  /// When this record was last updated
+  updatedAt     DateTime @updatedAt
+
+  @@index([contentHash])
+  @@index([lastChangedAt])
+  @@map("job_fingerprints")
+}
+
+model AutomationSchedule {
+  profileId      String    @id
+  enabled        Boolean   @default(false)
+  allowSubmit    Boolean   @default(false)
+  cadenceMinutes Int       @default(720)
+  timezone       String    @default("UTC")
+  minScore       Float     @default(70)
+  maxPerRun      Int       @default(5)
+  dailyLimit     Int       @default(20)
+  version        Int       @default(0)
+  nextRunAt      DateTime?
+  updatedAt      DateTime  @updatedAt
+  profile        Profile   @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@index([enabled, nextRunAt])
+}
+
+model AutomationRun {
+  id             String        @id @default(cuid())
+  profileId      String
+  source         String
+  status         String        @default("QUEUED")
+  idempotencyKey String        @unique
+  activeKey      String?       @unique
+  policyVersion  Int
+  scheduledFor   DateTime      @default(now())
+  startedAt      DateTime?
+  finishedAt     DateTime?
+  error          String?
+  queuedCount    Int           @default(0)
+  createdAt      DateTime      @default(now())
+  profile        Profile       @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  applications   Application[]
+
+  @@index([status, createdAt])
+  @@index([profileId, createdAt])
+}
+
+model ApplicationCommand {
+  id            String      @id @default(cuid())
+  applicationId String
+  sessionId     String
+  kind          String
+  payload       Json
+  result        Json?
+  error         String?
+  status        String      @default("PENDING")
+  createdAt     DateTime    @default(now())
+  expiresAt     DateTime
+  application   Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+
+  @@index([status, createdAt])
+}
+
+enum WorkMode {
+  ON_SITE
+  HYBRID
+  REMOTE
 }
 
 enum FactKind {
@@ -189,73 +1409,10 @@ enum FactKind {
   LIST
 }
 
-model ResumeFile {
-  id        String  @id @default(cuid())
-  profileId String
-  profile   Profile @relation(fields: [profileId], references: [id], onDelete: Cascade)
-
-  label     String // "Default", "Backend-focused", ...
-  filename  String
-  mimeType  String
-  path      String // on-disk path under storage/resumes
-  bytes     Int
-  isDefault Boolean  @default(false)
-  text      String?  @db.Text
-  createdAt DateTime @default(now())
-
-  tailoredResumes TailoredResume[] @relation("TailoredResumeBase")
-
-  @@map("resume_files")
-}
-
-/// The persistent answer bank — the thing that makes application #2 faster
-/// than application #1.
-model Answer {
-  id        String  @id @default(cuid())
-  profileId String
-  profile   Profile @relation(fields: [profileId], references: [id], onDelete: Cascade)
-
-  /// Canonical key when a rule matched (e.g. "visa.sponsorship_required"),
-  /// otherwise null and matching falls back to label similarity.
-  canonicalKey    String?
-  /// Normalised question text, used for exact-hash and fuzzy matching.
-  normalizedLabel String
-  /// The exact label as it appeared, for display.
-  rawLabel        String  @db.Text
-  /// Sparse lexical vector for similarity search, stored as {term: weight}.
-  vector          Json
-
-  /// The answer itself. `value` is the canonical machine value; `displayValue`
-  /// is what gets typed/selected in a form.
-  value        Json
-  displayValue String @db.Text
-
-  fieldKind FieldKind
-  /// Option set this answer was given against, if any. Reusing an answer
-  /// requires the new field's options to be compatible.
-  options   Json?
-
-  source     AnswerSource
-  confidence Float        @default(1)
-  /// PER_COMPANY answers (essays like "why do you want to work here") are
-  /// never reused verbatim across companies.
-  scope      AnswerScope  @default(GLOBAL)
-  companyKey String?
-
-  timesUsed  Int       @default(0)
-  lastUsedAt DateTime?
-  createdAt  DateTime  @default(now())
-  updatedAt  DateTime  @updatedAt
-
-  @@index([profileId, canonicalKey])
-  @@index([profileId, normalizedLabel])
-  @@map("answers")
-}
-
 enum AnswerSource {
-  USER // a human typed it. Highest trust, never overwritten silently.
-  PROFILE // read straight off the structured profile
-  INFERRED // LLM derived it from profile/resume with high confidence
+  USER
+  PROFILE
+  INFERRED
 }
 
 enum AnswerScope {
@@ -280,392 +1437,17 @@ enum FieldKind {
   UNKNOWN
 }
 
-model Job {
-  id              String   @id @default(cuid())
-  url             String   @unique
-  ats             String // greenhouse | lever | ashby | workable | generic
-  company         String
-  title           String
-  location        String?
-  descriptionText String?  @db.Text
-  discoveredAt    DateTime @default(now())
-
-  /// Extracted job metadata
-  workMode        WorkMode?
-  salaryMin       Int?      // Minimum salary in USD (or null if not specified)
-  salaryMax       Int?      // Maximum salary in USD (or null if not specified)
-  experienceMin   Float?    // Minimum years of experience required
-  experienceMax   Float?    // Maximum years of experience required
-
-  applications    Application[]
-  tailoredResumes TailoredResume[] @relation("TailoredResumeJob")
-  validationResults ValidationResult[]
-  autoApplyDecisions AutoApplyDecision[]
-  llmUsage        LLMUsage[] @relation("LLMUsageJob")
-
-  @@map("jobs")
-}
-
-model Application {
-  prioritized Boolean @default(false)
-  executionRequested Boolean @default(false)
-  executionOwner String?
-  tailorRequested Boolean @default(false)
-  automationRunId String?
-  automationRun AutomationRun? @relation(fields: [automationRunId], references: [id], onDelete: SetNull)
-  commands ApplicationCommand[]
-  browserSessionId String?
-  id        String  @id @default(cuid())
-  profileId String
-  profile   Profile @relation(fields: [profileId], references: [id], onDelete: Cascade)
-  jobId     String
-  job       Job     @relation(fields: [jobId], references: [id], onDelete: Cascade)
-
-  status        AppStatus @default(QUEUED)
-  /// Set when status = NEEDS_INPUT / BLOCKED so the UI can explain itself.
-  blockedReason String?   @db.Text
-  /// Whether this was a dry-run (simulated without actual submission)
-  dryRun        Boolean   @default(false)
-
-  /// Snapshot of every field we discovered plus what we filled. This is the
-  /// audit trail — you can prove exactly what was submitted on your behalf.
-  fieldPlan        Json?
-  /// Whether to write one at all. Off by default: most applications do not
-  /// need a cover letter, and generating one for every job spends a model
-  /// call and thirty seconds on something nobody reads. A form that *requires*
-  /// one still gets one - the run says so in its log.
-  writeCoverLetter Boolean @default(false)
-  coverLetter      String? @db.Text
-  resumeFileId     String?
-
-  requiresReview Boolean   @default(true)
-  /// Submit may have reached the employer; only reconciliation can permit a retry.
-  reconciliationRequired Boolean @default(false)
-  submittedAt    DateTime?
-  confirmation   String?   @db.Text
-
-  attempts  Int      @default(0)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-
-  /// Retry tracking
-  lastRetryAt    DateTime?
-  retryCount     Int      @default(0)
-  /// When to attempt next retry (exponential backoff)
-  nextRetryAt    DateTime?
-  /// Whether this is in the dead-letter queue (permanently failed)
-  deadLettered   Boolean  @default(false)
-  deadLetterReason String? @db.Text
-
-  // ---- tracker -----------------------------------------------------------
-  /// Where this stands with the employer, as opposed to `status`, which is
-  /// where the automation got to. A run can be SUBMITTED and the outcome
-  /// REJECTED; they are different facts and conflating them loses both.
-  outcome          Outcome         @default(IN_PROGRESS)
-  outcomeAt        DateTime?
-  outcomeNote      String?         @db.Text
-  /// The tailored resume that actually went out, if one did.
-  tailoredResumeId String?
-  tailoredResume   TailoredResume? @relation("ApplicationTailoredResume", fields: [tailoredResumeId], references: [id], onDelete: SetNull)
-  /// Free-form notes: recruiter name, referral, salary discussed.
-  notes            String?         @db.Text
-
-  events    ApplicationEvent[]
-  pending   PendingQuestion[]
-  artifacts Artifact[]
-  rounds    InterviewRound[]
-  lessons   Lesson[]
-  deadLetterRecords DeadLetterRecord[]
-  validationResults ValidationResult[]
-  autoApplyDecisions AutoApplyDecision[]
-  llmUsage LLMUsage[]
-
-  @@unique([profileId, jobId])
-  @@index([status])
-  @@map("applications")
-}
-
 enum AppStatus {
   QUEUED
-  PREPARING // fetching page, parsing form, writing cover letter
+  PREPARING
   FILLING
-  NEEDS_INPUT // blocked on a human answering a question
-  NEEDS_HUMAN // blocked on captcha / login / email verification
-  REVIEW // filled and waiting for the human's go-ahead
+  NEEDS_INPUT
+  NEEDS_HUMAN
+  REVIEW
   SUBMITTING
   SUBMITTED
   FAILED
   CANCELLED
-}
-
-/// An open question the run is blocked on. Answering it writes to Answer.
-model PendingQuestion {
-  id            String      @id @default(cuid())
-  applicationId String
-  application   Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
-
-  /// The run-scoped handle the runner addresses this control by.
-  fieldId       String
-  fieldSelector String
-  rawLabel      String    @db.Text
-  helpText      String?   @db.Text
-  fieldKind     FieldKind
-  options       Json?
-  required      Boolean   @default(true)
-
-  /// Why we are asking rather than answering: NO_MATCH | LOW_CONFIDENCE | POLICY
-  reason              String
-  /// The LLM's best guess, shown as a prefill the human can accept or correct.
-  suggestion          Json?
-  suggestionRationale String? @db.Text
-
-  answeredAt  DateTime?
-  answerValue Json?
-  /// Whether the human wants this remembered for future applications.
-  remember    Boolean   @default(true)
-
-  createdAt DateTime @default(now())
-
-  @@index([applicationId, answeredAt])
-  @@map("pending_questions")
-}
-
-model ApplicationEvent {
-  id            String      @id @default(cuid())
-  applicationId String
-  application   Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
-
-  type      String // STATUS | LOG | FIELD_FILLED | QUESTION_ASKED | ...
-  message   String   @db.Text
-  data      Json?
-  createdAt DateTime @default(now())
-
-  @@index([applicationId, createdAt])
-  @@map("application_events")
-}
-
-model Artifact {
-  id            String      @id @default(cuid())
-  applicationId String
-  application   Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
-
-  kind      String // screenshot | dom | payload
-  label     String
-  path      String
-  createdAt DateTime @default(now())
-
-  @@index([applicationId, createdAt])
-  @@map("artifacts")
-}
-
-// ---------------------------------------------------------------------------
-// Discovery
-// ---------------------------------------------------------------------------
-
-/// A company whose board we watch. Most of these have a public, unauthenticated
-/// postings API - the boards publish them so aggregators can read them - which
-/// is far kinder and far more reliable than scraping the rendered page.
-model Company {
-  id            String    @id @default(cuid())
-  name          String
-  /// greenhouse | lever | ashby | workable | careers-page
-  source        String
-  /// Board slug for API sources, or the careers-page URL for crawling.
-  handle        String
-  enabled       Boolean   @default(true)
-  officialDomain String?
-  careersUrl String?
-  discoveryUrl String?
-  lastDiscoveryAt DateTime?
-  discoveryNote String?
-  discoveryMethod String?
-  verifiedAt DateTime?
-  verificationUrl String?
-  legalEntities String[] @default([])
-  countries String[] @default([])
-  /// Company-level evidence never establishes sponsorship for a particular role.
-  evidence Json?
-  lastCrawledAt DateTime?
-  lastCrawlNote String?   @db.Text
-  createdAt     DateTime  @default(now())
-
-  leads JobLead[]
-  postings CatalogPosting[]
-  snapshots SourceSnapshot[]
-  applicationLimits CompanyApplicationLimit[]
-
-  @@unique([source, handle])
-  @@map("companies")
-}
-
-/// Company-specific application limits.
-///
-/// Limits the number of applications a profile can submit to a company within a time window.
-/// These are global limits that apply to all profiles equally.
-model CompanyApplicationLimit {
-  id        String   @id @default(cuid())
-  companyId String
-  company   Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
-
-  /// Maximum number of applications allowed (null = no limit)
-  maxApplications Int?
-  /// Time window in days (e.g., 180 for "5 times in 180 days")
-  windowDays      Int      @default(180)
-  /// When this limit was last updated
-  updatedAt       DateTime @updatedAt
-  /// When this limit was created
-  createdAt       DateTime @default(now())
-
-  @@unique([companyId])
-  @@index([companyId])
-  @@map("company_application_limits")
-}
-
-/// A discovered posting, before you have decided anything about it.
-model JobLead {
-  id        String   @id @default(cuid())
-  profileId String
-  companyId String?
-  company   Company? @relation(fields: [companyId], references: [id], onDelete: SetNull)
-  postingId String?
-  posting CatalogPosting? @relation(fields: [postingId], references: [id], onDelete: SetNull)
-  digestItems DigestItem[]
-
-  url             String
-  ats             String
-  title           String
-  companyName     String
-  location        String?
-  remote          Boolean   @default(false)
-  descriptionText String?   @db.Text
-  postedAt        DateTime?
-  /// When the job posting expires/closes (estimated or actual)
-  expiresAt       DateTime?
-
-  /// 0-100. Lexical prior blended with the model's read of the description.
-  score        Float     @default(0)
-  /// Short human-readable reasons behind the score, good and bad.
-  scoreReasons Json?
-  scoredAt     DateTime?
-  /// True once a model has looked at it; false means lexical score only.
-  deepScored   Boolean   @default(false)
-
-  status         LeadStatus @default(NEW)
-  /// Free-text reason the candidate gave when rejecting. Optional by design -
-  /// a forced reason produces noise, and noise trains the scorer badly.
-  rejectReason   String?    @db.Text
-  /// Coarse bucket the reason maps to, used as a training signal.
-  rejectCategory String?
-  decidedAt      DateTime?
-
-  /// Set once this lead turns into a real application.
-  applicationId String?
-  /// Version for optimistic concurrency control when claiming leads
-  version        Int       @default(0)
-
-  discoveredAt DateTime @default(now())
-
-  @@unique([profileId, url])
-  @@unique([profileId, postingId])
-  @@index([profileId, status, score])
-  @@index([profileId, status, expiresAt])
-  @@map("job_leads")
-}
-
-/// Shared employer data. User decisions belong to JobLead, never this record.
-model CatalogPosting {
-  id String @id @default(cuid())
-  companyId String
-  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  sourcePostingId String
-  url String
-  applyUrl String
-  title String
-  location String?
-  workMode String
-  descriptionText String @db.Text
-  postedAt DateTime?
-  sourceUpdatedAt DateTime?
-  lastPublishedAt DateTime?
-  firstSeenAt DateTime @default(now())
-  lastSeenAt DateTime
-  lastVerifiedOpenAt DateTime?
-  availability String @default("unknown")
-  closedAt DateTime?
-  needsVerification Boolean @default(false)
-  contentHash String
-  evidence Json
-  compensation Json?
-  leads JobLead[]
-  exposures PostingExposure[]
-  digestItems DigestItem[]
-  @@unique([companyId, sourcePostingId])
-  @@index([availability, lastSeenAt])
-  @@map("catalog_postings")
-}
-
-/// Full feeds use scopeKey=all; bounded sources include normalized query/country.
-model SourceSnapshot {
-  id String @id @default(cuid())
-  companyId String
-  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  scopeKey String
-  scope Json
-  postingIds String[] @default([])
-  fetchedCount Int @default(0)
-  keptCount Int @default(0)
-  complete Boolean @default(false)
-  fetchedAt DateTime?
-  attemptedAt DateTime?
-  lastError String? @db.Text
-  warnings String[] @default([])
-  leaseToken String?
-  leaseUntil DateTime?
-  @@unique([companyId, scopeKey])
-  @@map("source_snapshots")
-}
-
-model PostingExposure {
-  id String @id @default(cuid())
-  profileId String
-  profile Profile @relation(fields: [profileId], references: [id], onDelete: Cascade)
-  postingId String
-  posting CatalogPosting @relation(fields: [postingId], references: [id], onDelete: Cascade)
-  firstSeenAt DateTime @default(now())
-  @@unique([profileId, postingId])
-  @@map("posting_exposures")
-}
-
-/// An in-app delivery, committed atomically with its items. One per UTC day.
-model MatchDigest {
-  id String @id @default(cuid())
-  profileId String
-  profile Profile @relation(fields: [profileId], references: [id], onDelete: Cascade)
-  day String
-  createdAt DateTime @default(now())
-  checked Int @default(0)
-  open Int @default(0)
-  closed Int @default(0)
-  unknown Int @default(0)
-  repeatsSuppressed Int @default(0)
-  items DigestItem[]
-  @@unique([profileId, day])
-  @@map("match_digests")
-}
-
-model DigestItem {
-  id String @id @default(cuid())
-  digestId String
-  digest MatchDigest @relation(fields: [digestId], references: [id], onDelete: Cascade)
-  profileId String
-  postingId String
-  posting CatalogPosting @relation(fields: [postingId], references: [id], onDelete: Cascade)
-  leadId String?
-  lead JobLead? @relation(fields: [leadId], references: [id], onDelete: SetNull)
-  reason String
-  verifiedAt DateTime
-  @@unique([profileId, postingId])
-  @@map("digest_items")
 }
 
 enum LeadStatus {
@@ -675,74 +1457,6 @@ enum LeadStatus {
   APPLIED
   EXPIRED
 }
-
-/// What the candidate's accept/reject history has taught us.
-///
-/// Kept as explicit, inspectable rows rather than opaque weights: you can read
-/// why a job was ranked down, and delete a signal that has gone stale.
-model PreferenceSignal {
-  id        String @id @default(cuid())
-  profileId String
-
-  /// A term, phrase or attribute, e.g. "on-site", "series a", "php".
-  term      String
-  /// Positive = the candidate leans toward this, negative = away from it.
-  weight    Float
-  /// LEXICAL (derived from decisions) or STATED (the candidate said so).
-  origin    String   @default("LEXICAL")
-  /// How many decisions contributed.
-  evidence  Int      @default(1)
-  updatedAt DateTime @updatedAt
-
-  @@unique([profileId, term])
-  @@index([profileId, weight])
-  @@map("preference_signals")
-}
-
-// ---------------------------------------------------------------------------
-// Resume tailoring
-// ---------------------------------------------------------------------------
-
-/// A resume rewritten for one specific job.
-///
-/// The only interesting field is `insertions`: every keyword this version adds
-/// that the base resume did not contain, together with the evidence that let
-/// us add it. Nothing lands in a tailored resume without a line in there.
-model TailoredResume {
-  id           String     @id @default(cuid())
-  profileId    String
-  jobId        String?
-  job          Job?       @relation("TailoredResumeJob", fields: [jobId], references: [id], onDelete: SetNull)
-  baseResumeId String
-  baseResume   ResumeFile @relation("TailoredResumeBase", fields: [baseResumeId], references: [id], onDelete: Cascade)
-
-  label    String
-  text     String  @db.Text
-  /// Paths to the generated files, relative to the storage dir.
-  txtPath  String?
-  docxPath String?
-
-  /// [{ keyword, evidence, sourceField }]
-  insertions  Json
-  /// Keywords the job wants that could NOT be grounded, and so were left out.
-  /// Surfaced to the candidate as honest gaps, never written into the resume.
-  unsupported Json
-  /// [{ keyword, where }] - already present before tailoring.
-  covered     Json
-  /// 0-100 estimate of keyword coverage against the job description.
-  coverage    Float @default(0)
-
-  applications Application[] @relation("ApplicationTailoredResume")
-
-  createdAt DateTime @default(now())
-
-  @@index([profileId, createdAt])
-  @@map("tailored_resumes")
-}
-
-// ---------------------------------------------------------------------------
-// Tracker
-// ---------------------------------------------------------------------------
 
 enum Outcome {
   IN_PROGRESS
@@ -754,386 +1468,12 @@ enum Outcome {
   DECLINED
 }
 
-model InterviewRound {
-  id            String      @id @default(cuid())
-  applicationId String
-  application   Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
-
-  name         String // "Recruiter screen", "Technical", "Onsite", ...
-  sequence     Int       @default(0)
-  scheduledAt  DateTime?
-  completedAt  DateTime?
-  /// SCHEDULED | PASSED | FAILED | CANCELLED | PENDING_RESULT
-  status       String    @default("SCHEDULED")
-  interviewers String?
-  format       String? // phone, video, onsite, take-home
-  notes        String?   @db.Text
-
-  questions InterviewQuestion[]
-  lessons   Lesson[]
-  prepBanks InterviewRoundPrep[]
-  todos     PrepToDo[]
-
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-
-  @@index([applicationId, sequence])
-  @@map("interview_rounds")
-}
-
-/// A question you were actually asked. Worth recording twice over: it tells you
-/// what this company probes for, and the good answers become reusable material.
-model InterviewQuestion {
-  id      String         @id @default(cuid())
-  roundId String
-  round   InterviewRound @relation(fields: [roundId], references: [id], onDelete: Cascade)
-
-  question   String   @db.Text
-  myAnswer   String?  @db.Text
-  /// How it went, in your own judgement: GOOD | OK | POOR
-  selfRating String?
-  category   String? // behavioural, system-design, coding, culture, ...
-  createdAt  DateTime @default(now())
-
-  @@index([roundId])
-  @@map("interview_questions")
-}
-
-/// "What I think I got wrong." The most useful table in here after six months.
-model Lesson {
-  id            String          @id @default(cuid())
-  applicationId String
-  application   Application     @relation(fields: [applicationId], references: [id], onDelete: Cascade)
-  roundId       String?
-  round         InterviewRound? @relation(fields: [roundId], references: [id], onDelete: SetNull)
-
-  text      String   @db.Text
-  category  String? // preparation, communication, technical, fit, logistics
-  createdAt DateTime @default(now())
-
-  @@index([applicationId])
-  @@map("lessons")
-}
-
-// ---------------------------------------------------------------------------
-// Interview preparation system
-// ---------------------------------------------------------------------------
-
-/// Global interview preparation banks keyed by company, role, and round type.
-///
-/// These are shareable question banks that can be reused across applications.
-/// Users can opt-in to share their prep banks with the community.
-model InterviewPrepBank {
-  id          String   @id @default(cuid())
-  profileId   String?
-  profile     Profile? @relation(fields: [profileId], references: [id], onDelete: Cascade)
-
-  /// Normalized company name (for matching)
-  companyKey  String
-  /// Original company name as provided
-  companyName String
-  /// Role type (e.g., "Backend", "Frontend", "Full Stack", "Data Engineer")
-  role        String
-  /// Round type (e.g., "DSA", "System Design", "Behavioral", "Technical", "Take-home")
-  roundType   String
-
-  /// Description of what this prep bank covers
-  description String? @db.Text
-
-  /// Study resources (links, docs, etc.)
-  resources   Json? // Array of { title, url, type }
-
-  /// Whether this prep bank is shared with the community
-  isPublic    Boolean @default(false)
-
-  /// Usage statistics
-  timesUsed   Int     @default(0)
-
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
-
-  questions   PrepQuestion[]
-  roundPreps  InterviewRoundPrep[]
-
-  @@unique([profileId, companyKey, role, roundType])
-  @@index([companyKey, role, roundType])
-  @@index([isPublic])
-  @@map("interview_prep_banks")
-}
-
-/// Questions/topics to study for a specific interview round.
-///
-/// These can be global (in a shared prep bank) or per-application (overridden).
-model PrepQuestion {
-  id       String          @id @default(cuid())
-  bankId   String
-  bank     InterviewPrepBank @relation(fields: [bankId], references: [id], onDelete: Cascade)
-
-  /// The question or topic (e.g., "Binary Search Trees", "Two Pointers")
-  question  String          @db.Text
-  /// Category (e.g., "Arrays", "Trees", "DP", "System Design")
-  category  String?
-  /// Difficulty level (Easy, Medium, Hard)
-  difficulty String?
-  /// Practice link (LeetCode, etc.)
-  practiceUrl String?
-  /// Notes about this question (patterns, edge cases, etc.)
-  notes     String?         @db.Text
-  /// Whether this question has been mastered
-  mastered  Boolean        @default(false)
-
-  /// Order in the list
-  sequence  Int             @default(0)
-
-  createdAt DateTime        @default(now())
-  updatedAt DateTime        @updatedAt
-
-  @@index([bankId])
-  @@map("prep_questions")
-}
-
-/// Links an interview round to a prep bank.
-///
-/// Allows per-application overrides of global prep banks.
-model InterviewRoundPrep {
-  id           String            @id @default(cuid())
-  roundId      String
-  round        InterviewRound    @relation(fields: [roundId], references: [id], onDelete: Cascade)
-
-  bankId       String
-  bank         InterviewPrepBank @relation(fields: [bankId], references: [id], onDelete: Cascade)
-
-  /// Whether this overrides the global prep bank
-  isOverride   Boolean           @default(false)
-
-  createdAt    DateTime          @default(now())
-
-  @@unique([roundId, bankId])
-  @@index([roundId])
-  @@map("interview_round_preps")
-}
-
-/// Study to-dos for an interview round.
-///
-/// Action items that need to be completed before the interview.
-model PrepToDo {
-  id        String         @id @default(cuid())
-  roundId   String
-  round     InterviewRound @relation(fields: [roundId], references: [id], onDelete: Cascade)
-
-  /// The task description (e.g., "Practice 10 tree problems", "Read system design guide")
-  task      String         @db.Text
-  /// Priority (low, medium, high)
-  priority  String         @default("medium")
-  /// Due date for this task
-  dueAt     DateTime?
-  /// Whether the task is completed
-  completed Boolean        @default(false)
-
-  /// Order in the list
-  sequence  Int            @default(0)
-
-  createdAt DateTime       @default(now())
-  updatedAt DateTime       @updatedAt
-
-  @@index([roundId])
-  @@map("prep_todos")
-}
-
-/// Settings you can change from the UI instead of editing .env and restarting.
-///
-/// API keys live here so the app is usable without a text editor. That is the
-/// same trust level as .env - plaintext, readable by anyone who can read the
-/// database - and no worse, but no better either. The values are never sent
-/// back to the browser once saved; the UI only ever sees a masked preview.
-model Setting {
-  key       String   @id
-  value     String   @db.Text
-  updatedAt DateTime @updatedAt
-
-  @@map("settings")
-}
-
-// ---------------------------------------------------------------------------
-// Application reliability & rate limiting
-// ---------------------------------------------------------------------------
-
-/// Transactional outbox for reliable event delivery.
-///
-/// Events are written here in the same transaction as the state change that
-/// produced them, then a background worker reads and delivers them. This
-/// guarantees that no event is lost if the process crashes between the state
-/// change and the event delivery.
-model OutboxEvent {
-  id        String   @id @default(cuid())
-  /// The event type (e.g., 'application.queued', 'application.submitted')
-  eventType String
-  /// Event payload as JSON
-  payload   Json
-  /// Which entity this event is about (for idempotency)
-  entityId  String
-  /// Entity type (e.g., 'application', 'lead')
-  entityType String
-  /// When this event was created
-  createdAt DateTime @default(now())
-  /// When this event was successfully delivered
-  deliveredAt DateTime?
-  /// Number of delivery attempts
-  attempts   Int      @default(0)
-  /// Error message from last failed delivery attempt
-  lastError  String?  @db.Text
-  /// When to attempt next retry (exponential backoff)
-  nextRetryAt DateTime?
-  /// Whether this event is in the dead-letter queue (permanently failed)
-  deadLettered Boolean @default(false)
-  /// Reason for dead-lettering
-  deadLetterReason String? @db.Text
-
-  @@index([deliveredAt, createdAt])
-  @@index([entityId, entityType])
-  @@index([nextRetryAt])
-  @@index([deadLettered])
-  @@map("outbox_events")
-}
-
-/// Company exclusion list per profile.
-///
-/// Companies that the user has opted out of applying to automatically.
-model CompanyExclusion {
-  id        String   @id @default(cuid())
-  profileId String
-  profile   Profile  @relation(fields: [profileId], references: [id], onDelete: Cascade)
-
-  /// Normalized company name (lowercased, punctuation stripped)
-  companyKey String
-  /// Original company name as it appeared
-  companyName String
-  /// Reason for exclusion
-  reason    String?  @db.Text
-  createdAt DateTime @default(now())
-
-  @@unique([profileId, companyKey])
-  @@index([profileId, companyKey])
-  @@map("company_exclusions")
-}
-
-// ---------------------------------------------------------------------------
-// LinkedIn outreach
-// ---------------------------------------------------------------------------
-
-/// Someone at a company worth talking to alongside the application.
-///
-/// Scoped to a profile rather than global, because "who I found while looking
-/// for work" is part of one person's search and not a shared directory. The
-/// unique key is the profile URL, which is the only stable identifier
-/// LinkedIn exposes without an API - names collide and headlines change
-/// weekly.
-model Contact {
-  id        String @id @default(cuid())
-  profileId String
-
-  fullName    String
-  headline    String?     @db.Text
-  companyName String
-  /// Lowercased, punctuation-stripped company name, so "Mercury," and
-  /// "mercury" are one company when grouping messages.
-  companyKey  String
-  location    String?
-  /// Canonicalised to https://www.linkedin.com/in/<slug> - the search results
-  /// carry tracking query strings that would otherwise defeat the unique key.
-  profileUrl  String
-  role        ContactRole
-  /// The words that produced the classification, so a wrong one is debuggable
-  /// from the UI instead of from the regex.
-  roleReason  String?
-  /// "1st" | "2nd" | "3rd+", as LinkedIn reports it. This decides whether the
-  /// approach is a connection request or a direct message, so it is recorded
-  /// rather than guessed at send time.
-  degree      String?
-
-  discoveredAt DateTime @default(now())
-
-  // Sync state
-  isConnection Boolean   @default(false)
-  lastSyncedAt DateTime?
-
-  /// When you decided this conversation is finished.
-  ///
-  /// Nothing infers this. A thread that has gone quiet is not the same as one
-  /// that ended - being ghosted by a recruiter looks identical in the message
-  /// history to a polite "we'll keep you in mind", and only you know which it
-  /// was. So it is set by an explicit action and never by a timer, which also
-  /// makes it reversible: reopening is just clearing the date.
-  conversationClosedAt DateTime?
-
-  messages OutreachMessage[]
-  conversations LinkedInConversation[]
-  outreachItems OutreachItem[]
-
-  @@unique([profileId, profileUrl])
-  @@index([profileId, companyKey])
-  @@map("contacts")
-}
-
 enum ContactRole {
   /// Recruiter, talent acquisition, sourcer, people team.
   TALENT
   /// Engineering manager, director, VP, head of engineering, CTO.
   ENGINEERING
   OTHER
-}
-
-/// One drafted approach, waiting for you.
-///
-/// Nothing in this table is ever sent by a background job. `status` leaves
-/// DRAFT only inside a request a human initiated, and the row keeps both what
-/// the model wrote (`draftBody`) and what was actually approved (`finalBody`)
-/// so the two can be compared after the fact. That separation is the audit
-/// trail for anything that went out under your name.
-model OutreachMessage {
-  id        String @id @default(cuid())
-  profileId String
-
-  contactId String
-  contact   Contact @relation(fields: [contactId], references: [id], onDelete: Cascade)
-
-  /// The posting this is about. Denormalised on purpose: the lead can be
-  /// rejected, expire or be deleted, and a sent message still has to be able
-  /// to say what it was about.
-  leadId      String?
-  jobTitle    String
-  jobUrl      String
-  companyName String
-
-  channel   OutreachChannel
-  /// What the model wrote. Never overwritten by an edit.
-  draftBody String          @db.Text
-  /// What you approved. Null until you approve it.
-  finalBody String?         @db.Text
-  /// The channel's hard cap, so the editor can enforce the same number the
-  /// send step will.
-  charLimit Int
-
-  status       OutreachStatus @default(DRAFT)
-  /// Why it is SKIPPED or FAILED. Null otherwise.
-  statusReason String?        @db.Text
-
-  /// Whether approving this should also queue the job application. Per-message
-  /// rather than a global setting: reaching out about a role you are not ready
-  /// to apply to is a normal thing to want.
-  alsoApply     Boolean @default(true)
-  applicationId String?
-
-  editedAt   DateTime?
-  approvedAt DateTime?
-  sentAt     DateTime?
-
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-
-  @@unique([profileId, contactId, jobUrl])
-  @@index([profileId, status, createdAt])
-  @@map("outreach_messages")
 }
 
 enum OutreachChannel {
@@ -1155,31 +1495,6 @@ enum OutreachStatus {
   SKIPPED
 }
 
-// ---------------------------------------------------------------------------
-// LinkedIn sync
-// ---------------------------------------------------------------------------
-
-model LinkedInSync {
-  id        String  @id @default(cuid())
-  profileId String
-  profile   Profile @relation(fields: [profileId], references: [id], onDelete: Cascade)
-
-  syncType   SyncType
-  lastSyncAt DateTime?
-  status     SyncStatus @default(PENDING)
-  error      String?    @db.Text
-
-  // Heartbeat mechanism to detect stuck syncs
-  startedAt   DateTime?
-  heartbeatAt DateTime?
-
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-
-  @@unique([profileId, syncType])
-  @@map("linkedin_sync")
-}
-
 enum SyncType {
   CONNECTIONS
   MESSAGES
@@ -1190,7 +1505,7 @@ enum SyncStatus {
   RUNNING
   COMPLETED
   FAILED
-  TIMEOUT // When heartbeat expires for stuck syncs
+  TIMEOUT
 }
 
 enum LinkedInConnectionStatus {
@@ -1198,94 +1513,7 @@ enum LinkedInConnectionStatus {
   WAITING_FOR_SIGN_IN
   CONNECTED
   CHALLENGE_REQUIRED
-  REAUTH_REQUIRED // When user needs to manually re-authenticate
-}
-
-model LinkedInConversation {
-  id        String  @id @default(cuid())
-  profileId String
-  profile   Profile @relation(fields: [profileId], references: [id], onDelete: Cascade)
-  contactId String
-  contact   Contact @relation(fields: [contactId], references: [id], onDelete: Cascade)
-
-  linkedinConversationId String
-  linkedinProfileUrl     String
-
-  lastMessageAt DateTime?
-  lastSyncedAt  DateTime?
-
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-
-  messages      LinkedInMessage[]
-  outreachItems OutreachItem[]
-
-  @@unique([profileId, linkedinConversationId])
-  @@index([profileId, lastMessageAt])
-  @@index([contactId])
-  @@map("linkedin_conversations")
-}
-
-model LinkedInMessage {
-  id             String               @id @default(cuid())
-  conversationId String
-  conversation   LinkedInConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
-
-  linkedinMessageId String
-  senderProfileUrl  String
-  isFromMe          Boolean
-  body              String   @db.Text
-  sentAt            DateTime
-
-  createdAt DateTime @default(now())
-
-  @@unique([conversationId, linkedinMessageId])
-  @@index([conversationId, sentAt])
-  @@map("linkedin_messages")
-}
-
-// ---------------------------------------------------------------------------
-// Outreach queue (unified cold/reply/follow-up)
-// ---------------------------------------------------------------------------
-
-model OutreachItem {
-  id        String  @id @default(cuid())
-  profileId String
-  profile   Profile @relation(fields: [profileId], references: [id], onDelete: Cascade)
-
-  contactId String
-  contact   Contact @relation(fields: [contactId], references: [id], onDelete: Cascade)
-
-  type OutreachType
-
-  leadId      String?
-  jobTitle    String?
-  jobUrl      String? @default("") // Uses empty string as default to avoid NULL unique constraint bug
-  companyName String?
-
-  channel   OutreachChannel
-  draftBody String          @db.Text
-  finalBody String?         @db.Text
-  charLimit Int
-
-  status       OutreachStatus @default(DRAFT)
-  statusReason String?        @db.Text
-
-  conversationId String?
-  conversation   LinkedInConversation? @relation(fields: [conversationId], references: [id], onDelete: SetNull)
-  lastMessages   Json?
-
-  editedAt   DateTime?
-  approvedAt DateTime?
-  sentAt     DateTime?
-
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-
-  @@unique([profileId, contactId, type, jobUrl])
-  @@index([profileId, status, type, createdAt])
-  @@index([contactId])
-  @@map("outreach_items")
+  REAUTH_REQUIRED
 }
 
 enum OutreachType {
@@ -1294,159 +1522,16 @@ enum OutreachType {
   FOLLOW_UP
 }
 
-// ---------------------------------------------------------------------------
-// Distributed locking
-// ---------------------------------------------------------------------------
-
-/// Database-backed lease for distributed locks with expiration.
-///
-/// This table provides lease expiration and stale-lock recovery for distributed
-/// locks. Works in combination with PostgreSQL advisory locks for fast acquisition
-/// and reliable crash handling.
-model SchedulerLease {
-  id           String   @id @default(cuid())
-  /// Lease key (e.g., 'job-discovery' for the scheduler)
-  leaseKey     String   @unique
-  /// Instance identifier (hostname:pid) to track which instance holds the lease
-  instanceId   String
-  /// When the lease was acquired
-  acquiredAt   DateTime @default(now())
-  /// When the lease expires (must be refreshed via heartbeat)
-  expiresAt    DateTime
-  /// Last heartbeat timestamp
-  heartbeatAt  DateTime @default(now())
-  /// Lease status
-  status       LeaseStatus @default(ACTIVE)
-
-  @@index([leaseKey, status])
-  @@index([expiresAt])
-  @@map("scheduler_leases")
-}
-
 enum LeaseStatus {
   ACTIVE
   EXPIRED
   RELEASED
 }
 
-// ---------------------------------------------------------------------------
-// Dead-Letter Queue (DLQ) for failed applications
-// ---------------------------------------------------------------------------
-
-/// Detailed failure attempt records for the dead-letter queue.
-///
-/// Each failed application gets one or more DLQ records documenting every
-/// failure attempt. This enables inspection, filtering, and manual retry
-/// with full attempt history.
-model DeadLetterRecord {
-  id            String      @id @default(cuid())
-  applicationId String
-  application   Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
-
-  /// When this failure occurred
-  failedAt DateTime @default(now())
-  /// Error type/category (e.g., 'NETWORK_ERROR', 'CAPTCHA', 'ATS_TIMEOUT')
-  errorType String
-  /// Detailed error message
-  errorMessage String @db.Text
-  /// Stack trace if available
-  stackTrace String? @db.Text
-  /// Application status at time of failure
-  statusAtFailure AppStatus
-  /// Additional context about the failure (e.g., step in the process)
-  failureContext Json?
-  /// Whether this record has been retried
-  retried Boolean @default(false)
-  /// When this record was retried
-  retriedAt DateTime?
-  /// Result of retry (SUCCESS, FAILED, SKIPPED)
-  retryResult String?
-  /// Error message from retry attempt
-  retryError String? @db.Text
-
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-
-  @@index([applicationId, failedAt])
-  @@index([errorType])
-  @@index([retried])
-  @@map("dead_letter_records")
-}
-
-// ---------------------------------------------------------------------------
-// Application budget & rate limiting
-// ---------------------------------------------------------------------------
-
-/// Application budget tracking per profile.
-///
-/// Tracks application counts and limits over different time windows (daily, weekly, monthly).
-/// Prevents exceeding configured application limits.
-model ApplicationBudget {
-  id        String   @id @default(cuid())
-  profileId String
-  profile   Profile  @relation(fields: [profileId], references: [id], onDelete: Cascade)
-
-  /// Budget window: DAILY | WEEKLY | MONTHLY
-  window      BudgetWindow
-  /// The start of the current budget window
-  windowStart DateTime
-  /// The end of the current budget window
-  windowEnd   DateTime
-  /// Number of applications submitted in this window
-  count       Int      @default(0)
-  /// Configured limit for this window (null = no limit)
-  limit       Int?
-  /// When this budget record was last updated
-  updatedAt   DateTime @updatedAt
-
-  @@unique([profileId, window, windowStart])
-  @@index([profileId, window, windowStart])
-  @@index([profileId, window, windowEnd])
-  @@map("application_budgets")
-}
-
 enum BudgetWindow {
   DAILY
   WEEKLY
   MONTHLY
-}
-
-/// Validation results for job applications.
-///
-/// Records every validation check performed before an application is created or submitted.
-/// Provides a complete audit trail of why an application was allowed or blocked.
-model ValidationResult {
-  id            String      @id @default(cuid())
-  profileId     String
-  profile       Profile     @relation(fields: [profileId], references: [id], onDelete: Cascade)
-
-  /// The job being validated (if applicable)
-  jobId         String?
-  job           Job?       @relation(fields: [jobId], references: [id], onDelete: SetNull)
-
-  /// The lead being validated (if applicable)
-  leadId        String?
-
-  /// The application being validated (if applicable)
-  applicationId String?
-  application   Application? @relation(fields: [applicationId], references: [id], onDelete: SetNull)
-
-  /// The validation category.
-  category      ValidationCategory
-  /// Whether this validation passed
-  passed        Boolean
-  /// The reason for the result
-  reason        String      @db.Text
-  /// Additional context (JSON)
-  context       Json?
-  /// When this validation was performed
-  createdAt     DateTime    @default(now())
-
-  @@index([profileId, createdAt])
-  @@index([applicationId, category])
-  @@index([leadId, category])
-  @@index([createdAt])
-  @@map("validation_results")
 }
 
 enum ValidationCategory {
@@ -1464,289 +1549,17 @@ enum ValidationCategory {
   PROFILE_NOT_FOUND
 }
 
-/// Auto-apply decision audit log.
-///
-/// Records every automatic application decision made by the scheduler or auto-apply logic.
-/// Critical for understanding why jobs were auto-applied to or skipped.
-model AutoApplyDecision {
-  id        String   @id @default(cuid())
-  profileId String
-  profile   Profile  @relation(fields: [profileId], references: [id], onDelete: Cascade)
-
-  /// The lead that was considered for auto-apply
-  leadId    String?
-  /// The job being applied to
-  jobId     String?
-  job       Job?     @relation(fields: [jobId], references: [id], onDelete: SetNull)
-
-  /// The application that was created (if approved)
-  applicationId String?
-  application   Application? @relation(fields: [applicationId], references: [id], onDelete: SetNull)
-
-  /// Whether auto-apply was approved
-  approved  Boolean
-  /// The job score
-  score     Float?
-  /// The decision reason
-  reason    String   @db.Text
-  /// Any validation failures that blocked this
-  failures  Json?    // Array of {category, reason}
-  /// Source of the auto-apply: SCHEDULER | BULK_APPLY | API
-  source    String   @default("SCHEDULER")
-  /// Whether this was a dry-run (simulated without actual application)
-  dryRun    Boolean  @default(false)
-
-  createdAt DateTime @default(now())
-
-  @@index([profileId, createdAt])
-  @@index([leadId])
-  @@index([applicationId])
-  @@index([approved, createdAt])
-  @@map("auto_apply_decisions")
-}
-
-/// LLM token usage and cost tracking.
-///
-/// Tracks all LLM API calls with token counts and estimated costs.
-/// Enables cost monitoring and budgeting for AI usage.
-model LLMUsage {
-  id        String   @id @default(cuid())
-  profileId String?
-
-  /// The LLM provider: anthropic | gemini
-  provider  String
-  /// The model used
-  model     String
-  /// The operation that triggered the call: RESOLVE_FIELD | GENERATE_COVER_LETTER | SCORE_JOB | TAILOR_RESUME
-  operation String
-
-  /// Associated application (if applicable)
-  applicationId String?
-  application   Application? @relation(fields: [applicationId], references: [id], onDelete: SetNull)
-
-  /// Associated job (if applicable)
-  jobId String?
-  job           Job? @relation("LLMUsageJob", fields: [jobId], references: [id], onDelete: SetNull)
-
-  /// Associated lead (if applicable)
-  leadId String?
-
-  /// Token counts
-  inputTokens     Int
-  outputTokens    Int
-  totalTokens     Int
-
-  /// Estimated cost in USD
-  estimatedCost   Float
-
-  /// The request ID (for debugging)
-  requestId String?
-
-  /// When this call was made
-  createdAt DateTime @default(now())
-
-  @@index([profileId, createdAt])
-  @@index([applicationId])
-  @@index([provider, model])
-  @@index([createdAt])
-  @@map("llm_usage")
-}
-
-/// Global emergency kill switch.
-///
-/// When enabled, prevents all new applications from being created or started.
-/// Allows immediate halt of auto-apply operations in case of issues.
-model EmergencyKillSwitch {
-  id        String   @id @default(cuid())
-  /// Whether the kill switch is currently active
-  enabled   Boolean  @default(false)
-  /// Who enabled it (user ID or 'SYSTEM')
-  enabledBy String?
-  /// When it was enabled
-  enabledAt DateTime?
-  /// Reason for enabling
-  reason    String?  @db.Text
-  /// When it was last updated
-  updatedAt DateTime @updatedAt
-
-  @@map("emergency_kill_switch")
-}
-
-// ---------------------------------------------------------------------------
-// Job discovery rate limiting & source health
-// ---------------------------------------------------------------------------
-
-/// Per-source health tracking for job discovery.
-///
-/// Tracks success/failure rates, error patterns, and circuit breaker state
-/// for each job discovery source (ATS boards, career sites, etc.).
-model SourceHealth {
-  id        String   @id @default(cuid())
-  /// Source identifier (e.g., 'greenhouse', 'lever', 'workday', 'google')
-  sourceId  String   @unique
-
-  /// Circuit breaker state: CLOSED | OPEN | HALF_OPEN
-  circuitState     CircuitState @default(CLOSED)
-  /// When the circuit breaker opened (if OPEN)
-  openedAt         DateTime?
-  /// When to attempt recovery (if OPEN)
-  nextAttemptAt    DateTime?
-  /// Number of consecutive failures that triggered the circuit
-  failureCount     Int      @default(0)
-  /// Threshold of consecutive failures to open the circuit
-  failureThreshold Int      @default(5)
-  /// Success count since last failure (for HALF_OPEN recovery)
-  successCount     Int      @default(0)
-  /// Success count threshold to close the circuit from HALF_OPEN
-  successThreshold Int      @default(3)
-
-  /// Total requests made to this source
-  totalRequests    Int      @default(0)
-  /// Total successful requests
-  successfulRequests Int    @default(0)
-  /// Total failed requests
-  failedRequests   Int      @default(0)
-  /// Total requests that hit rate limits (429)
-  rateLimitedRequests Int   @default(0)
-
-  /// Average response time in milliseconds
-  avgResponseTime  Float?
-  /// Response time samples (for calculating average)
-  responseTimeSamples Int   @default(0)
-
-  /// Last successful request timestamp
-  lastSuccessAt    DateTime?
-  /// Last failure timestamp
-  lastFailureAt    DateTime?
-  /// Last error message
-  lastError        String?  @db.Text
-
-  /// When this record was last updated
-  updatedAt        DateTime @updatedAt
-  /// When this record was created
-  createdAt        DateTime @default(now())
-
-  @@index([circuitState])
-  @@index([nextAttemptAt])
-  @@map("source_health")
-}
-
 enum CircuitState {
-  CLOSED  /// Normal operation, requests allowed
-  OPEN    /// Circuit tripped, requests blocked
-  HALF_OPEN /// Testing recovery, limited requests allowed
-}
-
-/// Rate limit tracking using token bucket algorithm.
-///
-/// Tracks request quotas per source to respect API limits and prevent blocking.
-model RateLimitBucket {
-  id        String   @id @default(cuid())
-  /// Source identifier
-  sourceId  String
-  /// Rate limit type: REQUESTS_PER_MINUTE | REQUESTS_PER_HOUR | REQUESTS_PER_DAY
-  limitType RateLimitType
-
-  /// Maximum tokens (the rate limit)
-  maxTokens Int
-  /// Current token count
-  tokens    Int      @default(0)
-  /// When tokens were last refilled
-  lastRefillAt DateTime @default(now())
-  /// Token refill interval in milliseconds
-  refillIntervalMs Int
-
-  /// Timestamp of last request
-  lastRequestAt DateTime?
-
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-
-  @@unique([sourceId, limitType])
-  @@index([sourceId])
-  @@map("rate_limit_buckets")
+  /// Normal operation, requests allowed
+  CLOSED
+  /// Circuit tripped, requests blocked
+  OPEN
+  /// Testing recovery, limited requests allowed
+  HALF_OPEN
 }
 
 enum RateLimitType {
   REQUESTS_PER_MINUTE
   REQUESTS_PER_HOUR
   REQUESTS_PER_DAY
-}
-
-/// Job fingerprinting for incremental discovery.
-///
-/// Tracks discovered jobs by their content hash to avoid re-processing
-/// unchanged jobs and support incremental discovery.
-model JobFingerprint {
-  id        String   @id @default(cuid())
-  /// Stable job identifier (URL or unique key from the source)
-  jobKey    String   @unique
-  /// SHA-256 hash of job content (title + description + location)
-  contentHash String
-  /// When this job was first discovered
-  firstSeenAt DateTime @default(now())
-  /// When this job's content last changed
-  lastChangedAt DateTime @default(now())
-  /// Number of times content has changed
-  changeCount Int @default(0)
-  /// Previous content hash (if changed)
-  previousHash String?
-
-  /// When this record was last updated
-  updatedAt DateTime @updatedAt
-
-  @@index([contentHash])
-  @@index([lastChangedAt])
-  @@map("job_fingerprints")
-}
-
-model AutomationSchedule {
-  profileId String @id
-  profile Profile @relation(fields: [profileId], references: [id], onDelete: Cascade)
-  enabled Boolean @default(false)
-  allowSubmit Boolean @default(false)
-  cadenceMinutes Int @default(720)
-  timezone String @default("UTC")
-  minScore Float @default(70)
-  maxPerRun Int @default(5)
-  dailyLimit Int @default(20)
-  version Int @default(0)
-  nextRunAt DateTime?
-  updatedAt DateTime @updatedAt
-  @@index([enabled, nextRunAt])
-}
-
-model AutomationRun {
-  id String @id @default(cuid())
-  profileId String
-  profile Profile @relation(fields: [profileId], references: [id], onDelete: Cascade)
-  source String
-  status String @default("QUEUED")
-  idempotencyKey String @unique
-  activeKey String? @unique
-  policyVersion Int
-  scheduledFor DateTime @default(now())
-  startedAt DateTime?
-  finishedAt DateTime?
-  error String?
-  queuedCount Int @default(0)
-  applications Application[]
-  createdAt DateTime @default(now())
-  @@index([status, createdAt])
-  @@index([profileId, createdAt])
-}
-
-model ApplicationCommand {
-  id String @id @default(cuid())
-  applicationId String
-  application Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
-  sessionId String
-  kind String
-  payload Json
-  result Json?
-  error String?
-  status String @default("PENDING")
-  createdAt DateTime @default(now())
-  expiresAt DateTime
-  @@index([status, createdAt])
 }

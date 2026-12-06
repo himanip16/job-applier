@@ -24,8 +24,7 @@ export interface Effect {
 export interface NamedKey {
   id: string;
   name: string;
-  preview?: string;
-  value?: string;
+  preview: string;
   status?: 'active' | 'quota_reached' | 'invalid' | 'not_tested';
   lastUsed?: string;
 }

@@ -62,6 +62,7 @@ export function SelectionBar({
       </label>
 
       {picked.length > 0 && <button
+        type="button"
         className="primary"
         disabled={picked.length === 0 || busy}
         onClick={onRescore}
@@ -74,6 +75,7 @@ export function SelectionBar({
 
       {picked.length > 0 && eligibleStatus && (
         <button
+          type="button"
           className="primary"
           disabled={busy || applying !== null}
           onClick={() => {
@@ -87,7 +89,7 @@ export function SelectionBar({
       )}
 
       {picked.length > 0 && (
-        <button onClick={onClear} disabled={busy || applying !== null}>
+        <button type="button" onClick={onClear} disabled={busy || applying !== null}>
           clear selection
         </button>
       )}

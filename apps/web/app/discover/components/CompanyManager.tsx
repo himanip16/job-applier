@@ -76,7 +76,7 @@ export function CompanyManager({
             onChange={(e) => setHandle(e.target.value)}
             style={{ flex: '2 1 16rem' }}
           />
-          <button className="primary">Add</button>
+          <button type="submit" className="primary">Add</button>
         </div>
         <div className="muted small" style={{ marginTop: '.35rem' }}>
           {hint}
@@ -108,6 +108,7 @@ export function CompanyManager({
                 </td>
                 <td>
                   <button
+                    type="button"
                     className="danger"
                     onClick={async () => {
                       await api(`/api/companies/${c.id}`, { method: 'DELETE' });

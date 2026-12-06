@@ -17,11 +17,20 @@ export interface QuestionQueue {
   unlockable: number;
 }
 
-function mapQuestionType(fieldKind: string): QuestionType {
+function mapQuestionType(fieldKind: string, options?: { label: string }[]): QuestionType {
   switch (fieldKind) {
     case 'boolean': return 'yes_no';
     case 'text': return 'text';
-    case 'select': return 'single_select';
+    case 'select':
+      // If options are just Yes/No (case-insensitive), render as yes_no buttons instead of dropdown
+      if (options && options.length === 2) {
+        const normalized = options.map(o => o.label.toLowerCase().trim());
+        if ((normalized.includes('yes') && normalized.includes('no')) ||
+            (normalized.includes('true') && normalized.includes('false'))) {
+          return 'yes_no';
+        }
+      }
+      return 'single_select';
     case 'multiselect': return 'multi_select';
     case 'consent': return 'consent';
     case 'checkbox': return 'multi_select';
@@ -41,7 +50,7 @@ function convertToQuestions(
     .map(g => {
       const hasOptions = g.question.options && g.question.options.length > 0;
       const label = g.question.rawLabel?.toLowerCase() || '';
-      let type = mapQuestionType(g.question.fieldKind);
+      let type = mapQuestionType(g.question.fieldKind, g.question.options);
 
       // Infer type from question content if fieldKind is unclear
       if (type === 'text') {

@@ -3,7 +3,6 @@
 import type { ReactNode } from 'react';
 import { useEffect } from 'react';
 import { Nav } from '../components/Nav';
-import { NeedsYou } from '../components/NeedsYou';
 import { AuthGate } from '../components/AuthGate';
 import { AccountMenu } from '../components/AccountMenu';
 import { ErrorProvider, useError } from '../contexts/ErrorContext';
@@ -36,7 +35,6 @@ function ClientLayout({ children }: { children: ReactNode }) {
         </div>
       </header>
       <AuthGate>
-        <NeedsYou />
         <div className="wrap">{children}</div>
       </AuthGate>
       <RateLimitModal
