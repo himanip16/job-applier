@@ -2,6 +2,16 @@ import { prisma, Prisma } from '../../lib/db.js';
 import { loadScoringContext, scoreLexically, serialiseReasons } from '../scoring.js';
 
 /**
+ * Coalesce rescoreLexical calls per profile to avoid redundant re-rankings.
+ *
+ * Multiple operations (reject, shortlist, apply, applied) trigger rescoreLexical,
+ * which can be expensive. This ensures only one rescore runs at a time per profile,
+ * and if multiple requests come in while one is running, only one more runs after.
+ */
+const pendingRescores = new Map<string, { timer: NodeJS.Timeout; count: number }>();
+const RESCORE_COALESCE_MS = 500; // Wait 500ms for more requests before running
+
+/**
  * Re-apply the lexical score to every undecided lead.
  *
  * Called immediately after each decision, because the whole promise of the
@@ -15,7 +25,40 @@ import { loadScoringContext, scoreLexically, serialiseReasons } from '../scoring
  * dominates, so re-deriving it from word counts alone would be a downgrade.
  * Their lexical component is refreshed on the next full rescore instead.
  */
-export async function rescoreLexically(profileId: string): Promise<number> {
+export async function rescoreLexical(profileId: string): Promise<number> {
+  // If a rescore is already pending for this profile, just increment the count
+  const existing = pendingRescores.get(profileId);
+  if (existing) {
+    existing.count++;
+    return 0; // Return 0 to indicate this was coalesced
+  }
+
+  // Set up a new pending rescore
+  const timer = setTimeout(async () => {
+    const pending = pendingRescores.get(profileId);
+    if (!pending) return;
+
+    // Clear the pending entry
+    pendingRescores.delete(profileId);
+
+    // Run the actual rescore
+    try {
+      await rescoreLexicalImpl(profileId);
+    } catch (error) {
+      console.error(`Error in coalesced rescore for profile ${profileId}:`, error);
+    }
+
+    // If more requests came in while this was running, schedule another
+    if (pending.count > 1) {
+      await rescoreLexical(profileId);
+    }
+  }, RESCORE_COALESCE_MS);
+
+  pendingRescores.set(profileId, { timer, count: 1 });
+  return 0; // Return 0 to indicate this was deferred
+}
+
+async function rescoreLexicalImpl(profileId: string): Promise<number> {
   const scoring = await loadScoringContext(profileId);
   const leads = await prisma.jobLead.findMany({
     where: { profileId, status: 'NEW', deepScored: false },

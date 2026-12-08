@@ -7,7 +7,11 @@ import { settle } from '../../browser/steps.js';
 import { dayMonthYearHint } from '../../engine/repeatableSections.js';
 
 /**
- * TurboHire (app.turbohire.co/job/publicjobs/<token>).
+ * TurboHire (app.turbohire.co/job/publicjobs/<token> and idfy.turbohire.co/job/publicjobs/<token>).
+ *
+ * IDfy (idfy.turbohire.co) uses TurboHire as their ATS. URLs may include a
+ * source tracking parameter (e.g., ?so=li for LinkedIn) but should be treated
+ * as TurboHire, not as LinkedIn.
  *
  * A Material-UI single-page app; class names (`jss310`) and `data_testid`
  * hashes are build output and mean nothing. The one stable handle is the
@@ -34,7 +38,8 @@ export const turboHireAdapter: AtsAdapter = {
   id: 'turbohire',
 
   matches(url) {
-    return /^https?:\/\/([^/]+\.)?turbohire\.co\//i.test(url);
+    // Match both turbohire.co and idfy.turbohire.co (IDfy uses TurboHire as their ATS)
+    return /^https?:\/\/(idfy\.|([^/]+\.)?)?turbohire\.co\//i.test(url);
   },
 
   async openApplicationForm(page, url) {

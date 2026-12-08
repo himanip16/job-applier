@@ -1,6 +1,6 @@
 import 'dotenv/config';
 import { prisma } from '../lib/db.js';
-import { rescoreLexically } from '../discovery/rescoring/lexicalRescoring.js';
+import { rescoreLexical } from '../discovery/rescoring/lexicalRescoring.js';
 
 async function main() {
   const profile = await prisma.profile.findFirst();
@@ -12,7 +12,7 @@ async function main() {
   console.log('[runRescore] profileId:', profileId);
 
   try {
-    const updated = await rescoreLexically(profileId);
+    const updated = await rescoreLexical(profileId);
     console.log('[runRescore] leads updated lexically:', updated);
   } catch (err) {
     console.error('[runRescore] failed:', (err as Error).message);

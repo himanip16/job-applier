@@ -12,7 +12,7 @@ const { prisma } = await import('../src/lib/db.js');
 const { generate } = await import('../src/llm/client.js');
 const { deepScoreLeads } = await import('../src/discovery/deepScore.js');
 const { rescoreLeads } = await import('../src/discovery/rescoring/llmRescoring.js');
-const { rescoreLexically } = await import('../src/discovery/rescoring/lexicalRescoring.js');
+const { rescoreLexical } = await import('../src/discovery/rescoring/lexicalRescoring.js');
 const { buildRejectionHistory } = await import('../src/discovery/scoring.js');
 const { buildSearchPlan } = await import('../src/discovery/searchQueries.js');
 
@@ -71,7 +71,7 @@ describe('scores are not candidate decisions', () => {
 
   it('keeps an irrelevant job reviewable after a lexical rescore', async () => {
     const lead = await makeLead({ title: 'Technical Recruiter' });
-    await rescoreLexically(profileId);
+    await rescoreLexical(profileId);
     const saved = await prisma.jobLead.findUniqueOrThrow({ where: { id: lead.id } });
     expect(saved.status).toBe('NEW');
     expect(saved.decidedAt).toBeNull();

@@ -4,7 +4,7 @@ import { bus } from '../lib/events.js';
 import { newPage } from '../browser/session.js';
 import { loadScoringContext } from './scoring.js';
 import { rescoreLeads } from './rescoring/llmRescoring.js';
-import { rescoreLexically } from './rescoring/lexicalRescoring.js';
+import { rescoreLexical } from './rescoring/lexicalRescoring.js';
 import { collectSource } from './catalog.js';
 import { DEFAULT_DEEP_SCORE_TOP, deepScoreLeads } from './deepScore.js';
 import { admitRanked, emptyTally, openIntake } from './leadIntake.js';
@@ -105,7 +105,7 @@ export async function crawlAll(
   // added. Leads stored before the resume was uploaded - or before the scorer
   // learned to use it - are still carrying the score they were created with,
   // and nothing else would ever revisit them.
-  report.rerankedExisting = await rescoreLexically(profileId);
+  report.rerankedExisting = await rescoreLexical(profileId);
 
   bus.emit('crawl', report);
   return report;

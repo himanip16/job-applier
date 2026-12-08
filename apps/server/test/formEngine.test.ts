@@ -547,3 +547,29 @@ describe("Lever's custom questions, as jobs.lever.co actually serves them", () =
     await page.close();
   }, 60_000);
 });
+
+describe('button dropdowns (input[type="button"] with aria-haspopup)', () => {
+  /**
+   * Revolut and similar sites use <input type="button" aria-haspopup="listbox">
+   * for dropdowns instead of <select> or react-select. These were not being
+   * extracted because the selector only looked for <button> elements.
+   */
+  it('extracts input[type="button"] dropdowns with aria-haspopup', async () => {
+    const page = await open('button-dropdown.html');
+    const fields = await extractFields(page, { harvestComboboxOptions: false });
+    const byLabel = (needle: string) =>
+      fields.find((f) => f.label.toLowerCase().includes(needle.toLowerCase()));
+
+    const country = byLabel('current country');
+    expect(country).toBeTruthy();
+    expect(country?.widget).toBe('workday-dropdown');
+    expect(country?.kind).toBe('SELECT');
+
+    const location = byLabel('preferred work locations');
+    expect(location).toBeTruthy();
+    expect(location?.widget).toBe('workday-dropdown');
+    expect(location?.kind).toBe('SELECT');
+
+    await page.close();
+  }, 60_000);
+});

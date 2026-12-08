@@ -155,5 +155,5 @@ export async function validateApplicationEligibility(
 
 // Re-export types and other utilities
 export type { ValidationResult, ValidationReport } from './types.js';
-export { getApplicationBudgetStatus } from './budgetValidator.js';
+export { validateApplicationBudget, getApplicationBudgetStatus } from './budgetValidator.js';
 export { isEmergencyKillSwitchActive, toggleEmergencyKillSwitch } from '../killSwitch.js';

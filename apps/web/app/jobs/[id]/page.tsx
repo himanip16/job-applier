@@ -1,7 +1,7 @@
 'use client';
 
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import { useParams } from 'next/navigation';
+import { useCallback, useEffect, useState, useRef, type ReactNode } from 'react';
+import { useParams, useRouter } from 'next/navigation';
 import { api } from '../../../lib/api';
 import Header from '../components/Header';
 import { Loading } from '../../../components/Loading';
@@ -22,6 +22,9 @@ import s from '../job.module.css';
 
 export default function JobPage() {
   const params = useParams<{ id: string }>();
+  const router = useRouter();
+  const idRef = useRef(params.id);
+  idRef.current = params.id;
   const [d, setD] = useState<Detail | null>(null);
   const [error, setError] = useState<string | null>(null); // page-load errors
   const [rescoreError, setRescoreError] = useState<string | null>(null); // rescore-only errors
@@ -31,10 +34,13 @@ export default function JobPage() {
   const [prefs] = useApplyPrefs();
   const [applying, setApplying] = useState(false);
   const [applyError, setApplyError] = useState<string | null>(null);
+  const [refreshError, setRefreshError] = useState<string | null>(null);
+  const applyingRef = useRef(false);
 
-  const load = useCallback(async () => {
-    setError(null);
-    setD(await api<Detail>(`/api/jobs/${params.id}`));
+  const reload = useCallback(async () => {
+    const id = params.id;
+    const next = await api<Detail>(`/api/jobs/${id}`);
+    if (idRef.current === id) setD(next); // ignore late answers for an old id
   }, [params.id]);
 
   // The URL id can be a job, a lead or an application; the lead routes need
@@ -47,13 +53,19 @@ export default function JobPage() {
     setRescoreBusy(true);
     try {
       await api(`/api/leads/${leadId}/rescore`, { method: 'POST' });
-      await load();
     } catch (e) {
       setRescoreError((e as Error).message);
+      setRescoreBusy(false);
+      return;
+    }
+    try {
+      await reload();
+    } catch (e) {
+      setRefreshError(`Rescored, but could not refresh the page: ${(e as Error).message}`);
     } finally {
       setRescoreBusy(false);
     }
-  }, [leadId, load]);
+  }, [leadId, reload]);
 
   // Throws on failure so the dialog can show the error and stay open.
   const handleReject = useCallback(async (category?: string, reason?: string) => {
@@ -62,14 +74,17 @@ export default function JobPage() {
       method: 'POST',
       body: JSON.stringify({ category, reason }),
     });
-    await load();
-    setRejecting(false);
-  }, [leadId, load]);
+    setRejecting(false); // rejected for sure, close now
+    reload().catch((e) =>
+      setRefreshError(`Rejected, but could not refresh the page: ${(e as Error).message}`));
+  }, [leadId, reload]);
 
   // Start a run, the same way Find work and Runs do. A job reached from the
   // queue goes through its lead so the queue learns from the decision.
   const handleApply = useCallback(async () => {
-    if (!d) return;
+    if (!d || applyingRef.current) return;
+    if (d.application) return; // already has an application
+    applyingRef.current = true;
     setApplyError(null);
     setApplying(true);
     try {
@@ -82,19 +97,33 @@ export default function JobPage() {
             method: 'POST',
             body: JSON.stringify({ url: d.job.url, autoStart: true, writeCoverLetter: prefs.writeCoverLetter }),
           });
-      window.location.href = `/applications/${r.applicationId}`;
+      router.push(`/applications/${r.applicationId}`);
     } catch (e) {
       setApplyError((e as Error).message);
       setApplying(false);
+      applyingRef.current = false;
     }
-  }, [d, prefs]);
+  }, [d, prefs, router]);
 
   useEffect(() => {
-    load().catch((e) => setError((e as Error).message));
+    let alive = true;
+    setD(null);
+    setError(null);
+    setRejecting(false);
+    setRescoreError(null);
+    setApplyError(null);
+    setRefreshError(null);
+    api<Detail>(`/api/jobs/${params.id}`)
+      .then((r) => alive && setD(r))
+      .catch((e) => alive && setError((e as Error).message));
+    return () => { alive = false; };
+  }, [params.id]);
+
+  useEffect(() => {
     api<{ rejectCategories: string[] }>('/api/sources')
       .then((r) => setCategories(r.rejectCategories))
       .catch(() => {});
-  }, [load]);
+  }, []);
 
   if (error) {
     return (
@@ -102,6 +131,7 @@ export default function JobPage() {
         <section className={s.card}>
           <h2 style={{ margin: 0 }}>Cannot load this job</h2>
           <div className={`notice bad ${s.message}`}>{error}</div>
+          <button className={s.pill} onClick={() => window.location.reload()}>Retry</button>
         </section>
       </div>
     );
@@ -110,6 +140,7 @@ export default function JobPage() {
 
   return (
     <div className={s.page}>
+      {refreshError && <div className="notice bad">{refreshError}</div>}
       <Header
         d={d}
         onReject={() => setRejecting(true)}
@@ -159,27 +190,18 @@ function RejectDialog({
   const [error, setError] = useState<string | null>(null);
 
   function toggleCategory(category: string) {
-    setSelectedCategories(prev =>
-      prev.includes(category)
-        ? prev.filter(c => c !== category)
-        : [...prev, category]
-    );
+    setSelectedCategories((prev) => (prev[0] === category ? [] : [category]));
   }
 
   async function submit() {
     setBusy(true);
     setError(null);
-    try {
-      await onDone(selectedCategories[0] ?? undefined, reason.trim() || undefined);
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
+    await onDone(selectedCategories[0] ?? undefined, reason.trim() || undefined);
+    setBusy(false);
   }
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
+    <div className="modal-backdrop" onClick={busy ? undefined : onClose}>
       <div className="modal" style={{ borderRadius: 26 }} onClick={(event) => event.stopPropagation()}>
         <h2 style={{ margin: '0 0 .2rem' }}>Not for you</h2>
         <p className="sub">{title} at {companyName}. Why isn't this a fit? Optional, but it helps improve your matches.</p>
@@ -188,11 +210,11 @@ function RejectDialog({
             {categories.map((value) => (
               <button
                 key={value}
-                className={`${s.toggle} ${selectedCategories.includes(value) ? s.toggleOn : ''}`}
-                aria-pressed={selectedCategories.includes(value)}
+                className={`${s.toggle} ${selectedCategories[0] === value ? s.toggleOn : ''}`}
+                aria-pressed={selectedCategories[0] === value}
                 onClick={() => toggleCategory(value)}
               >
-                {selectedCategories.includes(value) && <span style={{ marginRight: '.3rem', display: 'inline-flex', alignItems: 'center' }}><Icon name="check" size={14} /></span>}
+                {selectedCategories[0] === value && <span style={{ marginRight: '.3rem', display: 'inline-flex', alignItems: 'center' }}><Icon name="check" size={14} /></span>}
                 {value}
               </button>
             ))}
@@ -209,7 +231,7 @@ function RejectDialog({
         {error && <div className="notice bad" style={{ marginBottom: '.7rem' }}>{error}</div>}
         <div className={s.actions} style={{ marginTop: 0 }}>
           <button className={`${s.pill} primary`} disabled={busy} onClick={submit}>{busy ? 'Saving…' : 'Save reason'}</button>
-          <button className={s.pill} onClick={onClose}>Skip</button>
+          <button className={s.pill} disabled={busy} onClick={() => submit()}>Skip</button>
         </div>
       </div>
     </div>
@@ -289,7 +311,7 @@ function MatchPanel({
         </div>
       )}
 
-      {!m.deepScored && (
+      {!modelRead && (
         <div className={s.callout}>
           <span>
             <strong>Counted, not read.</strong> A crawl only sends its most promising finds to a
@@ -304,19 +326,19 @@ function MatchPanel({
       <div className={s.columns}>
         <Points
           title="Why it fits"
-          items={m.forIt}
+          items={m.forIt ?? []}
           marker="✓"
           colour="var(--good)"
           fallbackTitle="Words in common"
-          fallbackTerms={m.sharedTerms?.length ? m.sharedTerms : m.likedTerms}
+          fallbackTerms={(m.sharedTerms?.length ? m.sharedTerms : m.likedTerms) ?? []}
         />
         <Points
           title="Gaps and concerns"
-          items={m.againstIt}
+          items={m.againstIt ?? []}
           marker="△"
           colour="var(--warn)"
           fallbackTitle="Words counting against"
-          fallbackTerms={m.missingTerms?.length ? m.missingTerms : m.dislikedTerms}
+          fallbackTerms={(m.missingTerms?.length ? m.missingTerms : m.dislikedTerms) ?? []}
         />
       </div>
     </section>
@@ -454,14 +476,10 @@ function ApplicationPanel({ d }: { d: Detail }) {
       </div>
 
       <div className={s.actions}>
-        <a href={`/applications/${a.id}`}>
-          <button className={`${s.pill} ${f.needsYou > 0 || a.status === 'REVIEW' ? 'primary' : ''}`}>
-            {a.status === 'REVIEW' ? 'Review and submit' : 'Open the run'}
-          </button>
+        <a href={`/applications/${a.id}`} className={`${s.pill} ${f.needsYou > 0 || a.status === 'REVIEW' ? 'primary' : ''}`}>
+          {a.status === 'REVIEW' ? 'Review and submit' : 'Open the run'}
         </a>
-        <a href="/resume">
-          <button className={s.pill}>{a.resume.tailored ? 'Re-tailor resume' : 'Tailor resume'}</button>
-        </a>
+        <a href="/resume" className={s.pill}>{a.resume.tailored ? 'Re-tailor resume' : 'Tailor resume'}</a>
       </div>
     </section>
   );
@@ -511,9 +529,7 @@ function InterviewPanel({ d }: { d: Detail }) {
     <section className={s.card}>
       <div className={s.cardHead}>
         <h2>Interviews</h2>
-        <a href="/tracker">
-          <button className={s.pill}>{rounds.length ? 'Edit in tracker' : 'Add a round'}</button>
-        </a>
+        <a href="/tracker" className={s.pill}>{rounds.length ? 'Edit in tracker' : 'Add a round'}</a>
       </div>
 
       {!rounds.length ? (

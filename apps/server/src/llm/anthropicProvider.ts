@@ -7,15 +7,21 @@ import { LlmUnavailableError, type GenerateArgs, type LlmProvider } from './prov
 export class AnthropicProvider implements LlmProvider {
   readonly id = 'anthropic' as const;
   private client: Anthropic | null = null;
+  private readonly overrideApiKey?: string;
+
+  constructor(opts?: { apiKey?: string }) {
+    this.overrideApiKey = opts?.apiKey;
+  }
 
   private sdk(): Anthropic {
-    if (!config.anthropicApiKey) {
+    const apiKey = this.overrideApiKey ?? config.anthropicApiKey;
+    if (!apiKey) {
       throw new LlmUnavailableError(
         'ANTHROPIC_API_KEY is not set. Get one at https://console.anthropic.com, or switch to Gemini with LLM_PROVIDER=gemini.',
         false,
       );
     }
-    this.client ??= new Anthropic({ apiKey: config.anthropicApiKey });
+    this.client ??= new Anthropic({ apiKey });
     return this.client;
   }
 

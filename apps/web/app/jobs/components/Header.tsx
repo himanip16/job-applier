@@ -48,9 +48,7 @@ export function Header({
 
       <div className={s.actions}>
         {nextAction && (
-          <a href={nextAction.href}>
-            <button className={`${s.pill} ${nextAction.urgent ? 'primary' : ''}`}>{nextAction.label}</button>
-          </a>
+          <a href={nextAction.href} className={`${s.pill} ${nextAction.urgent ? 'primary' : ''}`}>{nextAction.label}</a>
         )}
         {d.job.url && onApply && canApply && (
           <button className={`${s.pill} ${nextAction?.urgent ? '' : 'primary'}`} onClick={onApply} disabled={applying}>
@@ -58,9 +56,7 @@ export function Header({
           </button>
         )}
         {d.job.url && (
-          <a href={d.job.url} target="_blank" rel="noreferrer">
-            <button className={s.pill}>Open posting ↗</button>
-          </a>
+          <a href={d.job.url} target="_blank" rel="noreferrer" className={s.pill}>Open posting ↗</a>
         )}
         {d.lead && d.lead.status !== 'REJECTED' && onReject && (
           <button className={s.quiet} onClick={onReject}>Not for me</button>

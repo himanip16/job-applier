@@ -5,6 +5,9 @@ import { API_SOURCES } from './sources/index.js';
 /** The boards the app has form adapters for. */
 const AUTO_APPLY = new Set(API_SOURCES.map((s) => s.id));
 
+/** Known ATS adapter IDs - map unknown ones to null before the UI sees them. */
+const KNOWN_ADAPTERS = new Set(API_SOURCES.map((s) => s.id));
+
 export interface LeadRow {
   id: string;
   url: string;
@@ -51,8 +54,11 @@ export function formatLeads(
 
   return leads.map((l) => {
     const rep = report(l.companyName);
+    // Map unknown ATS adapters to null before the UI sees them
+    const ats = KNOWN_ADAPTERS.has(l.ats) ? l.ats : null;
     return {
       ...l,
+      ats,
       descriptionText: l.descriptionText?.slice(0, 600) ?? null,
       tier: facts(l.companyName)?.tier ?? null,
       autoApply: AUTO_APPLY.has(l.ats),

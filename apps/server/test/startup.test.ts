@@ -10,7 +10,7 @@ vi.mock('../src/lib/schemaCheck.js', () => ({ schemaProblem: mocks.schema }));
 vi.mock('../src/lib/secrets.js', () => ({ loadSettings: mocks.settings }));
 vi.mock('../src/lib/scheduler.js', () => ({ startScheduler: mocks.scheduler }));
 vi.mock('../src/engine/leadSync.js', () => ({ reconcileLeads: mocks.reconcile }));
-vi.mock('../src/discovery/rescoring/lexicalRescoring.js', () => ({ rescoreLexically: mocks.rescore }));
+vi.mock('../src/discovery/rescoring/lexicalRescoring.js', () => ({ rescoreLexical: mocks.rescore }));
 vi.mock('../src/automation/workerRuntime.js', () => ({ startApplicationWorker: mocks.worker }));
 const { prepareRuntime, startBackgroundWork } = await import('../src/app/startup.js');
 

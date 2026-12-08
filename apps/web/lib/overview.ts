@@ -17,7 +17,7 @@ import { api, ApiError } from './api';
  */
 
 export interface Overview {
-  setup: { id: string; label: string; done: boolean; detail: string; href: string | null }[];
+  setup: { id: string; label: string; done: boolean; detail: string; href: string | null; cta: string | null; primary: boolean }[];
   ready: boolean;
   needsYou: {
     needsInput: number;

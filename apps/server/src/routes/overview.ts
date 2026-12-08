@@ -152,6 +152,8 @@ export function registerOverviewRoutes(app: FastifyInstance) {
         done: schema === null,
         detail: schema ?? 'Client, schema and tables all match.',
         href: null,
+        cta: null,
+        primary: false,
       },
       {
         id: 'model',
@@ -161,6 +163,8 @@ export function registerOverviewRoutes(app: FastifyInstance) {
           ? `${activeModels().provider} · ${activeModels().writing}`
           : 'Gemini has a free tier. Paste the key on the settings page — no restart needed.',
         href: '/settings',
+        cta: 'Add key',
+        primary: true,
       },
       {
         id: 'profile',
@@ -168,6 +172,8 @@ export function registerOverviewRoutes(app: FastifyInstance) {
         done: Boolean(profile?.user?.email && profile?.fullName),
         detail: profile?.user ? `${profile.fullName} · ${profile.user.email}` : 'Name, contact and links fill half of every form directly.',
         href: '/profile',
+        cta: 'Fill in',
+        primary: false,
       },
       {
         id: 'resume',
@@ -177,6 +183,8 @@ export function registerOverviewRoutes(app: FastifyInstance) {
           ? `${profile.resumes.length} on file`
           : 'Attached to applications, and the only thing claims can be grounded in.',
         href: '/profile',
+        cta: 'Upload',
+        primary: false,
       },
       {
         id: 'facts',
@@ -187,6 +195,8 @@ export function registerOverviewRoutes(app: FastifyInstance) {
             ? `${standingAnswers} recorded`
             : `${standingAnswers} of ~11 filled. Each one is a popup you will not see later.`,
         href: '/profile',
+        cta: 'Answer',
+        primary: false,
       },
       {
         id: 'search',
@@ -198,6 +208,8 @@ export function registerOverviewRoutes(app: FastifyInstance) {
             : 'Ready. Hit "Find jobs for me" and it will go looking.'
           : 'Paste a Firecrawl key on the settings page and it will find openings on its own.',
         href: '/settings',
+        cta: 'Add key',
+        primary: false,
       },
     ];
 

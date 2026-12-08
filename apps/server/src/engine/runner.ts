@@ -25,6 +25,8 @@ import { abandon, release, questionsKey, reviewKey, blockerKey } from './waiters
 import { watchLeftOpenTab } from './manualSubmit.js';
 import { BrowserEdits } from './browserEdits.js';
 import { PostingGoneError, postingGone, removeDeadPosting } from './deadPosting.js';
+import { isEmergencyKillSwitchActive } from './killSwitch.js';
+import { validateApplicationBudget } from './validation/index.js';
 
 export { SubmissionBudgetError } from './submissionBudget.js';
 
@@ -51,6 +53,25 @@ export async function runApplication(applicationId: string): Promise<void> {
   });
 
   if (app.status !== 'QUEUED' || app.reconciliationRequired || app.submittedAt) return;
+
+  // Re-check kill switch at submit time to catch mid-queue activations
+  if (await isEmergencyKillSwitchActive()) {
+    await prisma.application.update({
+      where: { id: applicationId },
+      data: { status: 'FAILED', blockedReason: 'Emergency kill switch is active - all applications are blocked' },
+    });
+    return;
+  }
+
+  // Re-check application budget at submit time to catch mid-queue exhaustion
+  const budgetCheck = await validateApplicationBudget(app.profileId);
+  if (!budgetCheck.passed) {
+    await prisma.application.update({
+      where: { id: applicationId },
+      data: { status: 'FAILED', blockedReason: budgetCheck.reason },
+    });
+    return;
+  }
 
   let adapter = adapterFor(app.job.url);
   let formUrl = app.job.url;

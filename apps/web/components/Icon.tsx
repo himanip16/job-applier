@@ -58,6 +58,12 @@ export function Icon({
   className?: string;
   strokeWidth?: number;
 }) {
+  const path = PATHS[name];
+  if (!path) {
+    console.error(`Icon "${name}" not found in PATHS`);
+    return null;
+  }
+
   return (
     <svg
       width={size}
@@ -72,7 +78,7 @@ export function Icon({
       aria-hidden
       focusable="false"
     >
-      {PATHS[name].split(' M').map((d, i) => (
+      {path.split(' M').map((d, i) => (
         <path key={i} d={i === 0 ? d : `M${d}`} />
       ))}
     </svg>

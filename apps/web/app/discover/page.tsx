@@ -409,23 +409,25 @@ export default function DiscoverPage() {
     // Open the tab now, inside the click, so the popup blocker allows it;
     // it is pointed at the application once the server has made one.
     const tab = action === 'apply' ? window.open('about:blank', '_blank') : null;
+    let applied = false;
     try {
       if (action === 'apply') {
         const r = await api<{ applicationId: string }>(`/api/leads/${lead.id}/apply`, {
           method: 'POST',
           body: JSON.stringify({ writeCoverLetter: prefs.writeCoverLetter, autoTailorResume: prefs.tailorResume }),
         });
+        applied = true;
         const href = `/applications/${r.applicationId}`;
         if (tab) tab.location.href = href;
         else window.open(href, '_blank');
-        await load();
+        await load().catch(() => {}); // A failed refresh is not a failed apply
         return;
       }
       await api(`/api/leads/${lead.id}/${action === 'applied' ? 'applied' : 'shortlist'}`, { method: 'POST' });
       if (action === 'applied') setFlash(`Marked "${lead.title}" as applied. It is in the tracker now, and out of the queue.`);
       await load();
     } catch (e) {
-      tab?.close();
+      if (!applied) tab?.close();
       setLeadErrors((prev) => ({ ...prev, [lead.id]: (e as Error).message }));
     } finally {
       setBusy(null);
@@ -447,12 +449,14 @@ export default function DiscoverPage() {
       });
       const failed = r.results.filter((x) => !x.ok);
       setLeadErrors(Object.fromEntries(failed.map((x) => [x.id, x.error ?? 'Could not read it.'])));
+      const rest = picked.slice(batch.length);
+      setPicked([...failed.map((x) => x.id), ...rest]);
+      const restMsg = rest.length > 0 ? ` ${rest.length} more still ticked.` : '';
       setFlash(
         `Read ${r.rescored} posting${r.rescored === 1 ? '' : 's'} in full and re-scored ${r.rescored === 1 ? 'it' : 'them'}.` +
-          (failed.length ? ` ${failed.length} could not be read — see the rows below.` : ''),
+          (failed.length ? ` ${failed.length} could not be read — see the rows below.` : '') +
+          restMsg,
       );
-      // Keep the failures ticked so a retry is one press.
-      setPicked(failed.map((x) => x.id));
       await load();
     } catch (e) {
       setError((e as Error).message);
@@ -503,6 +507,8 @@ export default function DiscoverPage() {
       })
       .catch((e) => {
         setError((e as Error).message);
+      })
+      .finally(() => {
         setBusy(null);
       });
   }
@@ -523,7 +529,7 @@ export default function DiscoverPage() {
         for (let p = 1; ; p++) {
           // Apply the same filters as the list: excludeSenior, country, etc.
           const filterParams = queryString(
-            { ...view, status, sort: 'score', minScore: String(AUTO_APPLY_MIN_MATCH) },
+            { ...view, status, sort: 'score', minScore: String(AUTO_APPLY_MIN_MATCH), limit: 100 },
             p,
           );
           const r = await api<{ leads: Lead[]; pages: number }>(`/api/leads?${filterParams}`);
@@ -533,7 +539,12 @@ export default function DiscoverPage() {
         }
         if (leadsToApply.length >= MAX_BULK_SIZE) break;
       }
-      leadsToApply = leadsToApply.slice(0, MAX_BULK_SIZE);
+      // Deduplicate by id to handle pagination over changing scores
+      const uniqueLeads = new Map<string, Lead>();
+      for (const lead of leadsToApply) {
+        uniqueLeads.set(lead.id, lead);
+      }
+      leadsToApply = Array.from(uniqueLeads.values()).slice(0, MAX_BULK_SIZE);
     } catch (e) {
       setError((e as Error).message);
       return;
@@ -628,7 +639,7 @@ export default function DiscoverPage() {
       parts.push(`${failedIds.length} could not be queued — see the rows below.`);
     }
     setFlash(parts.join(' '));
-    await load();
+    await load().catch((e) => setError(`Auto-apply succeeded, but could not refresh the list: ${e.message}`));
   }
 
   const pageIds = leads.map((l) => l.id);
@@ -700,7 +711,7 @@ export default function DiscoverPage() {
                   title={`Apply to every job at ${AUTO_APPLY_MIN_MATCH}%+ match and submit each without asking. You confirm the count first.`}
                 >
                   <Icon name="send" className={busy === 'collect' ? 'spin' : undefined} />
-                  <span>{applying ?? (busy === 'collect' ? 'Finding matches…' : `Apply to all ${AUTO_APPLY_MIN_MATCH}%+ matches`)}<span className={styles.menuHint}>Auto-apply to all jobs with strong match scores</span></span>
+                  <span>{applying ?? (busy === 'collect' ? 'Finding matches…' : `Apply to all ${AUTO_APPLY_MIN_MATCH}%+ matches`)}<span className={styles.menuHint}>Auto-apply to filtered jobs with strong match scores</span></span>
                 </button>
                 <button type="button" disabled={busy !== null} onClick={() => setAsking('recheck')} title="Re-check every job in For you and Saved: remove the ones no longer available, too old, too senior or junior, or in the wrong country, and keep only the best few per company. Never adds jobs.">
                   <Icon name="checkCircle" className={busy === 'recheck' ? 'spin' : undefined} />
@@ -872,7 +883,7 @@ export default function DiscoverPage() {
           onDone={async (message) => {
             setCleaning(false);
             setFlash(message);
-            await load();
+            await load().catch((e) => setError(`Cleanup succeeded, but could not refresh the list: ${e.message}`));
           }}
         />
       )}

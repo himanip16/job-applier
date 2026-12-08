@@ -195,7 +195,14 @@ function workdayHolds(want: string, chosen: string[]): boolean {
 export async function fillWorkdayDropdown(page: Page, field: FormField, want: string): Promise<void> {
   const button = page.locator(field.selector).first();
   await button.waitFor({ state: 'attached', timeout: FIELD_TIMEOUT_MS });
-  if (showsChosenOption(field, want, normalizeLabel(await button.innerText().catch(() => '')))) return;
+  // For input[type="button"], check the value attribute; for buttons, check innerText
+  const current = await button.evaluate((el) => {
+    if (el.tagName.toLowerCase() === 'input') {
+      return (el as HTMLInputElement).value || '';
+    }
+    return el.innerText || '';
+  }).catch(() => '');
+  if (showsChosenOption(field, want, normalizeLabel(current))) return;
   await button.scrollIntoViewIfNeeded().catch(() => {});
   await button.click({ timeout: FIELD_TIMEOUT_MS });
 

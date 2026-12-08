@@ -24,15 +24,21 @@ import { LlmUnavailableError, type GenerateArgs, type LlmProvider } from './prov
 export class GeminiProvider implements LlmProvider {
   readonly id = 'gemini' as const;
   private client: GoogleGenAI | null = null;
+  private readonly overrideApiKey?: string;
+
+  constructor(opts?: { apiKey?: string }) {
+    this.overrideApiKey = opts?.apiKey;
+  }
 
   private sdk(): GoogleGenAI {
-    if (!config.geminiApiKey) {
+    const apiKey = this.overrideApiKey ?? config.geminiApiKey;
+    if (!apiKey) {
       throw new LlmUnavailableError(
         'GEMINI_API_KEY is not set. Get one free at https://aistudio.google.com/apikey and put it in .env.',
         false,
       );
     }
-    this.client ??= new GoogleGenAI({ apiKey: config.geminiApiKey });
+    this.client ??= new GoogleGenAI({ apiKey });
     return this.client;
   }
 
@@ -133,7 +139,8 @@ export class GeminiProvider implements LlmProvider {
    * The SDK has no list method, so this is the raw REST endpoint.
    */
   async listModels(): Promise<string[]> {
-    if (!config.geminiApiKey) return [];
+    const apiKey = this.overrideApiKey ?? config.geminiApiKey;
+    if (!apiKey) return [];
     try {
       const models: string[] = [];
       let nextPageToken: string | null = null;
@@ -147,7 +154,7 @@ export class GeminiProvider implements LlmProvider {
         }
 
         const res = await fetch(url.toString(), {
-          headers: { 'x-goog-api-key': config.geminiApiKey },
+          headers: { 'x-goog-api-key': apiKey },
           signal: AbortSignal.timeout(10000), // 10 second timeout
         });
 

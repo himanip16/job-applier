@@ -47,12 +47,19 @@ export async function assertWorker(): Promise<void> {
       where: { leaseKey: KEY, instanceId: workerId, status: 'ACTIVE', expiresAt: { gt: new Date() } },
     })) throw new Error('Application worker lease was lost; execution stopped.');
   } catch (error) {
-    // Re-throw lease loss errors, but log transient DB errors
+    // Re-throw lease loss errors
     if (error instanceof Error && error.message.includes('lease was lost')) {
       throw error;
     }
-    console.error('[worker] Lease assertion failed (transient):', error);
-    // Don't throw on transient errors - let the renewal loop handle it
+    // For Prisma connection errors (P1017, P2024), log but don't throw
+    // These are transient and the renewal loop will handle them
+    if (error && typeof error === 'object' && 'code' in error && (error.code === 'P1017' || error.code === 'P2024')) {
+      console.error('[worker] Lease assertion failed (transient connection error):', error);
+      return;
+    }
+    // Re-throw other errors
+    console.error('[worker] Lease assertion failed:', error);
+    throw error;
   }
 }
 

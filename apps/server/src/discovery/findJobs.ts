@@ -7,7 +7,7 @@ import { crawlCareersPage, sourceById, type DiscoveredJob, type FetchHints } fro
 import { admitRanked, emptyTally, openIntake } from './leadIntake.js';
 import { screen } from './screening.js';
 import { buildSearchPlan, jobMatchesPlan, type SearchPlan } from './searchQueries.js';
-import { rescoreLexically } from './rescoring/lexicalRescoring.js';
+import { rescoreLexical } from './rescoring/lexicalRescoring.js';
 import { loadScoringContext } from './scoring.js';
 import { DEFAULT_DEEP_SCORE_TOP, deepScoreLeads } from './deepScore.js';
 import { registerCompany } from './companyRegistration.js';
@@ -401,7 +401,15 @@ async function runSearch(
         fetched.push({ company, registered: { id: registered.id, name: company.company }, outcome, jobs });
         if (registered.created) report.companiesRegistered++;
 
-        log(`  ${company.company} (${company.source}): ${jobs.length} opening(s), ${outcome.kept} new`);
+        // Log careers-page with 0 openings as a parse failure
+        if (company.source === 'careers-page' && jobs.length === 0) {
+          const errorMsg = 'could not parse (JS-rendered page or missing careers section)';
+          outcome.error = errorMsg;
+          report.errors.push({ where: company.company, error: errorMsg });
+          log(`  ${company.company} (${company.source}): ${errorMsg}`);
+        } else {
+          log(`  ${company.company} (${company.source}): ${jobs.length} opening(s), ${outcome.kept} new`);
+        }
       } catch (err) {
         outcome.error = (err as Error).message;
         report.errors.push({ where: company.company, error: outcome.error });
@@ -451,6 +459,10 @@ async function runSearch(
           }
         }
         f.outcome.rejections = rejections;
+
+        // Log funnel for this company
+        const funnel = { openings: f.outcome.openings, ...rejections, kept: f.outcome.kept };
+        log(`  ${f.company.company}: ${JSON.stringify(funnel)}`);
       }
     }
   }
@@ -520,7 +532,7 @@ async function runSearch(
   // Re-rank what was already in the queue too. Leads stored before the resume
   // was uploaded - or before the scorer learned to use it - keep the score
   // they were created with unless something goes back for them.
-  report.rerankedExisting = await rescoreLexically(profileId);
+  report.rerankedExisting = await rescoreLexical(profileId);
 
   return report;
 }

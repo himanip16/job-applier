@@ -569,12 +569,13 @@ const EXTRACTOR = () => {
     // "Phone Device Type": a <button aria-haspopup="listbox"> showing the
     // choice, with the real value in a text input beside it. Neither looks
     // like a select, so it was never asked and Workday refused the step.
-    deepAll(root, 'button[aria-haspopup="listbox"]').forEach((b) => {
+    // Also handles input[type="button"] with aria-haspopup (e.g., Revolut forms).
+    deepAll(root, 'button[aria-haspopup="listbox"], input[type="button"][aria-haspopup="listbox"]').forEach((b) => {
       if (!visible(b)) return;
       results.push({
         handle: mark(b),
         name: b.getAttribute('name') || b.getAttribute('id') || '',
-        tag: 'button', type: 'button',
+        tag: b.tagName.toLowerCase(), type: 'button',
         kind: 'SELECT',
         widget: 'workday-dropdown',
         label: labelFor(b),

@@ -11,9 +11,12 @@ import { eachLimited, postingStatus } from './postingStatus.js';
  * this response, and checks still running finish in the background and remove
  * their leads for the next load. Only undecided cards and Saved ones without a
  * run are removed - the same rule as recheckLeads.
+ *
+ * TTL: 6 hours in memory. For production, consider persisting lastChecked timestamps
+ * to the database to survive restarts and support multiple server instances.
  */
 
-const CHECK_EVERY_MS = 6 * 3_600_000;
+const CHECK_EVERY_MS = 6 * 3_600_000; // 6 hours TTL
 const CHECKS_AT_ONCE = 6;
 const lastChecked = new Map<string, number>();
 

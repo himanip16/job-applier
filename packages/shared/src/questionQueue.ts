@@ -1,4 +1,4 @@
-import { matchCanonical } from './canonical.js';
+import { matchCanonical } from './canonical';
 
 export interface QueueQuestion {
   rawLabel: string;

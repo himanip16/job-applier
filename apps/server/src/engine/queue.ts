@@ -7,6 +7,8 @@ import { scheduleRetry } from './applicationReliability.js';
 import { logger } from '../lib/logger.js';
 import { assertWorker, workerId } from '../automation/workerLease.js';
 import { retryableFailure } from '../automation/policy.js';
+import { isEmergencyKillSwitchActive } from './killSwitch.js';
+import { validateApplicationBudget } from './validation/index.js';
 
 // Postgres owns the queue. Memory only tracks browser work in the leased worker.
 const active = new Set<string>();
@@ -102,17 +104,38 @@ async function execute(app: { id: string; profileId: string; tailorRequested: bo
 /** Recovery belongs to the elected worker, never to an API startup. */
 export async function recoverInterruptedRuns(): Promise<number> {
   await assertWorker();
+
+  // Re-check kill switch before recovering any runs
+  if (await isEmergencyKillSwitchActive()) {
+    logger.warn('[recovery] Kill switch active - skipping recovery of interrupted runs');
+    return 0;
+  }
+
   const rows = await prisma.application.findMany({ where: { executionOwner: { not: null } } });
   for (const app of rows) {
     const uncertain = app.reconciliationRequired || app.status === 'SUBMITTING';
     const terminal = ['SUBMITTED', 'CANCELLED', 'FAILED'].includes(app.status);
     const blocked = ['NEEDS_INPUT', 'NEEDS_HUMAN', 'REVIEW'].includes(app.status);
+
+    // Check budget before re-queuing
+    let shouldRequeue = !terminal && !uncertain && !blocked;
+    let budgetReason: string | undefined;
+    if (shouldRequeue) {
+      const budgetCheck = await validateApplicationBudget(app.profileId);
+      if (!budgetCheck.passed) {
+        shouldRequeue = false;
+        budgetReason = budgetCheck.reason;
+        logger.warn({ applicationId: app.id, reason: budgetCheck.reason }, '[recovery] Skipping application due to budget constraints');
+      }
+    }
+
     await prisma.application.updateMany({ where: { id: app.id, executionOwner: app.executionOwner }, data: {
       executionOwner: null, browserSessionId: null,
-      executionRequested: !terminal && !uncertain && !blocked,
-      ...(!terminal ? { status: uncertain || blocked ? 'NEEDS_HUMAN' as const : 'QUEUED' as const,
+      executionRequested: shouldRequeue,
+      ...(!terminal ? { status: uncertain || blocked ? 'NEEDS_HUMAN' as const : (shouldRequeue ? 'QUEUED' as const : 'FAILED' as const),
         blockedReason: uncertain ? 'Worker stopped mid-submit. Confirm the outcome before retrying.'
-          : blocked ? 'Browser session ended after a worker restart. Resume this application to continue.' : 'Resuming after worker restart.' } : {}),
+          : blocked ? 'Browser session ended after a worker restart. Resume this application to continue.'
+          : shouldRequeue ? 'Resuming after worker restart.' : budgetReason || 'Not re-queued due to budget constraints.' } : {}),
     } });
   }
   await prisma.applicationCommand.updateMany({ where: { status: { in: ['PENDING', 'RUNNING'] } }, data: { status: 'FAILED', error: 'Worker restarted; command was not replayed.' } });

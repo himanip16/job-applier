@@ -22,6 +22,8 @@ export interface CleanupOptions {
   quickScoreOnly?: boolean;
   /** Dry run - don't actually delete, just report what would be deleted */
   dryRun?: boolean;
+  /** Confirmation token required when dryRun is false */
+  confirmToken?: string;
 }
 
 export interface CleanupResult {
@@ -31,4 +33,8 @@ export interface CleanupResult {
   byStatus: Record<string, number>;
   /** Sample of lead titles that would be/were deleted */
   samples: string[];
+  /** Whether this was a dry run */
+  dryRun?: boolean;
+  /** Confirmation token (returned in dry run, required for actual deletion) */
+  confirmToken?: string;
 }

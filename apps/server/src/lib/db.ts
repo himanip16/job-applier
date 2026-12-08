@@ -29,10 +29,25 @@ function testDatabaseUrl(): string {
   return url;
 }
 
+// Add connection pool settings to DATABASE_URL to handle transient connection issues
+function augmentDatabaseUrl(url: string): string {
+  const poolUrl = new URL(url);
+  // Add connection pool parameters for PostgreSQL
+  poolUrl.searchParams.set('connection_limit', '10');
+  poolUrl.searchParams.set('pool_timeout', '20');
+  poolUrl.searchParams.set('connect_timeout', '10');
+  return poolUrl.toString();
+}
+
 const client = process.env.VITEST
   ? new PrismaClient({ datasources: { db: { url: testDatabaseUrl() } } })
   : new PrismaClient({
       log: process.env.NODE_ENV === 'development' ? ['error', 'warn'] : ['error'],
+      datasources: {
+        db: {
+          url: process.env.DATABASE_URL ? augmentDatabaseUrl(process.env.DATABASE_URL) : undefined,
+        },
+      },
     });
 
 export const prisma = client.$extends(catalogLeadView).$extends(applicationTransitions);

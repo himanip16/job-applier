@@ -129,7 +129,11 @@ export function registerApplicationRoutes(app: FastifyInstance, requireProfile: 
     application.events.reverse();
     const atWall = isParked(blockerKey(application.id));
     return {
-      application,
+      application: {
+        ...application,
+        // Ensure submittedAt is included even if null
+        submittedAt: application.submittedAt,
+      },
       atWall,
       handoff: application.reconciliationRequired ? 'UNCONFIRMED' : application.status === 'NEEDS_HUMAN' ? handoffKind(application, atWall) : null,
       tabOpen: tabLeftOpen(application.id),

@@ -20,12 +20,15 @@ interface PlanRow {
   rationale?: string;
   filled: boolean;
   error?: string;
+  kind?: string;
+  required?: boolean;
 }
 
 interface AppDetail {
   id: string;
   status: string;
   blockedReason: string | null;
+  submittedAt: string | null;
   coverLetter: string | null;
   fieldPlan: PlanRow[] | null;
   confirmation: string | null;
@@ -128,8 +131,9 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
 
   // Determine if the application is actively running
   const isRunning = ['QUEUED', 'PREPARING', 'FILLING', 'SUBMITTING', 'NEEDS_INPUT', 'REVIEW'].includes(detail.status);
-  const canStart = ['FAILED', 'CANCELLED', 'QUEUED'].includes(detail.status);
-  const canCancel = ['QUEUED', 'PREPARING', 'FILLING', 'SUBMITTING', 'NEEDS_INPUT', 'REVIEW'].includes(detail.status);
+  const isSubmitted = detail.status === 'SUBMITTED';
+  const canStart = ['FAILED', 'CANCELLED', 'QUEUED'].includes(detail.status) && !isSubmitted;
+  const canCancel = ['QUEUED', 'PREPARING', 'FILLING', 'SUBMITTING', 'NEEDS_INPUT', 'REVIEW'].includes(detail.status) && !isSubmitted;
 
   // Format salary if available
   const formatSalary = (min?: number | null, max?: number | null) => {
@@ -143,6 +147,18 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
 
   const salary = formatSalary(detail.job.salaryMin, detail.job.salaryMax);
 
+  // Format blocked reason to remove leaked internal state
+  const formatBlockedReason = (reason: string | null): string | null => {
+    if (!reason) return null;
+    // Remove double periods
+    let cleaned = reason.replace(/\.\.+/g, '.');
+    // Remove leaked state machine strings like "running, submitted, or needs its submission outcome checked"
+    cleaned = cleaned.replace(/running, submitted, or needs its submission outcome checked\.\.?/gi, 'The application status could not be verified.');
+    // Remove other internal state mentions
+    cleaned = cleaned.replace(/This application is running, submitted, or needs its submission outcome checked\.\.?/gi, 'The application status could not be verified.');
+    return cleaned.trim();
+  };
+
   return (
     <>
       {/* Back link */}
@@ -155,9 +171,17 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
       <div className="panel">
         <div className="spread">
           <div style={{ flex: 1, minWidth: 0 }}>
-            <h2 style={{ marginBottom: '.4rem' }}>{detail.job.title === 'pending' ? 'Reading the posting…' : detail.job.title}</h2>
+            <h2 style={{ marginBottom: '.4rem' }}>
+              {detail.job.title === 'pending' ? 'Reading the posting…' :
+               isSubmitted ? `Applied to ${detail.job.title}` : detail.job.title}
+            </h2>
             <p className="sub" style={{ margin: 0, marginBottom: '.6rem' }}>
-              {detail.job.company} · <a href={detail.job.url} target="_blank" rel="noreferrer">{detail.job.ats}</a>
+              {detail.job.company}
+              {detail.job.location && detail.job.ats !== 'generic' && ` · ${detail.job.ats}`}
+              {detail.job.ats === 'generic' && detail.job.location && ` · ${detail.job.location}`}
+              {detail.job.ats !== 'generic' && (
+                <span> · <a href={detail.job.url} target="_blank" rel="noreferrer">View posting</a></span>
+              )}
             </p>
 
             {/* Job details */}
@@ -201,10 +225,21 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
           </div>
 
           <div className="row" style={{ gap: '.5rem', alignItems: 'center', flex: 'none' }}>
-            <span className={`pill ${detail.status}`}>{detail.status.replace('_', ' ')}</span>
+            {isSubmitted && detail.submittedAt ? (
+              <div style={{ textAlign: 'right' }}>
+                <span className={`pill ${detail.status}`} style={{ fontSize: '1rem', padding: '.5rem 1rem', fontWeight: 600 }}>
+                  Submitted
+                </span>
+                <div className="small muted" style={{ marginTop: '.3rem' }}>
+                  {new Date(detail.submittedAt).toLocaleString()}
+                </div>
+              </div>
+            ) : (
+              <span className={`pill ${detail.status}`}>{detail.status.replace('_', ' ')}</span>
+            )}
 
             {/* Action buttons */}
-            {detail.status !== 'SUBMITTED' && (
+            {!isSubmitted && (
               <button
                 className="primary"
                 onClick={async () => {
@@ -312,12 +347,13 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
 
         {actionError && <div className="notice bad" style={{ marginTop: '.9rem' }}>{actionError}</div>}
         {/* NEEDS_HUMAN explains itself in its own panel below; saying it twice is noise. */}
-        {detail.blockedReason && detail.status !== 'NEEDS_HUMAN' && (
+        {/* Don't show blockedReason for SUBMITTED status unless it's a genuine unconfirmed state */}
+        {detail.blockedReason && detail.status !== 'NEEDS_HUMAN' && !isSubmitted && (
           <div
-            className={`notice ${detail.status === 'FAILED' ? 'bad' : detail.status === 'SUBMITTED' ? 'good' : ''}`}
+            className={`notice ${detail.status === 'FAILED' ? 'bad' : ''}`}
             style={{ marginTop: '.9rem' }}
           >
-            {detail.blockedReason}
+            {formatBlockedReason(detail.blockedReason)}
           </div>
         )}
       </div>
@@ -751,27 +787,46 @@ function ReviewPanel({
 }
 
 function FieldPlan({ plan, bare = false }: { plan: PlanRow[]; bare?: boolean }) {
+  // Group related fields (e.g., radio button options) under their parent question
+  // and collapse repeated skipped optional fields
+  const groupedPlan = groupRelatedFields(plan);
+  const { filledRows, skippedCount } = collapseSkippedFields(groupedPlan);
+
   const body = (
     <table>
       <thead>
         <tr><th>Field</th><th>Value</th><th>Where it came from</th></tr>
       </thead>
       <tbody>
-        {plan.map((p, i) => (
+        {filledRows.map((item, i) => (
           <tr key={i}>
-            <td>{p.label}</td>
+            <td>{item.label}</td>
             <td style={{ maxWidth: '22rem' }}>
-              {p.value === null || p.value === ''
+              {item.value === null || item.value === ''
                 ? <span className="muted">— left blank</span>
-                : Array.isArray(p.value) ? p.value.join(', ') : String(p.value)}
-              {p.error && <div className="small" style={{ color: 'var(--bad)' }}>{p.error}</div>}
+                : Array.isArray(item.value) ? item.value.join(', ') : String(item.value)}
+              {item.error && <div className="small" style={{ color: 'var(--bad)' }}>{item.error}</div>}
             </td>
             <td>
-              <span className={`src ${p.source}`}>{p.source.replace('_', ' ')}</span>
-              {p.rationale && <div className="muted small">{p.rationale}</div>}
+              <span className={`src ${item.source}`}>{item.source.replace('_', ' ')}</span>
+              {item.rationale && <div className="muted small">{item.rationale}</div>}
             </td>
           </tr>
         ))}
+        {skippedCount > 0 && (
+          <tr>
+            <td colSpan={3}>
+              <details className="small muted">
+                <summary style={{ cursor: 'pointer', padding: '0.5rem 0' }}>
+                  {skippedCount} optional field{skippedCount === 1 ? '' : 's'} left blank
+                </summary>
+                <div style={{ paddingLeft: '1rem', marginTop: '0.5rem', color: 'var(--text-dim)' }}>
+                  Optional, and nothing in your profile answers them, so they are left blank.
+                </div>
+              </details>
+            </td>
+          </tr>
+        )}
       </tbody>
     </table>
   );
@@ -783,4 +838,116 @@ function FieldPlan({ plan, bare = false }: { plan: PlanRow[]; bare?: boolean }) 
       {body}
     </div>
   );
+}
+
+/**
+ * Groups related fields (e.g., radio button options like pronouns) under a parent label.
+ * Detects consecutive rows that appear to be options of the same question.
+ */
+function groupRelatedFields(plan: PlanRow[]): PlanRow[] {
+  if (!plan || plan.length === 0) return [];
+
+  const result: PlanRow[] = [];
+  let i = 0;
+
+  while (i < plan.length) {
+    const current = plan[i];
+    if (!current) {
+      i++;
+      continue;
+    }
+
+    // Check if this looks like the start of an option group
+    // Criteria: consecutive rows with RADIO/CHECKBOX kind and short labels
+    const optionGroupStart = i;
+    let j = i + 1;
+
+    // Look for consecutive rows that might be options
+    while (j < plan.length) {
+      const nextRow = plan[j];
+      if (!nextRow || !isOptionLike(nextRow) || nextRow.kind !== current.kind) {
+        break;
+      }
+      j++;
+    }
+
+    const groupSize = j - optionGroupStart;
+
+    // If we have a group of 3+ options, treat them as a single question
+    if (groupSize >= 3 && isOptionLike(current)) {
+      // Infer a parent label from the context or use a generic one
+      const parentLabel = inferParentLabel(plan.slice(optionGroupStart, j));
+
+      // Find if any option was selected (has a non-null value)
+      const selectedOption = plan.slice(optionGroupStart, j).find(p => p.value !== null && p.value !== '');
+
+      result.push({
+        label: parentLabel,
+        value: selectedOption ? selectedOption.value : null,
+        source: selectedOption ? selectedOption.source : 'SKIPPED',
+        confidence: selectedOption ? selectedOption.confidence : 0,
+        rationale: selectedOption ? selectedOption.rationale : 'Optional, and nothing in your profile answers it, so it is left blank.',
+        filled: !!selectedOption,
+        error: undefined,
+      });
+
+      i = j;
+    } else {
+      // Not a group, add as-is
+      result.push(current);
+      i++;
+    }
+  }
+
+  return result;
+}
+
+/**
+ * Checks if a row looks like an option (e.g., "He/him", "She/her")
+ */
+function isOptionLike(row: PlanRow): boolean {
+  // Options are typically short (under 30 chars) and don't contain colons or question marks
+  const isShort = row.label.length < 30;
+  const noQuestionWords = !/\?|what|how|why|please|enter|provide/i.test(row.label);
+  const isRadioButton = row.kind ? ['RADIO', 'CHECKBOX'].includes(row.kind) : false;
+  return isShort && noQuestionWords && isRadioButton;
+}
+
+/**
+ * Infers a parent label for a group of options
+ */
+function inferParentLabel(options: PlanRow[]): string {
+  // Check if these look like pronoun options
+  const pronounKeywords = ['he/him', 'she/her', 'they/them', 'prefer not to say', 'other'];
+  const hasPronounOptions = options.some(o =>
+    pronounKeywords.some(k => o.label.toLowerCase().includes(k))
+  );
+
+  if (hasPronounOptions) {
+    return 'Pronouns';
+  }
+
+  // For other option groups, use the first option's label or a generic label
+  // This is a fallback - ideally the data would include the parent question label
+  return options[0]?.label || 'Options';
+}
+
+/**
+ * Collapses repeated skipped optional fields into a single disclosure.
+ * Returns the filled rows and the count of skipped fields.
+ */
+function collapseSkippedFields(plan: PlanRow[]): { filledRows: PlanRow[]; skippedCount: number } {
+  const filledRows: PlanRow[] = [];
+  let skippedCount = 0;
+
+  for (const row of plan) {
+    const isSkippedOptional = !row.filled && !row.required && row.source === 'SKIPPED';
+    if (isSkippedOptional) {
+      skippedCount++;
+    } else {
+      filledRows.push(row);
+    }
+  }
+
+  return { filledRows, skippedCount };
 }

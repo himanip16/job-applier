@@ -133,7 +133,7 @@ export function registerOutreachRoutes(app: FastifyInstance, requireProfile: Req
         // Only check if we have an active sign-in page - prevents creating new pages during polling
         if (signInPage && !signInPage.isClosed()) {
           const loggedIn = await isLoggedIn(signInPage);
-          
+
           if (loggedIn) {
             await prisma.profile.update({
               where: { id: profile.id },
@@ -169,6 +169,26 @@ export function registerOutreachRoutes(app: FastifyInstance, requireProfile: Req
     }
 
     return reply.send({ status: profileData.linkedinConnectionStatus });
+  });
+
+  app.delete('/api/linkedin/connection-status', async (req, reply) => {
+    const profile = await requireProfile(req, reply);
+    if (!profile) return;
+
+    // Clean up any open sign-in page
+    const signInPage = signInPages.get(profile.id);
+    if (signInPage && !signInPage.isClosed()) {
+      await signInPage.close();
+    }
+    signInPages.delete(profile.id);
+
+    // Update status to NOT_CONNECTED
+    await prisma.profile.update({
+      where: { id: profile.id },
+      data: { linkedinConnectionStatus: 'NOT_CONNECTED' },
+    });
+
+    return reply.send({ status: 'NOT_CONNECTED' });
   });
 
   // Cold outreach target routes

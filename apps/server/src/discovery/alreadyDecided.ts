@@ -16,6 +16,9 @@ import { postingUrlKey } from './postingIdentity.js';
 const CORPORATE_SUFFIX = /\b(inc|llc|ltd|limited|pvt|private|corp|corporation|co|plc|gmbh)\b/g;
 const words = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 
+/** How many days a decision persists before the posting can appear as new again. */
+const DECIDED_EXPIRY_DAYS = 30;
+
 /** Company + title, loosely: "Acme Pvt. Ltd." / "Software Engineer - II" equals "acme" / "software engineer ii". */
 export function sameJobKey(company: string, title: string): string {
   const co = words(company).replace(CORPORATE_SUFFIX, ' ').replace(/\s+/g, ' ').trim();
@@ -30,23 +33,44 @@ export interface Decided {
 }
 
 export async function decidedPostings(profileId: string): Promise<Decided> {
+  const expiryDate = new Date();
+  expiryDate.setDate(expiryDate.getDate() - DECIDED_EXPIRY_DAYS);
+
   const [leads, apps] = await Promise.all([
     prisma.jobLead.findMany({
-      where: { profileId, status: { in: ['REJECTED', 'SHORTLISTED', 'APPLIED'] } },
-      select: { url: true, companyName: true, title: true },
+      where: {
+        profileId,
+        status: { in: ['REJECTED', 'SHORTLISTED', 'APPLIED'] },
+      },
+      select: { url: true, companyName: true, title: true, decidedAt: true, createdAt: true },
     }),
     // A failed or cancelled run sends its card back to For you on purpose (leadSync).
     prisma.application.findMany({
-      where: { profileId, status: { notIn: ['FAILED', 'CANCELLED'] } },
-      select: { job: { select: { url: true, company: true, title: true } } },
+      where: {
+        profileId,
+        status: { notIn: ['FAILED', 'CANCELLED'] },
+      },
+      select: { job: { select: { url: true, company: true, title: true } }, submittedAt: true, createdAt: true },
     }),
   ]);
+
+  // Filter out decisions older than expiry date
+  const recentLeads = leads.filter(l => {
+    const decisionDate = l.decidedAt ?? l.createdAt;
+    return decisionDate >= expiryDate;
+  });
+
+  const recentApps = apps.filter(a => {
+    const decisionDate = a.submittedAt ?? a.createdAt;
+    return decisionDate >= expiryDate;
+  });
+
   const decided: Decided = { urls: new Set(), jobs: new Set() };
-  for (const l of leads) {
+  for (const l of recentLeads) {
     decided.urls.add(canonicalUrl(l.url));
     decided.jobs.add(postingUrlKey(l.url));
   }
-  for (const { job } of apps) {
+  for (const { job } of recentApps) {
     decided.urls.add(canonicalUrl(job.url));
     // A run from a pasted URL is 'pending' until its page has been read.
     if (job.company !== 'pending' && job.title !== 'pending') decided.jobs.add(postingUrlKey(job.url));

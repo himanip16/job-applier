@@ -1,11 +1,12 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api } from '../../lib/api';
+import { api, ApiError } from '../../lib/api';
 import s from './settings.module.css';
 import { AiKeySettings } from './components/AiKeySettings';
 import { SecretSettingCard } from './components/SecretSettingCard';
 import { SavedSignIn, SignInProvider } from './components/SignInSettings';
+import { LinkedInConnectionSettings } from './components/LinkedInConnectionSettings';
 import type { Effect, KeyRow, SettingsResponse } from './types';
 import { activeKeyRow, keyRows } from './utils';
 import { APPLE_COPY, FOOTER_COPY, MICROSOFT_COPY } from './copy';
@@ -62,6 +63,7 @@ const SECRET_CARDS: SecretCardConfig[] = [
     autoComplete: 'off',
     savedName: 'Gmail app password',
     busyLabel: 'Checking…',
+    verify: true,
     removeConfirm: 'Remove the Gmail app password? Emailed codes will wait for you again.',
     description: <>When a job site emails you a code or a verify link, the run reads it from your Gmail (the email on your profile) and puts it in. It only looks at mail from the last few minutes that is from that company or its job board, and never marks anything read. If no clear code arrives within two minutes it waits for you as before.</>,
     emptyHint: <>Not your Gmail password. Turn on 2-Step Verification, then make one at <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noreferrer">myaccount.google.com/apppasswords</a>. This gives the app full mail access. You can revoke it at any time from the same link.</>,
@@ -76,12 +78,16 @@ export default function SettingsPage() {
     const id = ++seq.current;
     try {
       const next = await api<SettingsResponse>('/api/settings');
-      if (id === seq.current) {
-        setData(next);
-        setError(null);
-      }
+      if (id !== seq.current) return;
+      setData(next);
+      setError(null);
     } catch (err) {
-      setError((err as Error).message);
+      if (id !== seq.current) return;
+      if (err instanceof ApiError && err.kind === 'auth') {
+        setError('You need to sign in to access settings.');
+      } else {
+        setError((err as Error).message);
+      }
     }
   }, []);
 
@@ -95,11 +101,15 @@ export default function SettingsPage() {
   return (
     <div className={s.page}>
       <Header />
+      {error && <div className="notice bad">Could not refresh settings: {error}</div>}
       <WhatWorks effect={data.effect} inUse={inUse} rows={rows} />
       <AiKeySettings data={data} rows={rows} inUse={inUse} onChange={load} />
       {SECRET_CARDS.map((config) => {
         const setting = byKey.get(config.key);
-        if (!setting) return null;
+        if (!setting) {
+          if (process.env.NODE_ENV !== 'production') console.warn(`Missing setting: ${config.key}`);
+          return null;
+        }
         return (
           <SecretSettingCard
             key={config.key}
@@ -121,6 +131,7 @@ export default function SettingsPage() {
           />
         );
       })}
+      <LinkedInConnectionSettings />
       {byKey.get('SSO_PROVIDER') && <SignInProvider setting={byKey.get('SSO_PROVIDER')!} onChange={load} />}
       {byKey.get('APPLE_ID_PASSWORD') && <SavedSignIn copy={APPLE_COPY} accountId={byKey.get('APPLE_ID')} password={byKey.get('APPLE_ID_PASSWORD')!} onChange={load} />}
       {byKey.get('MICROSOFT_ACCOUNT_PASSWORD') && <SavedSignIn copy={MICROSOFT_COPY} accountId={byKey.get('MICROSOFT_ACCOUNT')} password={byKey.get('MICROSOFT_ACCOUNT_PASSWORD')!} onChange={load} />}
@@ -136,12 +147,18 @@ function Header() {
 function WhatWorks({ effect, inUse, rows }: { effect: Effect; inUse?: KeyRow; rows: KeyRow[] }) {
   const hasKeys = rows.length > 0;
   const aiDetail = !effect.modelReady
-    ? hasKeys ? 'The selected key does not work. Check below.' : 'Add an AI key below'
+    ? hasKeys
+      ? inUse?.status === 'quota_reached'
+        ? 'The selected key reached its quota. Switch below.'
+        : inUse?.status === 'invalid'
+          ? 'The selected key is invalid. Check below.'
+          : 'The selected key does not work. Check below.'
+      : 'Add an AI key below'
     : inUse ? `${inUse.name} · ${effect.writing}` : String(effect.writing);
 
   return <section className={s.status} aria-label="What works right now">
     <Tile on={effect.modelReady} title="Writing and judging" detail={aiDetail} />
-    <Tile on={effect.searchReady} title="Find jobs for me" detail={effect.searchReady ? 'Firecrawl connected' : 'Add a Firecrawl key below'} />
+    <Tile on={effect.searchReady} title="Find jobs for me" detail={effect.searchReady ? 'Firecrawl key saved' : 'Add a Firecrawl key below'} />
     <Tile on title="Form filling and tracking" detail="Always on — no key needed" />
   </section>;
 }

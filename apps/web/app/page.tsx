@@ -1,46 +1,32 @@
 'use client';
 
-import { useEffect, useState, useRef } from 'react';
-import { api, ApiError } from '../lib/api';
+import { useEffect } from 'react';
+import { useRouter } from 'next/navigation';
+import Link from 'next/link';
+import { api } from '../lib/api';
 import { useOverview, type Overview } from '../lib/overview';
 import { useAuth } from '../lib/auth';
-import { Icon } from '../components/Icon';
+import { Icon, type IconName } from '../components/Icon';
+import { getScoreBand, isModelRead } from '../lib/match';
 
-interface SetupStep {
-  id: string;
-  label: string;
-  done: boolean;
-  detail: string;
-  href: string | null;
-}
-
-interface Health {
-  ok: boolean;
-}
+type SetupStep = Overview['setup'][number];
 
 export default function Home() {
   const auth = useAuth();
+  const router = useRouter();
   const { data: ov, error, refresh } = useOverview(auth.authenticated && !!auth.profile);
-  const [health, setHealth] = useState<Health | null>(null);
-  const [healthError, setHealthError] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
-  const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  // Focus refresh in addition to visibility change in useOverview
   useEffect(() => {
-    return () => {
-      if (timeoutRef.current) {
-        clearTimeout(timeoutRef.current);
-      }
+    const enabled = auth.authenticated && !!auth.profile;
+    if (!enabled) return;
+
+    const tick = () => {
+      if (document.visibilityState === 'visible') refresh();
     };
-  }, []);
-
-  useEffect(() => {
-    api<Health>('/api/health')
-      .then(setHealth)
-      .catch((err) => {
-        setHealthError(err.message || 'Failed to load status');
-      });
-  }, []);
+    window.addEventListener('focus', tick);
+    return () => window.removeEventListener('focus', tick);
+  }, [auth.authenticated, auth.profile, refresh]);
 
   if (auth.loading) {
     return (
@@ -55,6 +41,7 @@ export default function Home() {
       <div className="panel">
         <h2>Could not check your sign-in</h2>
         <div className="notice bad">{auth.error}</div>
+        <button onClick={() => window.location.reload()}>Retry</button>
       </div>
     );
   }
@@ -63,7 +50,7 @@ export default function Home() {
     return (
       <div className="panel">
         <h2>Sign in to continue</h2>
-        <a href="/signin" className="btn primary">Sign in</a>
+        <Link href="/signin" className="btn primary">Sign in</Link>
       </div>
     );
   }
@@ -73,93 +60,56 @@ export default function Home() {
       <div className="panel">
         <h2>Create your profile</h2>
         <p className="sub">Everything here starts from your profile and resume.</p>
-        <a href="/profile" className="btn primary">
+        <Link href="/profile" className="btn primary">
           Create profile
-        </a>
+        </Link>
       </div>
     );
   }
 
-  if (error) {
-    const unreachable = error.kind === 'network';
-    const title = unreachable
-      ? 'Cannot reach the server'
-      : error.status && error.status >= 500
-        ? 'Server error'
-        : 'Could not load your overview';
-    return (
-      <div className="panel">
-        <h2>{title}</h2>
-        <div className="notice bad">{error.message}</div>
-        <div style={{ display: 'flex', gap: '12px', marginTop: '16px' }}>
-          <button onClick={() => refresh()}>Retry</button>
-          {unreachable && (
-            <>
-              <button
-                onClick={() =>
-                  navigator.clipboard?.writeText('pnpm dev:server')
-                    .then(() => {
-                      setCopied(true);
-                      timeoutRef.current = setTimeout(() => setCopied(false), 2000);
-                    })
-                    .catch(() => {})
-                }
-              >
-                {copied ? 'Copied!' : 'Copy start command'}
-              </button>
-              <span className="small muted">Server runs on port 8787</span>
-            </>
-          )}
-        </div>
-      </div>
-    );
+  // Handle 401 by redirecting to signin
+  if (error && error.status === 401) {
+    router.replace('/signin');
+    return null;
   }
 
   const outstanding = ov?.needsYou.total ?? 0;
-  const isSetupComplete = ov?.ready ?? false;
+  const pending = ov?.setup.some((x) => !x.done) ?? false;
 
   return (
     <>
-      {ov && !isSetupComplete && <SetupPanel setup={ov.setup} />}
+      {error && ov && (
+        <div className="panel">
+          <div className="notice bad">{error.message}</div>
+          <button onClick={() => refresh()}>Retry</button>
+        </div>
+      )}
+
+      {ov && pending && <SetupPanel setup={ov.setup} />}
+
+      {ov && <NextActionBanner ov={ov} />}
 
       <Hero ov={ov} outstanding={outstanding} />
 
       <NotAppliedYet ov={ov} />
-
-      <FeatureList ov={ov} outstanding={outstanding} />
-
-      <SmallLinks ov={ov} />
-
-      {healthError ? (
-        <div className="panel">
-          <h2>Status unavailable</h2>
-          <div className="notice bad">{healthError}</div>
-          <div style={{ display: 'flex', gap: '12px', marginTop: '16px' }}>
-            <button
-              onClick={() => {
-                setHealthError(null);
-                api<Health>('/api/health')
-                  .then(setHealth)
-                  .catch((err) => {
-                    setHealthError(err.message || 'Failed to load status');
-                  });
-              }}
-            >
-              Retry
-            </button>
-          </div>
-        </div>
-      ) : health ? (
-        <StatusFooter health={health} submitted={ov?.counts.submitted ?? 0} />
-      ) : null}
     </>
   );
 }
 
 function NotAppliedYet({ ov }: { ov: Overview | null }) {
   const matches = ov?.topMatches ?? [];
-  if (!ov || matches.length === 0) return null;
+  if (!ov) return null;
+
   const total = ov.counts.notApplied;
+
+  if (matches.length === 0) {
+    return total > 0 ? (
+      <div className="panel">
+        <p className="sub">{total} lead{total === 1 ? '' : 's'} not applied yet, none scored.</p>
+        <Link href="/discover" className="btn">Open them</Link>
+      </div>
+    ) : null;
+  }
 
   return (
     <div className="panel">
@@ -168,17 +118,18 @@ function NotAppliedYet({ ov }: { ov: Overview | null }) {
           <h2>Matches you have not applied to</h2>
           <p className="sub">{total} saved or new. Best {matches.length} first.</p>
         </div>
-        <a href="/discover" className="btn">
+        <Link href="/discover" className="btn">
           See all {total}
-        </a>
+        </Link>
       </div>
 
       <div className="match-list">
         {matches.map((m) => {
           const score = Math.round(m.score);
-          const band = score >= 70 ? 'high' : score >= 45 ? 'mid' : 'low';
+          const band = getScoreBand(m.score);
+          const modelRead = isModelRead(m);
           return (
-            <a key={m.id} href={`/jobs/${m.id}`} className="match-row">
+            <Link key={m.id} href={`/jobs/${m.id}`} className="match-row">
               <div className="match-content">
                 <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
                   <span className={`match-score ${band}`}>{score}</span>
@@ -206,7 +157,7 @@ function NotAppliedYet({ ov }: { ov: Overview | null }) {
                           Saved
                         </span>
                       )}
-                      {!m.deepScored && (
+                      {!modelRead && (
                         <span className="match-badge" title="Ranked on keywords only, not read in full">
                           Quick score
                         </span>
@@ -219,10 +170,64 @@ function NotAppliedYet({ ov }: { ov: Overview | null }) {
                 Open
                 <Icon name="arrowRight" size={14} />
               </span>
-            </a>
+            </Link>
           );
         })}
       </div>
+    </div>
+  );
+}
+
+function NextActionBanner({ ov }: { ov: Overview }) {
+  const y = ov.needsYou;
+  const blocked = y.needsInput + y.needsHuman;
+
+  let action: { href: string; title: string; detail?: string; cta: string };
+
+  if (blocked > 0) {
+    action = {
+      href: '/runs',
+      title: `${blocked} run${blocked === 1 ? ' is' : 's are'} blocked on you`,
+      detail: 'Work is stopped until you answer.',
+      cta: 'Open them',
+    };
+  } else if (y.inReview > 0) {
+    action = {
+      href: '/runs',
+      title: `${y.inReview} application${y.inReview === 1 ? '' : 's'} ready to submit`,
+      cta: 'Review',
+    };
+  } else if (ov.topMatches.length > 0) {
+    const best = ov.topMatches[0]!;
+    action = {
+      href: `/jobs/${best.id}`,
+      title: 'Best match not applied yet',
+      detail: best.title,
+      cta: 'Open',
+    };
+  } else if (ov.counts.leadsNew > 0) {
+    action = {
+      href: '/discover',
+      title: `${ov.counts.leadsNew} new lead${ov.counts.leadsNew === 1 ? '' : 's'} to triage`,
+      cta: 'Triage',
+    };
+  } else {
+    action = {
+      href: '/discover',
+      title: 'Nothing waiting. Find new openings.',
+      cta: 'Find jobs for me',
+    };
+  }
+
+  return (
+    <div className="notice-banner">
+      <div className="notice-content">
+        <div className="notice-title">{action.title}</div>
+        {action.detail && <div className="notice-detail">{action.detail}</div>}
+      </div>
+      <Link href={action.href} className="btn primary">
+        {action.cta}
+      </Link>
     </div>
   );
 }
@@ -231,14 +236,18 @@ function Hero({ ov, outstanding }: { ov: Overview | null; outstanding: number })
   const c = ov?.counts;
   const y = ov?.needsYou;
   const loading = !ov;
-  const nothingYet = !loading && (c?.leadsTotal ?? 0) === 0 && (c?.submitted ?? 0) === 0;
+  const nothingYet = !loading && (c?.leadsTotal ?? 0) === 0 && (c?.submitted ?? 0) === 0 && outstanding === 0;
 
   return (
     <div className="panel hero-panel">
-      <h1 className="hero-title">Your job search, on autopilot.</h1>
-      <p className="hero-subtitle">
-        It finds openings, ranks them against what you want, fills in applications, and asks only when it can't answer honestly.
-      </p>
+      {nothingYet && (
+        <>
+          <h1 className="hero-title">Your job search, on autopilot.</h1>
+          <p className="hero-subtitle">
+            It finds openings, ranks them against what you want, fills in applications, and asks only when it can't answer honestly.
+          </p>
+        </>
+      )}
 
       {loading ? (
         <div className="stats-grid">
@@ -248,14 +257,14 @@ function Hero({ ov, outstanding }: { ov: Overview | null; outstanding: number })
         </div>
       ) : nothingYet ? (
         <div className="primary-action-group">
-          <a href="/discover" className="btn primary">
+          <Link href="/discover" className="btn primary">
             <Icon name="sparkles" size={16} />
             Find jobs for me
-          </a>
-          <a href="/runs" className="btn">
+          </Link>
+          <Link href="/runs" className="btn">
             <Icon name="upload" size={16} />
             Or paste a job URL
-          </a>
+          </Link>
         </div>
       ) : (
         <div className="stats-grid">
@@ -275,12 +284,6 @@ function Hero({ ov, outstanding }: { ov: Overview | null; outstanding: number })
           />
           <StatTile
             href="/runs"
-            value={y?.inReview ?? 0}
-            label="applications ready"
-            icon="send"
-          />
-          <StatTile
-            href="/runs"
             value={outstanding}
             label="waiting for you"
             icon="alert"
@@ -292,28 +295,6 @@ function Hero({ ov, outstanding }: { ov: Overview | null; outstanding: number })
             label="already applied"
             icon="checkCircle"
           />
-        </div>
-      )}
-
-      {outstanding > 0 && (
-        <div className="notice-banner">
-          <div className="notice-content">
-            <div className="notice-title">
-              {outstanding} thing{outstanding === 1 ? '' : 's'} need{outstanding === 1 ? 's' : ''} you
-            </div>
-            <div className="notice-detail">
-              {[
-                y!.needsInput && `${y!.needsInput} run(s) asking a question`,
-                y!.inReview && `${y!.inReview} filled and awaiting your approval`,
-                y!.needsHuman && `${y!.needsHuman} blocked on a captcha or login`,
-              ]
-                .filter(Boolean)
-                .join(' · ')}
-            </div>
-          </div>
-          <a href="/runs" className="btn primary">
-            Open them
-          </a>
         </div>
       )}
     </div>
@@ -332,15 +313,15 @@ function StatTile({
   href: string;
   value: number;
   label: string;
-  icon: string;
+  icon: IconName;
   accent?: boolean;
   good?: boolean;
   warn?: boolean;
 }) {
   return (
-    <a href={href} className="stat-tile">
+    <Link href={href} className="stat-tile">
       <div className={`stat-icon ${accent ? 'accent' : ''} ${good ? 'good' : ''} ${warn ? 'warn' : ''}`}>
-        <Icon name={icon as any} size={20} />
+        <Icon name={icon} size={20} />
       </div>
       <div className="stat-content">
         <div className={`stat-value ${value === 0 ? 'muted' : ''}`}>
@@ -348,7 +329,7 @@ function StatTile({
         </div>
         <div className="stat-label">{label}</div>
       </div>
-    </a>
+    </Link>
   );
 }
 
@@ -380,10 +361,12 @@ function SetupPanel({ setup }: { setup: SetupStep[] }) {
                 <div className="setup-detail">{s.detail}</div>
               </div>
             </div>
-            {s.href && (
-              <a href={s.href} className={`btn ${todo.length === 1 && s.label.includes('model') ? 'primary' : ''}`}>
-                {s.label.startsWith('Upload') ? 'Upload' : 'Fill in'}
-              </a>
+            {s.href && s.cta ? (
+              <Link href={s.href} className={`btn ${s.primary ? 'primary' : ''}`}>
+                {s.cta}
+              </Link>
+            ) : (
+              <span className="small muted">Nothing to click here yet.</span>
             )}
           </div>
         ))}
@@ -402,156 +385,5 @@ function SetupPanel({ setup }: { setup: SetupStep[] }) {
         </div>
       )}
     </div>
-  );
-}
-
-function FeatureList({ ov, outstanding }: { ov: Overview | null; outstanding: number }) {
-  return (
-    <details className="panel disclosure">
-      <summary>
-        <strong>How it works</strong>
-        <span className="muted small">five parts, each usable on its own</span>
-      </summary>
-      <div className="disclosure-body">
-        <div className="feature-list">
-          <Feature
-            step="1"
-            title="Find work"
-            href="/discover"
-            cta={ov?.counts.leadsNew ? `Triage ${ov.counts.leadsNew} lead${ov.counts.leadsNew === 1 ? '' : 's'}` : 'Find jobs for me'}
-            badge={ov?.counts.leadsNew || undefined}
-          >
-            Searches the web for openings that match your resume and keeps only postings on boards it can submit to.
-            {ov?.counts.companies ? ` ${ov.counts.companies} board(s) found so far.` : ''}
-          </Feature>
-
-          <Feature
-            step="2"
-            title="Apply"
-            href="/runs"
-            cta="Paste a job URL"
-            badge={outstanding || undefined}
-          >
-            Opens the real form, fills what it can from your profile, writes a cover letter, and attaches your resume.
-          </Feature>
-
-          <Feature
-            step="3"
-            title="Tailor your resume"
-            href="/resume"
-            cta="Tailor for a job"
-          >
-            Pulls keywords a screener looks for and adds only the ones your material supports.
-          </Feature>
-
-          <Feature
-            step="4"
-            title="LinkedIn outreach"
-            href="/outreach"
-            cta="Open outreach queue"
-          >
-            Sync your connections, draft personalised messages, and track replies.
-          </Feature>
-
-          <Feature
-            step="5"
-            title="Track and learn"
-            href="/tracker"
-            cta="Open the tracker"
-            badge={ov?.counts.upcomingRounds || undefined}
-          >
-            Outcomes, interview rounds, questions asked, and what you think you got wrong.
-            {ov?.counts.upcomingRounds ? ` ${ov.counts.upcomingRounds} round(s) scheduled.` : ''}
-          </Feature>
-        </div>
-      </div>
-    </details>
-  );
-}
-
-function Feature({
-  step,
-  title,
-  href,
-  cta,
-  badge,
-  children,
-}: {
-  step: string;
-  title: string;
-  href: string;
-  cta: string;
-  badge?: number;
-  children: React.ReactNode;
-}) {
-  return (
-    <div className="feature-item">
-      <div className="feature-number">{step}</div>
-      <div className="feature-content">
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
-          <a href={href} className="feature-title">
-            {title}
-          </a>
-          {badge ? (
-            <span className="feature-badge">{badge}</span>
-          ) : null}
-        </div>
-        <p className="feature-description">{children}</p>
-      </div>
-      <a href={href} className="btn small">
-        {cta}
-      </a>
-    </div>
-  );
-}
-
-function SmallLinks({ ov }: { ov: Overview | null }) {
-  return (
-    <div className="panel">
-      <h2>Also here</h2>
-      <div className="small-links">
-        <SmallLink
-          href="/retro"
-          title="Retrospective"
-          note={
-            ov?.counts.lessons
-              ? `${ov.counts.lessons} lesson(s) recorded, plus the questions several companies asked you`
-              : 'Recurring interview questions and recurring mistakes, once you have logged a few'
-          }
-        />
-        <SmallLink
-          href="/answers"
-          title="Answer bank"
-          note={
-            ov?.counts.answerBank
-              ? `${ov.counts.answerBank} answer(s) learned. Editable — they get submitted under your name`
-              : 'Fills itself as you answer questions during applications'
-          }
-        />
-        <SmallLink
-          href="/profile"
-          title="Profile and standing answers"
-          note="The more of this you fill in, the fewer popups you see"
-        />
-      </div>
-    </div>
-  );
-}
-
-function SmallLink({ href, title, note }: { href: string; title: string; note: string }) {
-  return (
-    <a href={href} className="small-link">
-      <span className="small-link-title">{title}</span>
-      <span className="small-link-note">{note}</span>
-    </a>
-  );
-}
-
-function StatusFooter({ health, submitted }: { health: Health; submitted: number }) {
-  return (
-    <p className="status-footer">
-      <span className="status-number">{submitted}</span> application{submitted === 1 ? '' : 's'} submitted ·
-      server {health.ok ? 'operational' : 'degraded'}
-    </p>
   );
 }

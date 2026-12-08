@@ -1,9 +1,18 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
-import { api } from '../../../lib/api';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from '../../../components/Icon';
 import type { Lead } from '../types';
+import { markSeen } from './seen';
+
+function safeHref(u?: string | null): string | undefined {
+  try {
+    const x = new URL(u ?? '');
+    return /^https?:$/.test(x.protocol) ? x.href : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 export function LeadCard({
   lead,
@@ -34,22 +43,28 @@ export function LeadCard({
   const [open, setOpen] = useState(false);
   const element = useRef<HTMLElement>(null);
   useEffect(() => {
-    if (!element.current) return;
-    const observer = new IntersectionObserver(entries => {
-      if (entries.some(entry => entry.isIntersecting)) {
-        void api('/api/discovery/seen', { method: 'POST', body: JSON.stringify({ leadIds: [lead.id] }) }).catch(() => {});
-        observer.disconnect();
+    const el = element.current;
+    if (!el || lead.status !== 'NEW') return;
+    let dwell: ReturnType<typeof setTimeout>;
+    const io = new IntersectionObserver(([e]) => {
+      clearTimeout(dwell);
+      if (!e) return;
+      const enough = e.intersectionRatio >= 0.5 || e.intersectionRect.height >= window.innerHeight * 0.5;
+      if (e.isIntersecting && enough && document.visibilityState === 'visible') {
+        dwell = setTimeout(() => { markSeen(lead.id); io.disconnect(); }, 800);
       }
-    }, { threshold: 0.5 });
-    observer.observe(element.current);
-    return () => observer.disconnect();
-  }, [lead.id]);
+    }, { threshold: [0, 0.5, 1] });
+    io.observe(el);
+    return () => { clearTimeout(dwell); io.disconnect(); };
+  }, [lead.id, lead.status]);
   const r = lead.scoreReasons ?? {};
   const score = Math.round(lead.score);
   const tone = score >= 70 ? 'good' : score >= 45 ? 'warn' : 'bad';
-  // Saved with a run attached: the run is still going, so Apply again makes no sense.
-  const processing = lead.status === 'SHORTLISTED' && !!lead.applicationId;
-  const actionable = !processing && (lead.status === 'NEW' || lead.status === 'SHORTLISTED');
+  // Processing: has an active application run
+  const processing = (lead.status === 'SHORTLISTED' || lead.status === 'PROCESSING') && !!lead.applicationId;
+  // Applied: has a submitted application
+  const applied = lead.status === 'APPLIED' && !!lead.applicationId;
+  const actionable = !processing && !applied && (lead.status === 'NEW' || lead.status === 'SHORTLISTED');
 
   return (
     <article
@@ -86,19 +101,24 @@ export function LeadCard({
             {lead.experience && (
               <span className="jc-chip" title={`From the description: “${lead.experience.quote}”`}>
                 <Icon name="clock" size={12} />
-                {lead.experience.max ? `${lead.experience.min}–${lead.experience.max}` : `${lead.experience.min}+`} yrs exp
+                {lead.experience.max != null ? `${lead.experience.min}–${lead.experience.max}` : `${lead.experience.min}+`} yrs exp
               </span>
             )}
             <LeetcodeSignals lead={lead} />
-            <a
-              href={lead.url}
-              target="_blank"
-              rel="noreferrer"
-              className="jc-posting"
-              title="Open the original posting"
-            >
-              Posting <Icon name="external" size={12} />
-            </a>
+            {(() => {
+              const postingHref = safeHref(lead.url);
+              const PostingTag = postingHref ? 'a' : 'span';
+              return (
+                <PostingTag
+                  href={postingHref}
+                  {...(postingHref ? { target: '_blank', rel: 'noreferrer' } : {})}
+                  className="jc-posting"
+                  title="Open the original posting"
+                >
+                  Posting <Icon name="external" size={12} />
+                </PostingTag>
+              );
+            })()}
           </div>
         </div>
         <div className={`jc-score jc-score-${tone}`} title={lead.deepScored ? 'Read in full' : 'Ranked on keywords only, not read in full'}>
@@ -123,10 +143,10 @@ export function LeadCard({
       ) : null}
       {!lead.deepScored && <QuickScoreReasons reasons={r} />}
 
-      {error && <div className="notice bad jc-note">{error}</div>}
+      {error && <div className="notice bad jc-note" role="alert">{error}</div>}
 
       {open && (
-        <pre className="jc-description">{lead.descriptionText ?? 'No description captured.'}</pre>
+        <pre id={`desc-${lead.id}`} className="jc-description">{lead.descriptionText ?? 'No description captured.'}</pre>
       )}
 
       {/*
@@ -155,13 +175,25 @@ export function LeadCard({
               <Icon name="x" size={14} />Not for me
             </button>
           )}
-          <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-controls={`desc-${lead.id}`}
+            onClick={() => setOpen((o) => !o)}
+          >
             <Icon name="text" size={14} />{open ? 'Hide description' : 'Description'}
             <Icon name="chevron" size={13} className={open ? 'chev open' : 'chev'} />
           </button>
         </div>
         <div className="jc-main">
-          <a href={`/jobs/${lead.id}`} target="_blank" rel="noopener" className="btn jc-btn" title="Everything about this job on one page">
+          <a
+            href={`/jobs/${lead.id}`}
+            target="_blank"
+            rel="noopener"
+            className="btn jc-btn"
+            title="Everything about this job on one page"
+            aria-label={`Details for ${lead.title} at ${lead.companyName}`}
+          >
             <Icon name="eye" size={15} />View details
           </a>
           {actionable ? (
@@ -172,6 +204,10 @@ export function LeadCard({
           ) : processing ? (
             <a href={`/applications/${lead.applicationId}`} target="_blank" rel="noopener" className="btn jc-btn" title="The application run for this job">
               <Icon name="clock" size={15} />Processing
+            </a>
+          ) : applied ? (
+            <a href={`/applications/${lead.applicationId}`} target="_blank" rel="noopener" className="btn jc-btn" title="View the application for this job">
+              <Icon name="checkCircle" size={15} />Applied
             </a>
           ) : (
             <span className={`pill ${lead.status}`}>{lead.status}</span>
@@ -190,17 +226,20 @@ function JobDates({ postedAt, discoveredAt }: { postedAt?: string | null; discov
   if (!postedAt && !discoveredAt) return null;
   const posted = postedAt ? new Date(postedAt) : null;
   const found = discoveredAt ? new Date(discoveredAt) : null;
+  // Skip invalid dates
+  if (posted && isNaN(posted.getTime())) return null;
+  if (found && isNaN(found.getTime())) return null;
   const stale = posted ? Date.now() - posted.getTime() > 30 * 86_400_000 : false;
   return (
     <div className={`jc-dates${stale ? ' is-stale' : ''}`}>
       {posted && (
-        <span title={`Posted ${posted.toLocaleString()}`}>
-          <Icon name="calendar" size={13} /> Posted {fullDate(posted)} ({ago(posted)})
+        <span title={`Posted ${posted.toLocaleString()}`} suppressHydrationWarning>
+          <Icon name="calendar" size={13} /> Posted {fullDate(posted)} {ago(posted) && `(${ago(posted)})`}
           {stale && <em> · older posting</em>}
         </span>
       )}
       {found && (
-        <span title={`Found by Job Applier ${found.toLocaleString()}`}>
+        <span title={`Found by Job Applier ${found.toLocaleString()}`} suppressHydrationWarning>
           <Icon name="clock" size={13} /> Found {fullDate(found)}
         </span>
       )}
@@ -208,17 +247,22 @@ function JobDates({ postedAt, discoveredAt }: { postedAt?: string | null; discov
   );
 }
 
-function ago(d: Date): string {
+function ago(d: Date): string | null {
+  if (isNaN(d.getTime())) return null;
   const now = new Date();
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const date = new Date(d.getFullYear(), d.getMonth(), d.getDate());
   const diffTime = today.getTime() - date.getTime();
-  const days = Math.floor(diffTime / 86_400_000);
+  const days = Math.max(0, Math.round(diffTime / 86_400_000));
 
   if (days === 0) return 'today';
   if (days === 1) return 'yesterday';
   if (days < 30) return `${days} days ago`;
   const months = Math.floor(days / 30);
+  if (months >= 12) {
+    const years = Math.floor(months / 12);
+    return years === 1 ? 'a year ago' : `${years} years ago`;
+  }
   return months === 1 ? 'a month ago' : `${months} months ago`;
 }
 
@@ -269,8 +313,6 @@ function QuickScoreReasons({
   );
 }
 
-/** Where to look. Asked before every search, remembered as the next default. */
-
 /**
  * What people reported on LeetCode about this company, never an estimate.
  * Each chip links to the posts it summarises; no reports, no chip.
@@ -282,32 +324,35 @@ function LeetcodeSignals({ lead }: { lead: Lead }) {
   const list = (links: typeof payLinks) => links.map((l) => `${l.date} · ${l.title}`).join('\n');
   const base = pay?.baseMedian != null ? `base ~${pay.baseMedian} LPA` : null;
   const total = pay?.totalMedian != null ? `total ~${pay.totalMedian} LPA` : null;
+  const reports = pay ? Math.max(pay.baseReports, pay.totalReports) : 0;
+  const payHref = safeHref(payLinks[0]?.url);
+  const interviewHref = safeHref(interviewLinks[0]?.url);
+  const PayTag = payHref ? 'a' : 'span';
+  const InterviewTag = interviewHref ? 'a' : 'span';
+
   return (
     <>
       {(base || total) && (
-        <a
+        <PayTag
           className="jc-chip"
-          href={payLinks[0]?.url}
-          target="_blank"
-          rel="noreferrer"
+          href={payHref}
+          {...(payHref ? { target: '_blank', rel: 'noreferrer' } : {})}
           title={`Median of what people reported on LeetCode for ${lead.companyName} (any level):\n${list(payLinks)}`}
         >
           <Icon name="wallet" size={12} />
-          {[base, total].filter(Boolean).join(' · ')} · {Math.max(pay!.baseReports, pay!.totalReports)} report
-          {Math.max(pay!.baseReports, pay!.totalReports) === 1 ? '' : 's'}
-        </a>
+          {[base, total].filter(Boolean).join(' · ')} · {reports} report{reports === 1 ? '' : 's'}
+        </PayTag>
       )}
       {lead.interviews90d ? (
-        <a
+        <InterviewTag
           className="jc-chip"
-          href={interviewLinks[0]?.url}
-          target="_blank"
-          rel="noreferrer"
+          href={interviewHref}
+          {...(interviewHref ? { target: '_blank', rel: 'noreferrer' } : {})}
           title={`Interview-experience posts on LeetCode naming ${lead.companyName}, last 90 days:\n${list(interviewLinks)}`}
         >
           <Icon name="message" size={12} />
           {lead.interviews90d} interview post{lead.interviews90d === 1 ? '' : 's'} (90d)
-        </a>
+        </InterviewTag>
       ) : null}
     </>
   );

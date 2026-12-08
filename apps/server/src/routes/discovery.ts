@@ -25,12 +25,20 @@ export function registerDiscoveryRoutes(app: FastifyInstance, requireProfile: Re
     return { report: await runBackground('postings', refreshPostings) ?? { running: true } };
   });
   app.post('/api/discovery/seen', async (req, reply) => {
-    const profile = await requireProfile(req, reply);
-    if (!profile) return;
-    const { leadIds } = z.object({ leadIds: z.array(z.string()).max(100) }).parse(req.body);
-    const leads = await prisma.jobLead.findMany({ where: { id: { in: leadIds }, profileId: profile.id, postingId: { not: null } }, select: { postingId: true } });
-    await prisma.postingExposure.createMany({ data: leads.map(l => ({ profileId: profile.id, postingId: l.postingId! })), skipDuplicates: true });
-    return { ok: true };
+    try {
+      const profile = await requireProfile(req, reply);
+      if (!profile) return;
+      const { leadIds } = z.object({ leadIds: z.array(z.string()).max(100) }).parse(req.body);
+      const leads = await prisma.jobLead.findMany({ where: { id: { in: leadIds }, profileId: profile.id, postingId: { not: null } }, select: { postingId: true } });
+      await prisma.postingExposure.createMany({ data: leads.map(l => ({ profileId: profile.id, postingId: l.postingId! })), skipDuplicates: true });
+      return { ok: true };
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return reply.code(400).send({ error: 'Invalid request', details: error.issues });
+      }
+      req.log.error({ err: error }, 'Error in /api/discovery/seen');
+      return reply.code(500).send({ error: (error as Error).message });
+    }
   });
   app.post('/api/discovery/crawl', async (req, reply) => {
     const profile = await requireProfile(req, reply);

@@ -3,7 +3,7 @@ import { logger } from '../lib/logger.js';
 import { schemaProblem } from '../lib/schemaCheck.js';
 import { loadSettings } from '../lib/secrets.js';
 import { startScheduler } from '../lib/scheduler.js';
-import { rescoreLexically } from '../discovery/rescoring/lexicalRescoring.js';
+import { rescoreLexical } from '../discovery/rescoring/lexicalRescoring.js';
 import { reconcileLeads } from '../engine/leadSync.js';
 import { startApplicationWorker } from '../automation/workerRuntime.js';
 
@@ -33,7 +33,7 @@ export function startBackgroundWork() {
 
 async function rescoreLeadsOnStart() {
   for (const { id } of await prisma.profile.findMany({ select: { id: true } })) {
-    const count = await rescoreLexically(id);
+    const count = await rescoreLexical(id);
     if (count) logger.info({ profileId: id, count }, 'Rescored quick-match leads with current rules');
   }
 }

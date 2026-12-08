@@ -1,4 +1,4 @@
-import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import {
   EDITABLE_SETTINGS,
@@ -18,7 +18,6 @@ import {
   updateKeyStatus,
   type SettingKey,
 } from '../lib/secrets.js';
-import { decryptFromStorage, encryptForStorage, isEncryptionConfigured } from '../lib/encryption.js';
 import { provider, resetProvider, isConfigured } from '../llm/client.js';
 import { activeModels } from '../llm/models.js';
 import { firecrawlSearch, isFirecrawlConfigured } from '../discovery/firecrawl.js';
@@ -38,27 +37,34 @@ import { prisma } from '../lib/db.js';
  * no settings page at all.
  */
 export function registerSettingsRoutes(app: FastifyInstance) {
-  app.get('/api/settings', async (req, reply) => {
+  // Auth guard helper for all routes
+  async function guard(req: FastifyRequest, reply: FastifyReply) {
     const profile = await requireProfile(req, reply);
+    return profile ?? null;
+  }
+
+  app.get('/api/settings', async (req, reply) => {
+    const profile = await guard(req, reply);
     if (!profile) return;
-    return ({
-    settings: await Promise.all((Object.keys(EDITABLE_SETTINGS) as SettingKey[]).map((key) => describe(key, profile.id))),
-    // Masked: a saved key must never reach the browser in full.
-    namedKeys: {
-      anthropic: maskedProviderState('anthropic'),
-      gemini: maskedProviderState('gemini'),
-    },
-    // What the current combination actually gets you, so the page can say
-    // which features are live rather than leaving you to work it out.
-    effect: {
-      modelReady: isConfigured(),
-      searchReady: isFirecrawlConfigured(),
-      ...activeModels(),
-    },
-  });
+    return {
+      settings: await Promise.all((Object.keys(EDITABLE_SETTINGS) as SettingKey[]).map((key) => describe(key, profile.id))),
+      // Masked: a saved key must never reach the browser in full.
+      namedKeys: {
+        anthropic: maskedProviderState('anthropic'),
+        gemini: maskedProviderState('gemini'),
+      },
+      // What the current combination actually gets you, so the page can say
+      // which features are live rather than leaving you to work it out.
+      effect: {
+        modelReady: isConfigured(),
+        searchReady: isFirecrawlConfigured(),
+        ...activeModels(),
+      },
+    };
   });
 
   app.post<{ Params: { provider: string } }>('/api/settings/keys/:provider', async (req, reply) => {
+    if (!(await guard(req, reply))) return;
     const provider = z.enum(['anthropic', 'gemini']).parse(req.params.provider);
     const body = z
       .object({
@@ -79,6 +85,7 @@ export function registerSettingsRoutes(app: FastifyInstance) {
   });
 
   app.put<{ Params: { provider: string } }>('/api/settings/keys/:provider/active', async (req, reply) => {
+    if (!(await guard(req, reply))) return;
     const provider = z.enum(['anthropic', 'gemini']).parse(req.params.provider);
     const body = z.object({ id: z.string().min(1) }).parse(req.body ?? {});
     await setActiveApiKey(provider, body.id);
@@ -88,6 +95,7 @@ export function registerSettingsRoutes(app: FastifyInstance) {
   });
 
   app.delete<{ Params: { provider: string; id: string } }>('/api/settings/keys/:provider/:id', async (req, reply) => {
+    if (!(await guard(req, reply))) return;
     const provider = z.enum(['anthropic', 'gemini']).parse(req.params.provider);
     const id = z.string().min(1).parse(req.params.id);
     const result = await clearNamedApiKey(provider, id);
@@ -96,6 +104,7 @@ export function registerSettingsRoutes(app: FastifyInstance) {
   });
 
   app.post<{ Params: { provider: string; id: string } }>('/api/settings/keys/:provider/:id/test', async (req, reply) => {
+    if (!(await guard(req, reply))) return;
     const provider = z.enum(['anthropic', 'gemini']).parse(req.params.provider);
     const id = z.string().min(1).parse(req.params.id);
 
@@ -106,23 +115,10 @@ export function registerSettingsRoutes(app: FastifyInstance) {
       return reply.code(404).send({ error: 'Key not found' });
     }
 
-    const envKey = provider === 'anthropic' ? 'ANTHROPIC_API_KEY' : 'GEMINI_API_KEY';
-    const originalValue = process.env[envKey];
-    process.env[envKey] = key.value;
-
     try {
-      const { resetProvider } = await import('../llm/client.js');
-      resetProvider();
-
-      // Make a minimal test call
-      if (provider === 'anthropic') {
-        const { AnthropicProvider } = await import('../llm/anthropicProvider.js');
-        const testProvider = new AnthropicProvider();
-        await testProvider.generate({ task: 'test', system: 'Test', prompt: 'Say "OK" and nothing else.', schema: z.object({ result: z.string() }) });
-      } else {
-        const { GeminiProvider } = await import('../llm/geminiProvider.js');
-        const testProvider = new GeminiProvider();
-        await testProvider.generate({ task: 'test', system: 'Test', prompt: 'Say "OK" and nothing else.', schema: z.object({ result: z.string() }) });
+      const models = await testKey(provider, key.value);
+      if (!models.length) {
+        throw new Error('Key rejected or no models available.');
       }
 
       // Update key status to active if test passed
@@ -130,62 +126,29 @@ export function registerSettingsRoutes(app: FastifyInstance) {
 
       return { valid: true };
     } catch (error) {
-      const { describeLlmError } = await import('../llm/client.js');
-      const reason = describeLlmError(error);
-      // Update key status based on error type
-      const status = reason.toLowerCase().includes('quota') || reason.toLowerCase().includes('limit') ? 'quota_reached' : 'invalid';
-      await updateKeyStatus(provider, id, status);
-      return { valid: false, reason };
-    } finally {
-      if (originalValue !== undefined) {
-        process.env[envKey] = originalValue;
-      } else {
-        delete process.env[envKey];
+      const status = classifyError(error);
+      if (status) {
+        await updateKeyStatus(provider, id, status);
       }
-      const { resetProvider } = await import('../llm/client.js');
-      resetProvider();
+      const { describeLlmError } = await import('../llm/client.js');
+      return { valid: false, reason: describeLlmError(error) };
     }
   });
 
   app.post('/api/settings/keys/test', async (req, reply) => {
+    if (!(await guard(req, reply))) return;
     const body = z.object({ provider: z.enum(['anthropic', 'gemini']), value: z.string().min(1) }).parse(req.body ?? {});
     const { provider, value } = body;
 
-    // Temporarily set the key for testing
-    const envKey = provider === 'anthropic' ? 'ANTHROPIC_API_KEY' : 'GEMINI_API_KEY';
-    const originalValue = process.env[envKey];
-    process.env[envKey] = value.trim();
-
     try {
-      // Try to make a simple API call to validate the key
-      const { provider: llmProvider } = await import('../llm/client.js');
-      const { resetProvider } = await import('../llm/client.js');
-      resetProvider();
-
-      // Make a minimal test call
-      if (provider === 'anthropic') {
-        const { AnthropicProvider } = await import('../llm/anthropicProvider.js');
-        const testProvider = new AnthropicProvider();
-        await testProvider.generate({ task: 'test', system: 'Test', prompt: 'Say "OK" and nothing else.', schema: z.object({ result: z.string() }) });
-      } else {
-        const { GeminiProvider } = await import('../llm/geminiProvider.js');
-        const testProvider = new GeminiProvider();
-        await testProvider.generate({ task: 'test', system: 'Test', prompt: 'Say "OK" and nothing else.', schema: z.object({ result: z.string() }) });
+      const models = await testKey(provider, value.trim());
+      if (!models.length) {
+        throw new Error('Key rejected or no models available.');
       }
-
       return { valid: true };
     } catch (error) {
       const { describeLlmError } = await import('../llm/client.js');
       return { valid: false, reason: describeLlmError(error) };
-    } finally {
-      // Restore original value
-      if (originalValue !== undefined) {
-        process.env[envKey] = originalValue;
-      } else {
-        delete process.env[envKey];
-      }
-      const { resetProvider } = await import('../llm/client.js');
-      resetProvider();
     }
   });
 
@@ -197,7 +160,7 @@ export function registerSettingsRoutes(app: FastifyInstance) {
    * Firecrawl credits a live search costs.
    */
   app.put('/api/settings', async (req, reply) => {
-    const profile = await requireProfile(req, reply);
+    const profile = await guard(req, reply);
     if (!profile) return;
     const body = z
       .object({
@@ -205,16 +168,20 @@ export function registerSettingsRoutes(app: FastifyInstance) {
         value: z.string(),
         verify: z.boolean().default(true),
       })
-      .parse(req.body ?? {});
+      .safeParse(req.body ?? {});
+
+    if (!body.success) {
+      return reply.code(400).send({ error: 'Invalid request body', issues: body.error.issues });
+    }
 
     // Allow-list: only known setting keys are accepted to prevent arbitrary writes
-    if (!isSettingKey(body.key)) {
-      return reply.code(400).send({ error: `"${body.key}" is not a setting this app uses.` });
+    if (!isSettingKey(body.data.key)) {
+      return reply.code(400).send({ error: `"${body.data.key}" is not a setting this app uses.` });
     }
-    const key = body.key;
+    const key = body.data.key;
 
-    if (key === 'LLM_PROVIDER' && body.value.trim()) {
-      const chosen = body.value.trim().toLowerCase();
+    if (key === 'LLM_PROVIDER' && body.data.value.trim()) {
+      const chosen = body.data.value.trim().toLowerCase();
       if (chosen !== 'gemini' && chosen !== 'anthropic') {
         return reply
           .code(400)
@@ -225,21 +192,27 @@ export function registerSettingsRoutes(app: FastifyInstance) {
       return { setting: await describe(key, profile.id), check: { ok: true, detail: `Using ${chosen}.` } };
     }
 
-    const previous = PERSONAL_SETTINGS.has(key) ? await profileSecret(profile.id, key) : secret(key);
-    await setSetting(key, body.value, profile.id);
+    // Verify before saving to avoid race conditions with global settings
+    if (body.data.verify && body.data.value.trim()) {
+      const check = key === 'EMAIL_APP_PASSWORD' ? await verifyInbox(req, body.data.value) : await verify(key, body.data.value);
+      if (!check.ok) {
+        return reply.code(400).send({ error: check.detail, setting: await describe(key, profile.id) });
+      }
+    }
+
+    await setSetting(key, body.data.value, profile.id);
     // The cached SDK client holds the old key until it is thrown away.
     resetProvider();
 
-    if (!body.verify || !body.value.trim()) {
+    if (!body.data.verify || !body.data.value.trim()) {
       return { setting: await describe(key, profile.id), check: null };
     }
 
-    const check = key === 'EMAIL_APP_PASSWORD' ? await verifyInbox(req, body.value) : await verify(key);
+    const check = key === 'EMAIL_APP_PASSWORD' ? await verifyInbox(req, body.data.value) : await verify(key, body.data.value);
     if (!check.ok) {
       // Do not leave a key in place that has just been shown not to work: the
       // next run would fail somewhere far less obvious than this page.
-      if (previous) await setSetting(key, previous, profile.id);
-      else await clearSetting(key, profile.id);
+      await clearSetting(key, profile.id);
       resetProvider();
       return reply.code(400).send({ error: check.detail, setting: await describe(key, profile.id) });
     }
@@ -248,7 +221,7 @@ export function registerSettingsRoutes(app: FastifyInstance) {
   });
 
   app.delete<{ Params: { key: string } }>('/api/settings/:key', async (req, reply) => {
-    const profile = await requireProfile(req, reply);
+    const profile = await guard(req, reply);
     if (!profile) return;
     if (!isSettingKey(req.params.key)) {
       return reply.code(400).send({ error: `"${req.params.key}" is not a setting this app uses.` });
@@ -315,7 +288,7 @@ async function verifyInbox(req: FastifyRequest, appPassword: string): Promise<{ 
 }
 
 /** Does this key actually work? One real call, with a message worth reading. */
-async function verify(key: SettingKey): Promise<{ ok: boolean; detail: string }> {
+async function verify(key: SettingKey, value?: string): Promise<{ ok: boolean; detail: string }> {
   // Nothing to call: it is checked by the first account wall it meets.
   if (
     key === 'JOB_SITE_PASSWORD' ||
@@ -334,13 +307,27 @@ async function verify(key: SettingKey): Promise<{ ok: boolean; detail: string }>
       return { ok: true, detail: 'Key works. Job search is on.' };
     }
 
-    const models = await provider().listModels();
+    // Test the appropriate provider based on the key being saved
+    let models: string[];
+    if (key === 'ANTHROPIC_API_KEY') {
+      const { AnthropicProvider } = await import('../llm/anthropicProvider.js');
+      const testProvider = new AnthropicProvider({ apiKey: value });
+      models = await testProvider.listModels();
+    } else if (key === 'GEMINI_API_KEY' || key === 'GOOGLE_API_KEY') {
+      const { GeminiProvider } = await import('../llm/geminiProvider.js');
+      const testProvider = new GeminiProvider({ apiKey: value });
+      models = await testProvider.listModels();
+    } else {
+      // For other keys, use the global provider
+      models = await provider().listModels();
+    }
+
     if (!models.length) {
       return {
         ok: false,
         detail:
           'That key was rejected, or it cannot list any models. Check you copied all of it, and ' +
-          'that the key is enabled for the Generative Language API.',
+          'that the key is enabled for the API.',
       };
     }
     const active = activeModels();
@@ -355,4 +342,30 @@ async function verify(key: SettingKey): Promise<{ ok: boolean; detail: string }>
   } catch (err) {
     return { ok: false, detail: (err as Error).message };
   }
+}
+
+/**
+ * Test a provider key by listing models, without mutating process.env.
+ */
+async function testKey(providerName: 'anthropic' | 'gemini', apiKey: string): Promise<string[]> {
+  if (providerName === 'anthropic') {
+    const { AnthropicProvider } = await import('../llm/anthropicProvider.js');
+    const testProvider = new AnthropicProvider({ apiKey });
+    return await testProvider.listModels();
+  } else {
+    const { GeminiProvider } = await import('../llm/geminiProvider.js');
+    const testProvider = new GeminiProvider({ apiKey });
+    return await testProvider.listModels();
+  }
+}
+
+/**
+ * Classify an error into a key status based on HTTP status codes.
+ * Returns null for network errors or 5xx errors (do not change stored status).
+ */
+function classifyError(err: unknown): 'invalid' | 'quota_reached' | null {
+  const status = (err as { status?: number }).status;
+  if (status === 401 || status === 403) return 'invalid';
+  if (status === 429) return 'quota_reached';
+  return null; // network, 5xx: do not change the stored status
 }

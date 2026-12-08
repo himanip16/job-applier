@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Button Dropdown Test</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 44rem; margin: 2rem auto; padding: 1rem; }
+    label { display: block; margin: .8rem 0 .2rem; font-weight: 600; }
+    .dropdown-container { position: relative; }
+    [role="listbox"] {
+      position: absolute;
+      top: 100%;
+      left: 0;
+      background: white;
+      border: 1px solid #ccc;
+      border-radius: 4px;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.15);
+      display: none;
+      z-index: 1000;
+      min-width: 200px;
+    }
+    [role="listbox"].open { display: block; }
+    [role="option"] {
+      padding: 0.5rem 1rem;
+      cursor: pointer;
+    }
+    [role="option"]:hover { background: #f0f0f0; }
+    input[type="button"] {
+      width: 100%;
+      padding: 0.5rem;
+      text-align: left;
+      border: 1px solid #ccc;
+      border-radius: 4px;
+      background: white;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <h1>Job Application Form</h1>
+
+  <form>
+    <label for="country">Current country</label>
+    <div class="dropdown-container">
+      <input
+        type="button"
+        id="country"
+        name="country"
+        aria-haspopup="listbox"
+        aria-expanded="false"
+        value=""
+        data-ja-field="f0"
+      />
+      <div id="country-listbox" role="listbox">
+        <div role="option" data-value="us">United States</div>
+        <div role="option" data-value="uk">United Kingdom</div>
+        <div role="option" data-value="de">Germany</div>
+        <div role="option" data-value="fr">France</div>
+      </div>
+    </div>
+
+    <label for="location">Preferred work locations</label>
+    <div class="dropdown-container">
+      <input
+        type="button"
+        id="location"
+        name="location"
+        aria-haspopup="listbox"
+        aria-expanded="false"
+        value=""
+        data-ja-field="f1"
+      />
+      <div id="location-listbox" role="listbox">
+        <div role="option" data-value="london">London</div>
+        <div role="option" data-value="nyc">New York</div>
+        <div role="option" data-value="berlin">Berlin</div>
+        <div role="option" data-value="remote">Remote</div>
+      </div>
+    </div>
+
+    <label for="name">Full name</label>
+    <input type="text" id="name" name="name" required />
+
+    <label for="email">Email</label>
+    <input type="email" id="email" name="email" required />
+  </form>
+
+  <script>
+    // Simple dropdown behavior for testing
+    document.querySelectorAll('input[type="button"][aria-haspopup="listbox"]').forEach((button) => {
+      const listboxId = button.id + '-listbox';
+      const listbox = document.getElementById(listboxId);
+
+      button.addEventListener('click', () => {
+        const isOpen = listbox.classList.contains('open');
+        // Close all other listboxes
+        document.querySelectorAll('[role="listbox"]').forEach((lb) => lb.classList.remove('open'));
+        document.querySelectorAll('input[aria-haspopup="listbox"]').forEach((btn) => btn.setAttribute('aria-expanded', 'false'));
+
+        if (!isOpen) {
+          listbox.classList.add('open');
+          button.setAttribute('aria-expanded', 'true');
+        }
+      });
+
+      listbox.querySelectorAll('[role="option"]').forEach((option) => {
+        option.addEventListener('click', () => {
+          button.value = option.textContent;
+          listbox.classList.remove('open');
+          button.setAttribute('aria-expanded', 'false');
+        });
+      });
+    });
+
+    // Close dropdowns when clicking outside
+    document.addEventListener('click', (e) => {
+      if (!e.target.closest('.dropdown-container')) {
+        document.querySelectorAll('[role="listbox"]').forEach((lb) => lb.classList.remove('open'));
+        document.querySelectorAll('input[aria-haspopup="listbox"]').forEach((btn) => btn.setAttribute('aria-expanded', 'false'));
+      }
+    });
+  </script>
+</body>
+</html>
