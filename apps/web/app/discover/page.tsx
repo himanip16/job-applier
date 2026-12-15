@@ -30,33 +30,6 @@ const TABS: { status: string; label: string; icon: IconName }[] = [
   { status: 'ALL', label: 'All jobs', icon: 'list' },
 ];
 
-function FeaturedCard({ lead, tone, busy, onApply, onShortlist, onReject }: {
-  lead: Lead; tone: 'green' | 'coral'; busy: boolean;
-  onApply: () => void; onShortlist: () => void; onReject: () => void;
-}) {
-  const score = Math.round(lead.score);
-  return (
-    <article className={`${styles.fcard} ${styles[tone]}`}>
-      <div className={styles.fhead}>
-        <div>
-          <div className={styles.fmeta}>{lead.companyName}{lead.location ? ` · ${lead.location}` : ''}</div>
-          <h2 className={styles.ftitle}>{lead.title}</h2>
-        </div>
-        <div className={styles.ring} style={{ '--pct': `${score}%` } as React.CSSProperties}
-             role="img" aria-label={`${score}% match`}>
-          <b aria-hidden="true">{score}%</b>
-        </div>
-      </div>
-      {lead.scoreReasons?.verdict && <p className={styles.fwhy}>{lead.scoreReasons.verdict}</p>}
-      <div className={styles.factions}>
-        <button type="button" className={styles.fapply} disabled={busy} onClick={onApply} aria-label={`Apply to ${lead.title} at ${lead.companyName}`}>Apply</button>
-        <button type="button" disabled={busy} onClick={onShortlist} aria-label={`Save ${lead.title} at ${lead.companyName}`}>Save</button>
-        <button type="button" disabled={busy} onClick={onReject} aria-label={`Skip ${lead.title} at ${lead.companyName}`}>Skip</button>
-      </div>
-    </article>
-  );
-}
-
 /** The match score, in percent, that "Auto-apply" treats as good enough. */
 const AUTO_APPLY_MIN_MATCH = 70;
 
@@ -87,6 +60,11 @@ export default function DiscoverPage() {
   // Keyed by lead. An error from a card has to appear on that card: the shared
   // banner at the top is often a screen away from the button that was pressed.
   const [leadErrors, setLeadErrors] = useState<Record<string, string>>({});
+  // A failed search stays attached to the button that caused it: what failed,
+  // what it means for the list on screen, and a way to try again - never a
+  // bare status code floating between the cards and the tabs.
+  const [searchError, setSearchError] = useState<{ title: string; detail: string; raw: string } | null>(null);
+  const lastRun = useRef<{ action: CountryAction; country: string; companyName: string; fullRefresh: boolean } | null>(null);
   const [prefs, setPrefs] = useApplyPrefs();
 
   // Which page of which slice of the queue is on screen. Kept in the address
@@ -108,8 +86,6 @@ export default function DiscoverPage() {
   const [applying, setApplying] = useState<string | null>(null);
   const [confirmAuto, setConfirmAuto] = useState<{ ids: string[]; which: string; leads?: Lead[] } | null>(null);
   const [cleaning, setCleaning] = useState(false);
-  const [featured, setFeatured] = useState<Lead[]>([]);
-  const [strongTotal, setStrongTotal] = useState(0);
 
   // The address bar wins; a bare /discover (the nav link) falls back to the
   // last view, so opening a job or another page and coming back keeps the
@@ -261,6 +237,12 @@ export default function DiscoverPage() {
     if (patch.q !== undefined) setTyped(patch.q);
     setView((v) => ({ ...v, ...patch }));
     setPage(1);
+    // Picks belong to the list they were ticked on. Once a filter, search or
+    // tab changes, ticked jobs can leave the screen while staying in `picked`,
+    // and auto-apply works from ids — so it would submit jobs the user can no
+    // longer see. Paging keeps picks (setPage, not change); everything else
+    // clears them.
+    setPicked([]);
   }
 
   useEffect(() => {
@@ -274,8 +256,8 @@ export default function DiscoverPage() {
     setLeadErrors({});
   }, [view.status]);
 
-  // Drop picks that aren't in eligible statuses (NEW or SHORTLISTED)
-  // This prevents stale picks from Processing or Applied tabs from being used
+  // Picks can't outlive a status change either: change() clears them, and
+  // this covers the initial view restored from the address bar or storage.
   useEffect(() => {
     if (view.status !== 'NEW' && view.status !== 'SHORTLISTED') {
       setPicked([]);
@@ -287,18 +269,6 @@ export default function DiscoverPage() {
       .then((d) => setCategories(d.rejectCategories))
       .catch(() => {});
   }, []);
-
-  // Top matches, independent of the user's search and filters
-  useEffect(() => {
-    if (!ready) return;
-    const qs = queryString(
-      { ...DEFAULT_VIEW, status: 'NEW', sort: 'score', minScore: String(AUTO_APPLY_MIN_MATCH), limit: 2 },
-      1,
-    );
-    api<LeadPage>(`/api/leads?${qs}`)
-      .then((r) => { setFeatured(r.leads); setStrongTotal(r.total); })
-      .catch(() => {});
-  }, [ready, counts['NEW']]);
 
   // ---- country-scoped actions ------------------------------------------------
   //
@@ -312,41 +282,49 @@ export default function DiscoverPage() {
   const [fullRefresh, setFullRefresh] = useState(false);
   const [profileCountry, setProfileCountry] = useState<string | null>(null);
 
-  // Load profile country separately from saved search country
-  useEffect(() => {
-    api<{ profile: { country: string | null } | null }>('/api/profile')
-      .then((d) => setProfileCountry(d.profile?.country ?? null))
-      .catch(() => {});
-  }, []);
-
-  // Load saved search country
+  // One profile read feeds both the saved-search country default and the
+  // "outside your country" warning in the auto-apply dialog.
   useEffect(() => {
     let saved = '';
     try { saved = window.localStorage.getItem('ja.searchCountry') ?? ''; } catch { /* default below */ }
-    if (saved === WORLDWIDE || countryByCode(saved)) { setCountry(saved); return; }
+    const hasSaved = saved === WORLDWIDE || !!countryByCode(saved);
     api<{ profile: { country: string | null } | null }>('/api/profile')
-      .then((d) => setCountry(countryFromText(d.profile?.country)?.code ?? 'IN'))
-      .catch(() => setCountry('IN'));
+      .then((d) => {
+        setProfileCountry(d.profile?.country ?? null);
+        if (!hasSaved) setCountry(countryFromText(d.profile?.country)?.code ?? 'IN');
+      })
+      .catch(() => {
+        if (!hasSaved) setCountry('IN');
+      });
+    if (hasSaved) setCountry(saved);
   }, []);
 
-  async function run(action: CountryAction) {
+  async function run(
+    action: CountryAction,
+    snapshot?: { country: string; companyName: string; fullRefresh: boolean },
+  ) {
     setAsking(null);
     setFullRefresh(false);
-    try { window.localStorage.setItem('ja.searchCountry', country); } catch { /* still used */ }
-    const worldwide = country === WORLDWIDE;
-    const name = worldwide ? 'worldwide' : countryByCode(country)?.name ?? country;
+    const c = snapshot?.country ?? country;
+    const comp = snapshot?.companyName ?? companyName;
+    const refreshAll = snapshot?.fullRefresh ?? fullRefresh;
+    lastRun.current = { action, country: c, companyName: comp, fullRefresh: refreshAll };
+    try { window.localStorage.setItem('ja.searchCountry', c); } catch { /* still used */ }
+    const worldwide = c === WORLDWIDE;
+    const name = worldwide ? 'worldwide' : countryByCode(c)?.name ?? c;
     // No country: the server searches everywhere and keeps jobs open to India.
-    const target = worldwide ? undefined : country;
+    const target = worldwide ? undefined : c;
     searchSince.current = Date.now() - 5000;
     setBusy(action);
     setError(null);
+    setSearchError(null);
     setFlash(null);
     if (action === 'find' || action === 'company') setReport(null);
     try {
       if (action === 'company') {
         const r = await api<{ report: SearchReport; company: { company: string; source: string; via: string } }>(
           '/api/discovery/company',
-          { method: 'POST', body: JSON.stringify({ company: companyName.trim(), country: target }) },
+          { method: 'POST', body: JSON.stringify({ company: comp.trim(), country: target }) },
         );
         setReport(r.report);
         const board = r.report.boards[0];
@@ -362,7 +340,7 @@ export default function DiscoverPage() {
       if (action === 'find') {
         const r = await api<{ report: SearchReport }>('/api/discovery/find', {
           method: 'POST',
-          body: JSON.stringify({ country: target, mode: fullRefresh ? 'full' : 'incremental' }),
+          body: JSON.stringify({ country: target, mode: refreshAll ? 'full' : 'incremental' }),
         });
         setReport(r.report);
       } else if (action === 'crawl') {
@@ -394,12 +372,38 @@ export default function DiscoverPage() {
             (unknown ? ` ${unknown} posting page${unknown === 1 ? '' : 's'} gave no clear answer, so ${unknown === 1 ? 'it was' : 'they were'} kept.` : ''),
         );
       }
-      await load();
+      // A refresh that fails after the action itself succeeded is not the
+      // action failing - say so instead of reporting the whole thing as lost.
+      await load().catch((e) => {
+        console.error('[discover] could not refresh the list after the action', e);
+        setError(`Finished, but the list could not refresh: ${(e as Error).message}`);
+      });
     } catch (e) {
-      setError((e as Error).message);
+      const err = e as Error;
+      console.error(`[discover] "${action}" failed`, err);
+      setSearchError({
+        title:
+          action === 'find'
+            ? "Couldn't refresh new jobs."
+            : action === 'company'
+              ? "Couldn't read that company's jobs."
+              : action === 'crawl'
+                ? "Couldn't search your watch list."
+                : "Couldn't clean up old jobs.",
+        detail: 'Showing results from your last update.',
+        raw: err instanceof ApiError
+          ? `[${err.kind}${err.status ? ` · ${err.status}` : ''}] ${err.message}`
+          : err.message,
+      });
     } finally {
       setBusy(null);
     }
+  }
+
+  /** Re-run the last action with the exact settings it was started with. */
+  function retryLastRun() {
+    const last = lastRun.current;
+    if (last) void run(last.action, last);
   }
 
   // ---- per-job actions ---------------------------------------------------------
@@ -524,6 +528,10 @@ export default function DiscoverPage() {
     setError(null);
     let leadsToApply: Lead[] = [];
     const MAX_BULK_SIZE = 500; // Cap to prevent runaway batches
+    // The server's count of everything matching, so the cap message can say
+    // "of N" rather than "of 500" when the slice hides the real total.
+    let matchTotal = 0;
+    const counted = new Set<string>();
     try {
       for (const status of ['NEW', 'SHORTLISTED']) {
         for (let p = 1; ; p++) {
@@ -532,12 +540,25 @@ export default function DiscoverPage() {
             { ...view, status, sort: 'score', minScore: String(AUTO_APPLY_MIN_MATCH), limit: 100 },
             p,
           );
-          const r = await api<{ leads: Lead[]; pages: number }>(`/api/leads?${filterParams}`);
+          const r = await api<{ leads: Lead[]; pages: number; total: number }>(`/api/leads?${filterParams}`);
+          if (p === 1) {
+            matchTotal += r.total;
+            counted.add(status);
+          }
           leadsToApply.push(...r.leads);
           if (p >= r.pages) break;
           if (leadsToApply.length >= MAX_BULK_SIZE) break;
         }
         if (leadsToApply.length >= MAX_BULK_SIZE) break;
+      }
+      // A cap can stop the scan before a status reports its total; ask each
+      // missing one for its count with a one-row page.
+      for (const status of ['NEW', 'SHORTLISTED']) {
+        if (counted.has(status)) continue;
+        const r = await api<{ total: number }>(
+          `/api/leads?${queryString({ ...view, status, sort: 'score', minScore: String(AUTO_APPLY_MIN_MATCH), limit: 1 }, 1)}`,
+        );
+        matchTotal += r.total;
       }
       // Deduplicate by id to handle pagination over changing scores
       const uniqueLeads = new Map<string, Lead>();
@@ -556,9 +577,11 @@ export default function DiscoverPage() {
       return;
     }
     const ids = leadsToApply.map((l) => l.id);
-    const totalFound = leadsToApply.length;
-    if (totalFound >= MAX_BULK_SIZE) {
-      setFlash(`Showing first ${MAX_BULK_SIZE} of ${totalFound} jobs at ${AUTO_APPLY_MIN_MATCH}%+ match. Narrow your filters or search country to see more.`);
+    if (matchTotal > leadsToApply.length) {
+      setFlash(
+        `Showing the first ${leadsToApply.length} of ${matchTotal} jobs at ` +
+          `${AUTO_APPLY_MIN_MATCH}%+ match. Narrow your filters or search country to see more.`,
+      );
     }
     await autoApply(ids, (n) => `${n} job${n === 1 ? '' : 's'} at ${AUTO_APPLY_MIN_MATCH}%+ match`, leadsToApply);
   }
@@ -644,46 +667,39 @@ export default function DiscoverPage() {
 
   const pageIds = leads.map((l) => l.id);
   const allPicked = pageIds.length > 0 && pageIds.every((id) => pickedSet.has(id));
+  // Ticks survive page and filter changes on purpose; the bar needs to say
+  // how many are on this page versus kept for later.
+  const pickedHere = pageIds.filter((id) => pickedSet.has(id)).length;
   const filtered = FILTER_KEYS.some((k) => !isDefault(view, k));
   const canPick = view.status === 'NEW' || view.status === 'SHORTLISTED';
   const profileCode = countryFromText(profileCountry)?.code;
 
   if (noProfile) return <Welcome />;
 
-  // Calculate summary stats
-  const newCount = counts['NEW'] ?? 0;
-
   return (
     <div className="discover-page">
       <div className="discover-heading">
         <div className="spread">
           <div className={styles.minWidthZero}>
-            {view.status === 'NEW' && featured.length > 0 ? (
-              <>
-                <h1>Today's best fits</h1>
-                <p className={`sub ${styles.subNoMargin}`}>
-                  {strongTotal} strong match{strongTotal === 1 ? '' : 'es'}, {Math.max(newCount - strongTotal, 0)} more to review.
-                </p>
-              </>
-            ) : (
-              <>
-                <span className="section-title">Your next opportunity</span>
-                <h1>Find work</h1>
-                <p className={`sub ${styles.subNoMargin}`}>
-                  Roles at the best-paying companies, ranked by how well they fit you.
-                </p>
-              </>
-            )}
+            <span className="section-title">Your next opportunity</span>
+            <h1>Find work</h1>
+            <p className={`sub ${styles.subNoMargin}`}>
+              Roles at the best-paying companies, ranked by how well they fit you.
+            </p>
           </div>
           <div className={styles.actions}>
             <button
               type="button"
               className="primary"
               disabled={busy !== null}
-              onClick={() => setAsking(findScope)}
-              title="Search every top-paying company in a country, or just one company you name."
+              onClick={() => (searchError ? retryLastRun() : setAsking(findScope))}
+              title={
+                searchError
+                  ? 'The last search failed - try it again'
+                  : 'Search every top-paying company in a country, or just one company you name.'
+              }
             >
-              <Icon name="sparkles" className={busy === 'find' || busy === 'company' ? 'spin' : undefined} />
+              <Icon name={searchError ? 'alert' : 'sparkles'} className={busy === 'find' || busy === 'company' ? 'spin' : undefined} />
               {busy === 'company'
                 ? `Searching ${companyName.trim()}…`
                 : busy === 'find'
@@ -692,7 +708,9 @@ export default function DiscoverPage() {
                     : progress?.phase === 'scoring'
                       ? 'Ranking…'
                       : 'Searching…'
-                  : 'Find new jobs'}
+                  : searchError
+                    ? 'Last search failed · Retry'
+                    : 'Find new jobs'}
             </button>
             <details ref={menuRef} className={styles.menu}>
               <summary>More <Icon name="chevron" size={14} /></summary>
@@ -738,25 +756,18 @@ export default function DiscoverPage() {
                 </div>
               </div>
             </details>
+            {searchError && (
+              <ErrorNotice
+                className={styles.findAlert}
+                title={searchError.title}
+                detail={searchError.detail}
+                raw={searchError.raw}
+                onRetry={retryLastRun}
+                onDismiss={() => setSearchError(null)}
+              />
+            )}
           </div>
         </div>
-
-        {/* One-line summary with primary action */}
-        {view.status === 'NEW' && featured.length > 0 && (
-          <section className={styles.featured} aria-label="Today's best fits">
-            {featured.map((lead, i) => (
-              <FeaturedCard
-                key={lead.id}
-                lead={lead}
-                tone={i === 0 ? 'green' : 'coral'}
-                busy={busy === lead.id}
-                onApply={() => decide(lead, 'apply')}
-                onShortlist={() => decide(lead, 'shortlist')}
-                onReject={() => setRejecting(lead)}
-              />
-            ))}
-          </section>
-        )}
 
         {busy === 'company' && (
           <div className={`notice ${styles.marginTop09}`} role="status" aria-live="polite">
@@ -776,7 +787,14 @@ export default function DiscoverPage() {
           </div>
         )}
         {flash && <div className={`notice good ${styles.marginTop09}`} role="status">{flash}</div>}
-        {error && <div className={`notice bad ${styles.marginTop09}`} role="alert">{error}</div>}
+        {error && (
+          <ErrorNotice
+            className={styles.marginTop09}
+            title="Something went wrong"
+            detail={error}
+            onDismiss={() => setError(null)}
+          />
+        )}
         {report && <SearchReportPanel report={report} onClose={() => setReport(null)} />}
       </div>
 
@@ -806,6 +824,7 @@ export default function DiscoverPage() {
       <div className="panel discover-results">
         <SelectionBar
           picked={picked}
+          pickedHere={pickedHere}
           max={pageInfo.maxRescoreBatch}
           allPicked={allPicked}
           pageCount={pageIds.length}
@@ -967,6 +986,54 @@ export default function DiscoverPage() {
           }}
         />
       )}
+    </div>
+  );
+}
+
+/**
+ * A failure the page can explain: what broke, what it means for what is on
+ * screen, the raw detail folded away, and a way out - retry or dismiss.
+ */
+function ErrorNotice({
+  title,
+  detail,
+  raw,
+  className,
+  onRetry,
+  onDismiss,
+}: {
+  title: string;
+  detail?: string;
+  raw?: string;
+  className?: string;
+  onRetry?: () => void;
+  onDismiss: () => void;
+}) {
+  return (
+    <div className={`notice bad${className ? ` ${className}` : ''}`} role="alert">
+      <div className={styles.alertMain}>
+        <Icon name="alert" size={16} className={styles.alertIcon} />
+        <div className={styles.alertText}>
+          <strong>{title}</strong>
+          {detail && <span className="muted small">{detail}</span>}
+          {raw && (
+            <details className={styles.alertDetails}>
+              <summary>Details</summary>
+              <code>{raw}</code>
+            </details>
+          )}
+        </div>
+      </div>
+      <div className={styles.alertActions}>
+        {onRetry && (
+          <button type="button" className="small" onClick={onRetry}>
+            Retry
+          </button>
+        )}
+        <button type="button" className="ghost small" onClick={onDismiss} aria-label="Dismiss">
+          <Icon name="x" size={14} />
+        </button>
+      </div>
     </div>
   );
 }

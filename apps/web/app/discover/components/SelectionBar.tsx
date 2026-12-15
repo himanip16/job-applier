@@ -9,6 +9,7 @@
  */
 export function SelectionBar({
   picked,
+  pickedHere,
   max,
   allPicked,
   pageCount,
@@ -21,6 +22,8 @@ export function SelectionBar({
   currentStatus,
 }: {
   picked: string[];
+  /** How many of `picked` are on the page currently shown. */
+  pickedHere: number;
   max: number;
   allPicked: boolean;
   pageCount: number;
@@ -51,12 +54,12 @@ export function SelectionBar({
       <label className="row small muted" style={{ gap: '.35rem' }}>
         <input
           type="checkbox"
+          ref={(el) => {
+            if (el) el.indeterminate = !allPicked && pickedHere > 0;
+          }}
           checked={allPicked}
           disabled={pageCount === 0 || !eligibleStatus}
-          onChange={(e) => {
-            console.log('SelectionBar checkbox onChange', { checked: e.target.checked, allPicked, pageCount, eligibleStatus });
-            onToggleAll();
-          }}
+          onChange={onToggleAll}
         />
         select this page
       </label>
@@ -78,10 +81,7 @@ export function SelectionBar({
           type="button"
           className="primary"
           disabled={busy || applying !== null}
-          onClick={() => {
-            console.log('Auto-apply button clicked', { picked, eligibleStatus, busy, applying });
-            onAutoApply();
-          }}
+          onClick={onAutoApply}
           title="Apply to every ticked job and submit each one without asking. Anything that needs you is set aside and the rest carry on."
         >
           {applying ?? `Auto-apply to ${picked.length}`}
@@ -99,7 +99,11 @@ export function SelectionBar({
           ? 'Select jobs to auto-apply to, or for a deeper match assessment.'
           : over
             ? `${picked.length} ticked; the first ${max} will be read. Run it again for the rest.`
-            : `${picked.length} ticked, here and on other pages.`}
+            : pickedHere === 0
+              ? `${picked.length} selected on another page — none ticked here.`
+              : pickedHere === picked.length
+                ? `${picked.length} ticked on this page.`
+                : `${picked.length} ticked — ${pickedHere} here, ${picked.length - pickedHere} on other pages.`}
       </span>
     </div>
   );

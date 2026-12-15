@@ -20,7 +20,7 @@
 /* ---- header ---- */
 .discover-heading { padding: 1.2rem 0 1.6rem; }
 .discover-heading > .spread { align-items: flex-end; gap: 2rem; }
-.discover-heading .section-title { color: var(--accent); font-size: .78rem; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; }
+.discover-heading .section-title { display: block; color: var(--accent); font-size: .78rem; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; }
 .discover-heading h1 { font-size: clamp(2rem, 4vw, 2.5rem); font-weight: 800; letter-spacing: -.035em; margin: .45rem 0 .5rem; }
 .discover-heading .sub { font-size: var(--fs-md); line-height: 1.55; }
 .discover-heading > .spread > .row { align-items: center; }

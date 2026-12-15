@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { countryByCode } from '@ja/shared';
 import { prisma } from '../src/lib/db.js';
 import { collectSource, collectionScope } from '../src/discovery/catalog.js';
-import { admit, emptyTally, openIntake } from '../src/discovery/leadIntake.js';
+import { admit, admitRanked, emptyTally, makeReject, openIntake } from '../src/discovery/leadIntake.js';
 import { retainCatalog } from '../src/discovery/digest.js';
 import { extractEvidence } from '../src/discovery/evidence.js';
 import { openToIndia } from '../src/discovery/leadCleanup.js';
@@ -29,7 +29,8 @@ function job(id: string, patch: Partial<DiscoveredJob> = {}): DiscoveredJob {
   return { sourcePostingId: id, ats: 'greenhouse', url: `https://example.test/jobs/${id}`, applyUrl: `https://example.test/jobs/${id}/apply`, title: 'Software Engineer', location: 'Bengaluru, India', remote: 'onsite', descriptionText: 'Build Java and Kafka software. 4 years of experience required.', companyName: 'Catalog test', ...patch };
 }
 async function match(profileId: string, c: Awaited<ReturnType<typeof company>>, jobs: DiscoveredJob[]) {
-  return admit(await openIntake(profileId, {}, scoring), c, jobs, emptyTally());
+  const tally = emptyTally();
+  return admit(await openIntake(profileId, {}, scoring), c, jobs, tally, makeReject(tally));
 }
 afterEach(async () => {
   vi.unstubAllGlobals();
@@ -49,8 +50,10 @@ describe('shared catalog with real Postgres', () => {
     expect(fetchJobs).toHaveBeenCalledTimes(1);
     expect(one).toHaveLength(2);
     expect(two).toHaveLength(2);
-    await admit(await openIntake(a.id, india, scoring), c, one, emptyTally());
-    await admit(await openIntake(b.id, netherlands, scoring), c, two, emptyTally());
+    const tallyA = emptyTally();
+    const tallyB = emptyTally();
+    await admit(await openIntake(a.id, india, scoring), c, one, tallyA, makeReject(tallyA));
+    await admit(await openIntake(b.id, netherlands, scoring), c, two, tallyB, makeReject(tallyB));
     expect((await prisma.jobLead.findMany({ where: { profileId: a.id } })).map(l => l.location)).toEqual(['Bengaluru, India']);
     expect((await prisma.jobLead.findMany({ where: { profileId: b.id } })).map(l => l.location)).toEqual(['Amsterdam, Netherlands']);
     const raw = await prisma.$queryRaw<Array<{ descriptionText: string | null; title: string }>>`SELECT "descriptionText", title FROM job_leads WHERE "profileId" IN (${a.id}, ${b.id})`;
@@ -102,6 +105,29 @@ describe('shared catalog with real Postgres', () => {
     const next = await collectSource(c, {}, { force: true, fetchJobs: async () => [job('one', { url: 'https://example.test/renamed' }), job('two')] });
     expect(await match(p.id, c, next)).toBe(1);
     expect(await prisma.jobLead.count({ where: { profileId: p.id } })).toBe(2);
+  });
+
+  it('counts a repeated URL once so duplicates do not eat queue capacity', async () => {
+    const c1 = await company(); const c2 = await company(); const p = await profile();
+    // 98 waiting leads leave room for exactly 2 more.
+    await prisma.jobLead.createMany({ data: Array.from({ length: 98 }, (_, i) => ({
+      profileId: p.id, url: `https://example.test/filler/${i}`, ats: 'greenhouse',
+      title: 'Software Engineer', companyName: 'Catalog test',
+      location: 'Bengaluru, India', descriptionText: 'Build Java and Kafka software.',
+    }))});
+    const dup = job('a-dup'); const distinct = job('z-distinct');
+    const tally = emptyTally();
+    const { kept } = await admitRanked(await openIntake(p.id, {}, scoring), [
+      { company: c1, jobs: [dup] },
+      { company: c2, jobs: [{ ...dup }, distinct] },
+    ], tally);
+    // The repeat took one alreadySeen, not a capacity slot: both distinct jobs fit.
+    expect(tally.rejected.alreadySeen).toBe(1);
+    expect(tally.rejected.queueFull).toBe(0);
+    expect(tally.saved).toBe(2);
+    expect(kept.get(c1.id)).toBe(1);
+    expect(kept.get(c2.id)).toBe(1);
+    expect(await prisma.jobLead.count({ where: { profileId: p.id, status: 'NEW' } })).toBe(100);
   });
 
   it('keeps last known availability on fetch failures; only complete feeds close missing jobs', async () => {

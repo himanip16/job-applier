@@ -5,7 +5,7 @@ import { newPage } from '../browser/session.js';
 import { type Page } from 'playwright';
 import { crawlCareersPage, sourceById, type DiscoveredJob, type FetchHints } from './sources/index.js';
 import { admitRanked, emptyTally, openIntake } from './leadIntake.js';
-import { screen } from './screening.js';
+import { screen, type Rejection } from './screening.js';
 import { buildSearchPlan, jobMatchesPlan, type SearchPlan } from './searchQueries.js';
 import { rescoreLexical } from './rescoring/lexicalRescoring.js';
 import { loadScoringContext } from './scoring.js';
@@ -593,6 +593,18 @@ async function runSearch(
       }
     }
   }
+
+  const rejectedSorted = (Object.keys(tally.rejected) as Rejection[])
+    .filter(r => tally.rejected[r] > 0)
+    .sort((a, b) => tally.rejected[b] - tally.rejected[a]);
+  if (rejectedSorted.length) {
+    log(`  run rejections: ${rejectedSorted.map(r => `${r}=${tally.rejected[r]}`).join(', ')}`);
+    for (const r of rejectedSorted) {
+      const examples = tally.examples[r];
+      if (examples.length) log(`    ${r}: ${examples.slice(0, 5).join(' | ')}`);
+    }
+  }
+
   progress.newLeads = tally.saved;
 
   // ---- 2. what matched -------------------------------------------------------
@@ -637,6 +649,11 @@ async function runSearch(
         target ? ` in ${target.name}` : ''
       }. Check source coverage and filter exclusions below before broadening the roles on your profile.`,
     );
+  }
+
+  if (report.newLeads === 0 && rejectedSorted.length) {
+    const top = rejectedSorted.slice(0, 3).map(r => `${tally.rejected[r]} ${r}`).join(', ');
+    report.notes.push(`No new leads this run; rejections: ${top}${rejectedSorted.length > 3 ? ', …' : ''}.`);
   }
 
   // ---- 4. read the most promising in full ----------------------------------

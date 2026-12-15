@@ -58,6 +58,25 @@ export const emptyCompanyRejectionBreakdown = (companyId: string, companyName: s
 });
 
 /**
+ * Records one rejection everywhere it is reported: the run tally and, when
+ * breakdowns are tracked, the posting's company. Every rejection path must go
+ * through this or the per-company sums stop matching the tally.
+ */
+export type RejectFn = (reason: Rejection, company: { id: string; name: string }, title: string) => void;
+
+export function makeReject(tally: IntakeTally, companyRejections?: Map<string, CompanyRejectionBreakdown>): RejectFn {
+  return (reason, company, title) => {
+    tally.rejected[reason]++;
+    noteExample(tally.examples[reason], title);
+    const breakdown = companyRejections?.get(company.id);
+    if (breakdown) {
+      breakdown.rejected[reason]++;
+      noteExample(breakdown.examples[reason], title);
+    }
+  };
+}
+
+/**
  * Everything a run needs to save leads: who for, what is already known, and
  * how to score. Built once per run, not once per posting.
  */
@@ -103,13 +122,13 @@ export async function admit(
   company: { id: string; name: string },
   jobs: DiscoveredJob[],
   tally: IntakeTally,
+  reject: RejectFn,
 ): Promise<number> {
   const pending: PendingLead[] = [];
   for (const job of jobs) {
     const rejection = screen(job, intake.rules);
     if (rejection) {
-      tally.rejected[rejection]++;
-      noteExample(tally.examples[rejection], job.title);
+      reject(rejection, company, job.title);
       continue;
     }
     tally.relevant++;
@@ -124,7 +143,7 @@ export async function admit(
         where: { profileId: intake.profileId, url: job.url, postingId: null },
         data: { postingId: job.catalogId, title: '', companyName: '', ats: '', location: null, descriptionText: null, postedAt: null, remote: false },
       });
-      tally.rejected.alreadySeen++;
+      reject('alreadySeen', company, job.title);
       continue;
     }
     intake.known.add(canonical);
@@ -135,7 +154,7 @@ export async function admit(
     const urlKey = postingUrlKey(job.url);
     const jobKey = named.companyName && job.title ? sameJobKey(named.companyName, job.title) : null;
     if (intake.decidedJobs.has(urlKey) || (jobKey && intake.decidedJobs.has(jobKey))) {
-      tally.rejected.alreadySeen++;
+      reject('alreadySeen', company, job.title);
       continue;
     }
     const lex = scoreLexically(named, intake.scoring);
@@ -165,7 +184,7 @@ export async function admit(
 
   let saved = 0;
   for (let i = 0; i < pending.length; i += INSERT_BATCH) {
-    saved += await insertLeads(pending.slice(i, i + INSERT_BATCH), tally);
+    saved += await insertLeads(pending.slice(i, i + INSERT_BATCH), tally, company, reject);
   }
   return saved;
 }
@@ -192,21 +211,22 @@ export async function admitRanked(
     }
   }
 
+  const reject = makeReject(tally, companyRejections);
   const allItems = batches.flatMap(({ company, jobs }) => jobs.map(job => ({ company, job })));
 
   const candidates: Array<{ company: { id: string; name: string }; job: DiscoveredJob; score: number }> = [];
   const rejected: Array<{ company: { id: string; name: string }; job: DiscoveredJob; reason: Rejection }> = [];
+  // This pass runs before any insert, so intake.known cannot see this run's
+  // own survivors. Without these sets a repeated URL would hold a capacity
+  // slot here and only be dropped as alreadySeen inside admit(), leaving the
+  // queue short while other candidates waited.
+  const seenUrls = new Set<string>();
+  const seenPostings = new Set<string>();
 
   for (const item of allItems) {
     const rejection = screen(item.job, intake.rules);
     if (rejection) {
-      tally.rejected[rejection]++;
-      noteExample(tally.examples[rejection], item.job.title);
-      if (trackCompanyRejections) {
-        const breakdown = companyRejections!.get(item.company.id)!;
-        breakdown.rejected[rejection]++;
-        noteExample(breakdown.examples[rejection], item.job.title);
-      }
+      reject(rejection, item.company, item.job.title);
       rejected.push({ company: item.company, job: item.job, reason: rejection });
       continue;
     }
@@ -215,12 +235,7 @@ export async function admitRanked(
     const jobKey = companyName && item.job.title ? sameJobKey(companyName, item.job.title) : null;
     const known = intake.known.has(urlKey) || intake.decidedJobs.has(urlKey) || (jobKey && intake.decidedJobs.has(jobKey)) || (item.job.catalogId && intake.knownPostings.has(item.job.catalogId));
     if (known) {
-      tally.rejected.alreadySeen++;
-      if (trackCompanyRejections) {
-        const breakdown = companyRejections!.get(item.company.id)!;
-        breakdown.rejected.alreadySeen++;
-        noteExample(breakdown.examples.alreadySeen, item.job.title);
-      }
+      reject('alreadySeen', item.company, item.job.title);
       rejected.push({ company: item.company, job: item.job, reason: 'alreadySeen' });
       continue;
     }
@@ -230,15 +245,17 @@ export async function admitRanked(
     // In normal mode, use the 40 threshold
     const scoreThreshold = fastMode ? 25 : 40;
     if (score < scoreThreshold) {
-      tally.rejected.scoreBelow40++;
-      if (trackCompanyRejections) {
-        const breakdown = companyRejections!.get(item.company.id)!;
-        breakdown.rejected.scoreBelow40++;
-        noteExample(breakdown.examples.scoreBelow40, item.job.title);
-      }
+      reject('scoreBelow40', item.company, item.job.title);
       rejected.push({ company: item.company, job: item.job, reason: 'scoreBelow40' });
       continue;
     }
+    if (seenUrls.has(urlKey) || (item.job.catalogId && seenPostings.has(item.job.catalogId))) {
+      reject('alreadySeen', item.company, item.job.title);
+      rejected.push({ company: item.company, job: item.job, reason: 'alreadySeen' });
+      continue;
+    }
+    seenUrls.add(urlKey);
+    if (item.job.catalogId) seenPostings.add(item.job.catalogId);
     candidates.push({ ...item, score });
   }
 
@@ -254,12 +271,7 @@ export async function admitRanked(
   if (candidates.length > capacity) {
     const overflow = candidates.slice(capacity);
     for (const item of overflow) {
-      tally.rejected.queueFull++;
-      if (trackCompanyRejections) {
-        const breakdown = companyRejections!.get(item.company.id)!;
-        breakdown.rejected.queueFull++;
-        noteExample(breakdown.examples.queueFull, item.job.title);
-      }
+      reject('queueFull', item.company, item.job.title);
     }
   }
 
@@ -272,7 +284,7 @@ export async function admitRanked(
     byCompany.set(company.id, entry);
   }
   for (const { company, jobs } of byCompany.values()) {
-    kept.set(company.id, (kept.get(company.id) ?? 0) + await admit(intake, company, jobs, tally));
+    kept.set(company.id, (kept.get(company.id) ?? 0) + await admit(intake, company, jobs, tally, reject));
   }
 
   return { kept, companyRejections };
@@ -282,7 +294,7 @@ export async function admitRanked(
  * One insert for the whole batch. Rows come back keyed by url, which is unique
  * within a batch because admit() already dropped repeat canonical URLs.
  */
-async function insertLeads(batch: PendingLead[], tally: IntakeTally): Promise<number> {
+async function insertLeads(batch: PendingLead[], tally: IntakeTally, company: { id: string; name: string }, reject: RejectFn): Promise<number> {
   const failed = new Set<string>();
   const duplicates = new Set<string>();
   let created: { id: string; url: string }[];
@@ -304,7 +316,7 @@ async function insertLeads(batch: PendingLead[], tally: IntakeTally): Promise<nu
         // P2002 is Prisma's unique constraint violation - count as duplicate, not error
         if (error.code === 'P2002') {
           duplicates.add(p.data.url);
-          tally.rejected.alreadySeen++;
+          reject('alreadySeen', company, p.named.title);
         } else {
           failed.add(p.data.url);
           tally.errors.push({ where: `saving ${p.data.url}`, error: (err as Error).message });
@@ -318,7 +330,7 @@ async function insertLeads(batch: PendingLead[], tally: IntakeTally): Promise<nu
   for (const p of batch) {
     const id = idByUrl.get(p.data.url);
     if (!id) {
-      if (!failed.has(p.data.url) && !duplicates.has(p.data.url)) tally.rejected.alreadySeen++;
+      if (!failed.has(p.data.url) && !duplicates.has(p.data.url)) reject('alreadySeen', company, p.named.title);
       continue;
     }
     saved++;
