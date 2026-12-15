@@ -15,34 +15,34 @@ export const WORLDWIDE = 'WORLD';
 
 const COPY: Record<CountryAction, { sub: string; icon: IconName; verb: (country: string) => string }> = {
   find: {
-    sub: 'Searches top-paying companies in this country. Remote roles open to it are included.',
+    sub: 'Searches top-paying companies here. Remote roles open to this country included.',
     icon: 'sparkles',
     verb: (c) => `Search in ${c}`,
   },
   company: {
-    sub: 'Finds where this company posts openings and reads them for your roles, in this country only.',
+    sub: 'Finds where this company posts openings for your roles, in this country only.',
     icon: 'search',
     verb: (c) => `Search in ${c}`,
   },
   crawl: {
-    sub: 'Re-reads every company on your watch list and keeps only jobs in this country.',
+    sub: 'Re-reads every company on your watch list, keeping jobs in this country.',
     icon: 'refresh',
     verb: (c) => `Search watch list in ${c}`,
   },
   recheck: {
-    sub: 'Goes through "For you" and removes jobs outside this country, too old, or no longer open.',
+    sub: 'Removes jobs outside this country, too old, or no longer open.',
     icon: 'checkCircle',
     verb: (c) => `Clean up for ${c}`,
   },
 };
 
 const WORLDWIDE_COPY: Record<CountryAction, { sub: string; icon: IconName; verb: (country: string) => string }> = {
-  find: { ...COPY.find, sub: 'Searches top-paying companies worldwide. Keeps jobs you can take from India: in India, remote, or with visa sponsorship.', verb: () => 'Search worldwide' },
-  company: { ...COPY.company, sub: 'Finds where this company posts openings and reads them for your roles, keeping jobs you can take from India.', verb: () => 'Search worldwide' },
-  crawl: { ...COPY.crawl, sub: 'Re-reads every company on your watch list worldwide and keeps jobs you can take from India.', verb: () => 'Search whole watch list' },
+  find: { ...COPY.find, sub: 'Searches top-paying companies worldwide. Keeps jobs you can take from India.', verb: () => 'Search worldwide' },
+  company: { ...COPY.company, sub: 'Finds where this company posts openings for your roles, keeping jobs you can take from India.', verb: () => 'Search worldwide' },
+  crawl: { ...COPY.crawl, sub: 'Re-reads every company on your watch list worldwide, keeping jobs you can take from India.', verb: () => 'Search whole watch list' },
   recheck: {
     ...COPY.recheck,
-    sub: 'Goes through "For you" and removes jobs you cannot take from India, too old, or no longer open.',
+    sub: 'Removes jobs you cannot take from India, too old, or no longer open.',
     verb: () => 'Clean up',
   },
 };
@@ -136,7 +136,6 @@ export function CountryDialog({
           <Icon name="x" size={18} />
         </button>
         <div className="modal-header">
-          <Icon name={asksCompany ? 'search' : 'globe'} size={20} />
           <h2>{findsJobs ? 'Find new jobs' : asksCompany ? 'Which company?' : 'Where should I look?'}</h2>
         </div>
         {findsJobs && (
@@ -150,12 +149,6 @@ export function CountryDialog({
           </div>
         )}
         <p className="sub">{copy.sub}</p>
-        {action === 'find' && (
-          <div className="hint-text">
-            <Icon name="alert" size={14} />
-            <span>Uses Firecrawl search credits when configured.</span>
-          </div>
-        )}
         {asksCompany && (
           <label className="field">
             <span className="cap">Company name or careers link</span>
@@ -187,19 +180,23 @@ export function CountryDialog({
               checked={fullRefresh}
               onChange={(e) => onFullRefreshChange?.(e.target.checked)}
             />
-            <div className="checkbox-label">
-              <strong>Full refresh</strong>
-              <span className="small muted">Recheck every company, ignoring cooldown.</span>
-              <span className="warn-text">Slower. Uses more credits.</span>
-            </div>
+            <span className="checkbox-label">
+              Full refresh <span className="warn-text">(slower, uses more credits)</span>
+            </span>
           </label>
         )}
-        {findsJobs && (
-          <div className="estimate-text">
-            Will check {estimatedCompanies} companies. About {estimatedMinutes} minutes.
+        {showFullRefresh && fullRefresh && (
+          <div className="hint-text">
+            <Icon name="alert" size={14} />
+            <span>Full refresh uses Firecrawl search credits when configured.</span>
           </div>
         )}
         <div className="modal-actions">
+          {findsJobs && (
+            <span className="estimate-text">
+              Will check {estimatedCompanies} companies · about {estimatedMinutes} min
+            </span>
+          )}
           <button type="button" className="secondary" onClick={onCancel}>Cancel</button>
           <button type="submit" className="primary" disabled={asksCompany && !company.trim()}>
             <Icon name={copy.icon} size={15} />

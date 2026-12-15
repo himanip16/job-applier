@@ -11,12 +11,12 @@ import { AttentionBanner } from './components/AttentionBanner';
 import { CleanupDialog } from './components/CleanupDialog';
 import { CountryDialog, WORLDWIDE, type CountryAction } from './components/CountryDialog';
 import { FilterBar } from './components/FilterBar';
-import { LeadCard } from './components/LeadCard';
+import { LeadCard, leadSkillTags } from './components/LeadCard';
 import { Pager } from './components/Pager';
 import { RejectDialog } from './components/RejectDialog';
 import { SearchReportPanel } from './components/SearchReportPanel';
 import { SelectionBar } from './components/SelectionBar';
-import type { Lead, LeadPage, RescoreResult, SearchReport } from './types';
+import type { FindRun, Lead, LeadPage, RescoreResult, SearchReport } from './types';
 import { missingSteps, useSetupStatus } from '../../lib/setup';
 import { DEFAULT_VIEW, FILTER_KEYS, isDefault, pageFromQuery, queryString, viewFromQuery, type View } from './view';
 import styles from './discover.module.css';
@@ -259,7 +259,11 @@ export default function DiscoverPage() {
     let stopped = false;
     const tick = async () => {
       try {
-        const { progress: p } = await api<{ progress: SearchProgress | null }>('/api/discovery/progress');
+        // A find run reports through its persisted row so progress survives a
+        // reload; a single-company read still uses the in-memory endpoint.
+        const p = busy === 'find'
+          ? ((await api<{ run: FindRun | null }>('/api/discovery/find/status')).run?.progress ?? null)
+          : (await api<{ progress: SearchProgress | null }>('/api/discovery/progress')).progress;
         if (stopped || !p || new Date(p.startedAt).getTime() < searchSince.current) return;
         setProgress(p);
         if (p.newLeads > shown) {
@@ -388,11 +392,15 @@ export default function DiscoverPage() {
         return;
       }
       if (action === 'find') {
-        const r = await api<{ report: SearchReport }>('/api/discovery/find', {
+        // A run cut off by a restart resumes where it stopped; anything else
+        // starts fresh.
+        const { run: latest } = await api<{ run: FindRun | null }>('/api/discovery/find/status');
+        const resume = latest?.status === 'interrupted';
+        const { run } = await api<{ run: FindRun }>('/api/discovery/find', {
           method: 'POST',
-          body: JSON.stringify({ country: target, mode: refreshAll ? 'full' : 'incremental' }),
+          body: JSON.stringify({ country: target, mode: refreshAll ? 'full' : 'incremental', resume }),
         });
-        setReport(r.report);
+        setReport(await watchFindRun(run.id));
       } else if (action === 'crawl') {
         const { report: r } = await api<{ report: Record<string, number> & { errors: { company: string }[] } }>(
           '/api/discovery/crawl',
@@ -457,6 +465,52 @@ export default function DiscoverPage() {
       setBusy(null);
     }
   }
+
+  /**
+   * Poll a persisted find run until it finishes. The run lives on the server,
+   * so this keeps working across reloads; a restart shows up as 'interrupted'.
+   */
+  async function watchFindRun(runId: string): Promise<SearchReport> {
+    for (;;) {
+      await new Promise((resolve) => setTimeout(resolve, 2500));
+      const { run } = await api<{ run: FindRun | null }>('/api/discovery/find/status');
+      if (!run || run.id !== runId) throw new Error('The search was superseded by a newer run.');
+      if (run.status === 'done' && run.report) return run.report;
+      if (run.status === 'failed') throw new Error(run.error ?? 'The search failed.');
+      if (run.status === 'interrupted') {
+        throw new Error('The server restarted in the middle of the search. Retry to pick up where it stopped.');
+      }
+    }
+  }
+
+  /** Reattach to a find run still going after a reload or navigation. */
+  useEffect(() => {
+    if (!ready) return;
+    let stopped = false;
+    void api<{ run: FindRun | null }>('/api/discovery/find/status')
+      .then(async ({ run }) => {
+        if (stopped || run?.status !== 'running') return;
+        setBusy('find');
+        setReport(null);
+        try {
+          setReport(await watchFindRun(run.id));
+          await load().catch(() => {});
+        } catch (e) {
+          setSearchError({
+            title: "Couldn't refresh new jobs.",
+            detail: 'Showing results from your last update.',
+            raw: (e as Error).message,
+          });
+        } finally {
+          setBusy(null);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      stopped = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready]);
 
   /** Re-run the last action with the exact settings it was started with. */
   function retryLastRun() {
@@ -750,6 +804,17 @@ export default function DiscoverPage() {
   const pickedHere = pageIds.filter((id) => pickedSet.has(id)).length;
   const filtered = FILTER_KEYS.some((k) => !isDefault(view, k));
   const canPick = view.status === 'NEW' || view.status === 'SHORTLISTED';
+  // A skill chip that shows on most of the cards on screen ("full stack" on a
+  // page of full-stack jobs) differentiates nothing, so the cards hide it.
+  const commonTags = useMemo(() => {
+    const shown = leads.filter((l) => !l.deepScored);
+    const counts = new Map<string, number>();
+    for (const l of shown) {
+      for (const t of leadSkillTags(l)) counts.set(t, (counts.get(t) ?? 0) + 1);
+    }
+    const cutoff = Math.max(2, Math.ceil(shown.length * 0.6));
+    return new Set([...counts].filter(([, n]) => n >= cutoff).map(([t]) => t));
+  }, [leads]);
   const profileCode = countryFromText(profileCountry)?.code;
 
   if (noProfile) return <Welcome />;
@@ -956,6 +1021,7 @@ export default function DiscoverPage() {
                 onReject={() => setRejecting(lead)}
                 canPick={canPick}
                 applyDisabledReason={applyBlock}
+                commonTags={commonTags}
               />
             ))}
           </div>

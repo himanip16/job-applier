@@ -15,7 +15,7 @@
 import path from 'node:path';
 import { rm } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
-import { prisma } from '../lib/db.js';
+import { prisma, type Prisma } from '../lib/db.js';
 import { config, artifactsDir } from '../lib/config.js';
 
 /** Application statuses a worker may still be driving. Everything else is terminal. */
@@ -43,23 +43,23 @@ export interface DeleteAccountResult {
  * onDelete cascade - user.delete() would leave them behind. Deleted
  * explicitly, children before parents where the FK demands it.
  */
-async function deleteUnlinkedProfileRows(profileId: string) {
+async function deleteUnlinkedProfileRows(tx: Prisma.TransactionClient, profileId: string) {
   // outreach_messages cascades from contacts too, but deleting by profileId
   // first keeps the count honest and covers any row whose contact is gone.
-  await prisma.outreachMessage.deleteMany({ where: { profileId } });
-  await prisma.outreachItem.deleteMany({ where: { profileId } });
+  await tx.outreachMessage.deleteMany({ where: { profileId } });
+  await tx.outreachItem.deleteMany({ where: { profileId } });
   // Deleting contacts cascades their conversations, messages and any
   // outreach rows still pointing at them.
-  await prisma.contact.deleteMany({ where: { profileId } });
-  await prisma.jobLead.deleteMany({ where: { profileId } });
-  await prisma.digestItem.deleteMany({ where: { profileId } });
-  await prisma.preferenceSignal.deleteMany({ where: { profileId } });
-  await prisma.tailoredResume.deleteMany({ where: { profileId } });
-  await prisma.lLMUsage.deleteMany({ where: { profileId } });
+  await tx.contact.deleteMany({ where: { profileId } });
+  await tx.jobLead.deleteMany({ where: { profileId } });
+  await tx.digestItem.deleteMany({ where: { profileId } });
+  await tx.preferenceSignal.deleteMany({ where: { profileId } });
+  await tx.tailoredResume.deleteMany({ where: { profileId } });
+  await tx.lLMUsage.deleteMany({ where: { profileId } });
   // Saved site accounts and other per-profile secrets are Setting rows with
   // keys like `profile:<id>:JOB_SITE_PASSWORD`. The table has no profile
   // relation, so they survive the cascade unless deleted here.
-  await prisma.setting.deleteMany({ where: { key: { startsWith: `profile:${profileId}:` } } });
+  await tx.setting.deleteMany({ where: { key: { startsWith: `profile:${profileId}:` } } });
 }
 
 /** Count everything that will be removed, for the dry-run summary. */
@@ -293,7 +293,7 @@ export async function deleteAccount(email: string, opts: { yes?: boolean } = {})
         where: { profileId, status: { in: ['QUEUED', 'RUNNING'] } },
         data: { status: 'CANCELLED', activeKey: null, finishedAt: new Date() },
       });
-      await deleteUnlinkedProfileRows(profileId);
+      await deleteUnlinkedProfileRows(tx, profileId);
     }
     // Cascades: sessions, password resets, profile and everything hanging off
     // it (applications and their children, answers, facts, resumes, digests,

@@ -98,15 +98,6 @@ export function FilterBar({
             </button>
           )}
         </label>
-        <label className={styles.sort} title={sort.hint}>
-          <Icon name="sort" size={15} />
-          <span className={styles.sortCap}>Sort</span>
-          <select value={view.sort} onChange={(e) => onChange({ sort: e.target.value as View['sort'] })}>
-            {SORTS.map((s) => (
-              <option key={s.value} value={s.value}>{s.label}</option>
-            ))}
-          </select>
-        </label>
       </div>
 
       <div className={styles.filterRow} role="group" aria-label="Primary filters">
@@ -204,6 +195,15 @@ export function FilterBar({
             </div>
           )}
         </div>
+        <label className={`${styles.sort} ${styles.sortEnd}`} title={sort.hint}>
+          <Icon name="sort" size={14} />
+          <span className={styles.sortCap}>Sort</span>
+          <select value={view.sort} onChange={(e) => onChange({ sort: e.target.value as View['sort'] })}>
+            {SORTS.map((s) => (
+              <option key={s.value} value={s.value}>{s.label}</option>
+            ))}
+          </select>
+        </label>
       </div>
 
       <ActiveFilters view={view} total={total} tabTotal={tabTotal} onChange={onChange} />

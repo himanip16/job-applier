@@ -27,6 +27,7 @@ export function LeadCard({
   onReject,
   canPick,
   applyDisabledReason,
+  commonTags,
 }: {
   lead: Lead;
   index: number;
@@ -42,6 +43,8 @@ export function LeadCard({
   canPick: boolean;
   /** Why Apply is off (setup not finished), shown as the tooltip; undefined when it works. */
   applyDisabledReason?: string;
+  /** Skill chips nearly every card shares; MatchTags hides them as noise. */
+  commonTags?: ReadonlySet<string>;
 }) {
   const element = useRef<HTMLElement>(null);
   const menuRef = useRef<HTMLDetailsElement>(null);
@@ -112,8 +115,7 @@ export function LeadCard({
           aria-label={`Select ${lead.title} at ${lead.companyName}`}
         />
         <div className={`jc-score jc-score-${tone}`} title={lead.deepScored ? 'Read in full' : 'Ranked on keywords only, not read in full'}>
-          <strong>{score}</strong>
-          {lead.deepScored && <span>match</span>}
+          <strong>{score}%</strong>
         </div>
         <div className="jc-titles">
           <a href={`/jobs/${lead.id}`} target="_blank" rel="noopener" className="jc-title">
@@ -158,7 +160,7 @@ export function LeadCard({
             })()}
             <LeetcodeSignals lead={lead} />
           </div>
-          {!lead.deepScored && <MatchTags reasons={r} />}
+          {!lead.deepScored && <MatchTags reasons={r} common={commonTags} />}
         </div>
         <div className="jc-actions">
           {actionable && lead.status === 'NEW' && (
@@ -296,17 +298,14 @@ for (const bigram of SKILL_BIGRAMS) {
 }
 
 /** Chips shown before the rest collapse into "+N". */
-const MAX_SKILL_CHIPS = 4;
+const MAX_SKILL_CHIPS = 3;
 
-function MatchTags({
-  reasons,
-}: {
-  reasons: {
-    sharedTerms?: string[];
-    /** A string on leads scored before the cap carried its own tag. */
-    capped?: string | { tag: string; reason: string };
-  };
-}) {
+/** The chips a card would show: the cap tag plus the readable shared skills. */
+function matchTags(reasons: {
+  sharedTerms?: string[];
+  /** A string on leads scored before the cap carried its own tag. */
+  capped?: string | { tag: string; reason: string };
+}): { capped?: { tag: string; reason: string }; shared: string[] } {
   const readable = (t: string) => t.length > 1 && SKILL_TAGS.has(t);
   // "full" and "stack" are each uninteresting alone but together name a
   // skill; the scorer sees single words and sorts them by weight, not by
@@ -329,6 +328,29 @@ function MatchTags({
   }
   const capped =
     typeof reasons.capped === 'string' ? { tag: 'entry level', reason: reasons.capped } : reasons.capped;
+  return { capped, shared };
+}
+
+/** The skill chips a quick-scored card shows, so the page can spot the ones every card shares. */
+export function leadSkillTags(lead: Lead): string[] {
+  if (lead.deepScored) return [];
+  return matchTags(lead.scoreReasons ?? {}).shared;
+}
+
+function MatchTags({
+  reasons,
+  common,
+}: {
+  reasons: {
+    sharedTerms?: string[];
+    /** A string on leads scored before the cap carried its own tag. */
+    capped?: string | { tag: string; reason: string };
+  };
+  /** Chips that appear on most of the visible cards; they differentiate nothing. */
+  common?: ReadonlySet<string>;
+}) {
+  const { capped, shared: all } = matchTags(reasons);
+  const shared = all.filter((t) => !common?.has(t));
   if (!shared.length && !capped) return null;
 
   const shown = shared.slice(0, MAX_SKILL_CHIPS);

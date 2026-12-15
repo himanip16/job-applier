@@ -37,7 +37,9 @@ function rank(c: {
 
 function better(a: ReturnType<typeof rank>, b: ReturnType<typeof rank>) {
   for (let i = 0; i < a.length; i++) {
-    if (a[i] !== b[i]) return a[i] > b[i];
+    const av = a[i] ?? 0;
+    const bv = b[i] ?? 0;
+    if (av !== bv) return av > bv;
   }
   return false;
 }
@@ -72,7 +74,9 @@ async function main() {
       }),
     }));
     scored.sort((a, b) => (better(a.r, b.r) ? -1 : better(b.r, a.r) ? 1 : a.c.id.localeCompare(b.c.id)));
-    const [keep, ...drop] = scored;
+    const keep = scored[0];
+    const drop = scored.slice(1);
+    if (!keep) continue;
 
     console.log(`"${key}" — keep ${keep.c.source}:${keep.c.handle} (${keep.c._count.postings} postings)`);
     for (const d of drop) {

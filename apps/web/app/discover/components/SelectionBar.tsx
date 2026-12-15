@@ -1,5 +1,7 @@
 'use client';
 
+import type { ReactNode } from 'react';
+
 /**
  * "Keywords only" is the state this bar exists for.
  *
@@ -22,6 +24,7 @@ export function SelectionBar({
   onAutoApply,
   autoApplyDisabledReason,
   currentStatus,
+  applyPreferences,
 }: {
   picked: string[];
   /** How many of `picked` are on the page currently shown. */
@@ -42,6 +45,8 @@ export function SelectionBar({
   autoApplyDisabledReason?: string;
   /** Current tab status - auto-apply only works on NEW and SHORTLISTED */
   currentStatus: string;
+  /** The settings behind Apply, shown next to the button they change. */
+  applyPreferences?: ReactNode;
 }) {
   const over = picked.length > max;
   const eligibleStatus = currentStatus === 'NEW' || currentStatus === 'SHORTLISTED';
@@ -93,6 +98,8 @@ export function SelectionBar({
           {applying ?? `Auto-apply to ${picked.length}`}
         </button>
       )}
+
+      {picked.length > 0 && eligibleStatus && applyPreferences}
 
       {picked.length > 0 && (
         <button type="button" onClick={onClear} disabled={busy || applying !== null}>

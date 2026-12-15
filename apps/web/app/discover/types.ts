@@ -57,6 +57,22 @@ export interface LeadPage {
   maxRescoreBatch: number;
 }
 
+/** Live progress of a running search, polled while Find is busy. */
+export interface SearchProgress {
+  phase: 'reading' | 'scoring' | 'done';
+  startedAt: string;
+  companiesTotal: number;
+  companiesDone: number;
+  newLeads: number;
+}
+
+/** One job apply-bulk could not queue; `code` is the server's stable reason. */
+export interface ApplyBulkFailure {
+  id: string;
+  error: string;
+  code?: string;
+}
+
 export interface RescoreResult {
   id: string;
   ok: boolean;
@@ -69,7 +85,7 @@ export interface SearchReport {
   roleTitles: string[];
   queries: { query: string; hits: number }[];
   creditsUsed: number;
-  boards: { ats: string; slug: string; company: string; openings: number; kept: number; rejections?: Record<string, number>; error?: string; warnings?: string[]; via?: 'list' | 'search' }[];
+  boards: { ats: string; slug: string; company: string; openings: number; kept: number; rejections?: Record<string, number>; error?: string; status?: 'rate-limited' | 'needs-page'; warnings?: string[]; via?: 'list' | 'search' }[];
   /** The web search for companies not on the list. Older servers did not send it. */
   openSearch?: { ran: boolean; queries: { query: string; hits: number }[]; companiesFound: number };
   jobsSeen: number;
@@ -98,6 +114,22 @@ export interface SearchReport {
   rerankedExisting: number;
   notes: string[];
   errors: { where: string; error: string }[];
+}
+
+/** A persisted "Find new jobs" run; survives reloads and server restarts. */
+export interface FindRun {
+  id: string;
+  status: 'running' | 'done' | 'failed' | 'interrupted';
+  progress: {
+    phase: 'reading' | 'scoring' | 'done';
+    startedAt: string;
+    companiesTotal: number;
+    companiesDone: number;
+    reading: string[];
+    newLeads: number;
+  } | null;
+  report: SearchReport | null;
+  error: string | null;
 }
 
 export interface Company {

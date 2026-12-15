@@ -139,6 +139,59 @@
   font-weight: 400;
 }
 
+/* A menu row that opens a second level, like Clean up. The panel opens to
+   the left so it stays on screen however close the More menu is to the edge. */
+.menuSub {
+  position: relative;
+}
+
+.menuSub > summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem 0.75rem;
+  border-radius: 10px;
+  cursor: pointer;
+  font-size: var(--fs-sm);
+  color: var(--text-dim);
+}
+
+.menuSub > summary::-webkit-details-marker { display: none; }
+
+.menuSub > summary:hover { background: var(--panel-hover); }
+
+.menuSubCaret {
+  margin-left: auto;
+  transition: transform 0.15s;
+}
+
+.menuSub[open] > summary .menuSubCaret {
+  transform: rotate(180deg);
+}
+
+.menuSubBody {
+  position: absolute;
+  right: calc(100% + 6px);
+  top: -8px;
+  z-index: 31;
+  display: grid;
+  gap: 4px;
+  min-width: 260px;
+  padding: 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 16px;
+  background: var(--panel);
+  box-shadow: 0 18px 50px -12px rgba(0, 0, 0, 0.35), 0 4px 12px rgba(0, 0, 0, 0.12);
+  animation: pop 0.12s ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .menuSubCaret {
+    transition: none;
+  }
+}
+
 /* ---- the filter card ---------------------------------------------------------- */
 
 .filterCard {
@@ -201,16 +254,28 @@
   color: var(--muted);
 }
 
+/* Sort sits at the end of the filter row as one more pill, so the search row
+   stays a single full-width field. */
 .sort {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 0 14px;
+  gap: 6px;
+  height: 34px;
+  padding: 0 12px;
   border: 1px solid var(--border);
   border-radius: 999px;
-  background: var(--bg);
-  color: var(--muted);
-  cursor: help;
+  background: var(--panel);
+  color: var(--text-dim);
+  cursor: pointer;
+  transition: background var(--fast) var(--ease), border-color var(--fast) var(--ease);
+}
+
+.sort:hover {
+  background: var(--panel-hover);
+}
+
+.sortEnd {
+  margin-left: auto;
 }
 
 .sortCap {
@@ -220,7 +285,7 @@
 }
 
 .sort select {
-  height: 44px;
+  height: 100%;
   border: 0;
   background: transparent;
   color: var(--text);

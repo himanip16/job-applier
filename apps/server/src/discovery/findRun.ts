@@ -62,16 +62,25 @@ function persistProgress(runId: string, snapshot: SearchProgressSnapshot): void 
 
 async function execute(runId: string, profileId: string, params: FindRunParams, completedBoards: BoardOutcome[]): Promise<void> {
   liveRuns.add(runId);
+  let latest: SearchProgressSnapshot | null = null;
   try {
     const opts: FindJobsOptions = {
       ...params,
       completedBoards,
-      onProgress: (snapshot) => persistProgress(runId, snapshot),
+      onProgress: (snapshot) => {
+        latest = snapshot;
+        persistProgress(runId, snapshot);
+      },
     };
     const report: JobSearchReport = await findJobs(profileId, opts);
     await prisma.discoveryRun.update({
       where: { id: runId },
-      data: { status: 'done', report: report as unknown as Prisma.InputJsonValue, finishedAt: new Date() },
+      data: {
+        status: 'done',
+        report: report as unknown as Prisma.InputJsonValue,
+        ...(latest ? { progress: { ...latest, phase: 'done' } as unknown as Prisma.InputJsonValue } : {}),
+        finishedAt: new Date(),
+      },
     });
   } catch (error) {
     await prisma.discoveryRun.update({

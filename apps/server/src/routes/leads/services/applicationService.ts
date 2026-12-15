@@ -28,6 +28,8 @@ export interface PrepareApplicationSuccess {
 export interface PrepareApplicationError {
   code: number;
   error: string;
+  /** Stable machine-readable reason, so callers never match on `error` text. */
+  reasonCode?: string;
   applicationId?: string;
   submittedAt?: Date | null;
   existingApplicationId?: string;
@@ -60,7 +62,7 @@ export async function prepareApplication(
   // 1. Validate profile before proceeding
   const validation = await validateProfile(profileId);
   if (!validation.valid) {
-    return { code: 400, error: `Profile incomplete: ${validation.missing.join(', ')}` };
+    return { code: 400, error: `Profile incomplete: ${validation.missing.join(', ')}`, reasonCode: 'PROFILE_INCOMPLETE' };
   }
 
   // 2. Fetch lead and verify ownership
@@ -68,7 +70,7 @@ export async function prepareApplication(
     where: { id: leadId },
   });
   if (!lead || lead.profileId !== profileId) {
-    return { code: 404, error: 'Not found' };
+    return { code: 404, error: 'Not found', reasonCode: 'NOT_FOUND' };
   }
 
   // 3. Check for existing application (DB status guard against re-queueing)
@@ -86,6 +88,7 @@ export async function prepareApplication(
       return {
         code: 409,
         error: 'You already applied to this job.',
+        reasonCode: 'ALREADY_APPLIED',
         applicationId: existingApp.id,
         submittedAt: existingApp.submittedAt,
       };
@@ -101,6 +104,14 @@ export async function prepareApplication(
       return {
         code: 409,
         error: `Application already exists with status: ${existingApp.status}. Only FAILED or CANCELLED applications can be retried.`,
+        reasonCode:
+          existingApp.status === 'NEEDS_HUMAN'
+            ? 'NEEDS_HUMAN'
+            : existingApp.status === 'NEEDS_INPUT'
+              ? 'NEEDS_INPUT'
+              : existingApp.status === 'REVIEW'
+                ? 'WAITING_REVIEW'
+                : 'IN_PROGRESS',
         applicationId: existingApp.id,
       };
     }
@@ -112,6 +123,7 @@ export async function prepareApplication(
     return {
       code: 409,
       error: 'You already have a scheduled interview at this company.',
+      reasonCode: 'INTERVIEW_SCHEDULED',
       existingApplicationId: interviewCheck.applicationId,
       scheduledAt: interviewCheck.scheduledAt,
     };
@@ -138,6 +150,7 @@ export async function prepareApplication(
     return {
       code: 400,
       error: `Application validation failed: ${failures.map((f) => f.reason).join('; ')}`,
+      reasonCode: 'VALIDATION_FAILED',
     };
   }
 
@@ -167,12 +180,13 @@ export async function prepareApplication(
           return {
             code: 409,
             error: 'You already applied to this job.',
+            reasonCode: 'ALREADY_APPLIED',
             applicationId: existing.id,
             submittedAt: existing.submittedAt,
           };
         }
       }
-      return { code: 409, error: claim.reason || 'Cannot apply to this job' };
+      return { code: 409, error: claim.reason || 'Cannot apply to this job', reasonCode: claim.code };
     }
 
     // 7. Create or update job record

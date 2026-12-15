@@ -230,6 +230,14 @@
   color: var(--warn);
 }
 
+.toneNeedsPage {
+  color: var(--warn);
+}
+
+.toneRateLimited {
+  color: var(--accent);
+}
+
 .summarySep {
   color: var(--border-strong);
 }
@@ -469,6 +477,14 @@
 
 .statusPartial {
   background: var(--warn);
+}
+
+.statusNeedsPage {
+  background: var(--warn);
+}
+
+.statusRateLimited {
+  background: var(--accent);
 }
 
 .statusFailed {

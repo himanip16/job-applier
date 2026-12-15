@@ -86,16 +86,20 @@ export function SearchReportPanel({ report, onClose }: { report: SearchReport; o
           <h3 className={styles.sectionTitle}>{single ? 'Where it looked' : 'Companies'}</h3>
           <div className={styles.rows}>
             {rows.map((b) => {
-              const tone = b.error ? 'Bad' : b.kept > 0 ? 'Good' : b.warnings?.length ? 'Warn' : '';
+              const tone = b.status ? 'Warn' : b.error ? 'Bad' : b.kept > 0 ? 'Good' : b.warnings?.length ? 'Warn' : '';
               const status = dryRun
                 ? 'Not read'
-                : b.error
-                  ? 'Couldn’t read'
-                  : b.kept > 0
-                    ? `${b.kept} new`
-                    : b.openings === 0
-                      ? 'No openings'
-                      : 'Nothing new';
+                : b.status === 'rate-limited'
+                  ? 'Rate limited'
+                  : b.status === 'needs-page'
+                    ? 'Needs a page'
+                    : b.error
+                      ? 'Couldn’t read'
+                      : b.kept > 0
+                        ? `${b.kept} new`
+                        : b.openings === 0
+                          ? 'No openings'
+                          : 'Nothing new';
               // Build detail line with rejection breakdown
               let detail = b.error ?? (dryRun ? '' : plural(b.openings, 'opening') + ' read');
               if (!dryRun && !b.error && b.rejections && Object.keys(b.rejections).length > 0) {

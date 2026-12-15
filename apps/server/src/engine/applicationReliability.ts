@@ -92,10 +92,36 @@ function reasonForExisting(status: string): string {
   }
 }
 
+/**
+ * A stable code for why an existing application blocks a new one, so callers
+ * can branch on it without matching the wording above.
+ */
+function codeForExisting(status: string): string {
+  switch (status) {
+    case 'SUBMITTED':
+      return 'ALREADY_APPLIED';
+    case 'NEEDS_INPUT':
+      return 'NEEDS_INPUT';
+    case 'NEEDS_HUMAN':
+      return 'NEEDS_HUMAN';
+    case 'REVIEW':
+      return 'WAITING_REVIEW';
+    case 'QUEUED':
+    case 'RUNNING':
+    case 'SUBMITTING':
+      return 'IN_PROGRESS';
+    case 'FAILED':
+    case 'CANCELLED':
+      return 'RETRY_FROM_RUNS';
+    default:
+      return 'EXISTS';
+  }
+}
+
 export async function claimLeadForApplication(
   profileId: string,
   leadId: string,
-): Promise<{ success: boolean; reason?: string; applicationId?: string }> {
+): Promise<{ success: boolean; reason?: string; code?: string; applicationId?: string }> {
   return prisma.$transaction(async (tx) => {
     const lead = await tx.jobLead.findUnique({
       where: { id: leadId },
@@ -110,7 +136,7 @@ export async function claimLeadForApplication(
     });
 
     if (!lead) {
-      return { success: false, reason: 'Lead not found' };
+      return { success: false, reason: 'Lead not found', code: 'NOT_FOUND' };
     }
 
     // Check if lead belongs to this profile
@@ -118,21 +144,23 @@ export async function claimLeadForApplication(
       where: { id: leadId, profileId },
     });
     if (!ownedLead) {
-      return { success: false, reason: 'Lead does not belong to this profile' };
+      return { success: false, reason: 'Lead does not belong to this profile', code: 'NOT_FOUND' };
     }
 
     // Check if already applied
     if (lead.status === 'APPLIED') {
-      return { success: false, reason: 'Already applied to this job' };
+      return { success: false, reason: 'Already applied to this job', code: 'ALREADY_APPLIED' };
     }
     if (lead.applicationId) {
       const existing = await tx.application.findUnique({
         where: { id: lead.applicationId },
         select: { status: true },
       });
+      const status = existing?.status ?? 'UNKNOWN';
       return {
         success: false,
-        reason: reasonForExisting(existing?.status ?? 'UNKNOWN'),
+        reason: reasonForExisting(status),
+        code: codeForExisting(status),
         applicationId: lead.applicationId,
       };
     }
@@ -143,12 +171,12 @@ export async function claimLeadForApplication(
         where: { id: leadId },
         data: { status: 'EXPIRED' },
       });
-      return { success: false, reason: 'Job posting has expired' };
+      return { success: false, reason: 'Job posting has expired', code: 'EXPIRED' };
     }
 
     // Check if already claimed by another process (optimistic concurrency)
     if (lead.status !== 'NEW' && lead.status !== 'SHORTLISTED') {
-      return { success: false, reason: 'Lead is not available for application' };
+      return { success: false, reason: 'Lead is not available for application', code: 'NOT_AVAILABLE' };
     }
 
     // Check company exclusions
@@ -159,7 +187,7 @@ export async function claimLeadForApplication(
       },
     });
     if (excluded) {
-      return { success: false, reason: `Company excluded: ${excluded.reason || 'No reason provided'}` };
+      return { success: false, reason: `Company excluded: ${excluded.reason || 'No reason provided'}`, code: 'COMPANY_EXCLUDED' };
     }
 
     // Check for scheduled interviews at the same company
@@ -168,13 +196,14 @@ export async function claimLeadForApplication(
       return {
         success: false,
         reason: `Already has scheduled interview at this company (application: ${interviewCheck.applicationId})`,
+        code: 'INTERVIEW_SCHEDULED',
       };
     }
 
     // Check emergency kill switch
     const killSwitchActive = await isEmergencyKillSwitchActive();
     if (killSwitchActive) {
-      return { success: false, reason: 'Emergency kill switch is active - all applications are blocked' };
+      return { success: false, reason: 'Emergency kill switch is active - all applications are blocked', code: 'KILL_SWITCH' };
     }
 
     // Update lead status atomically with version check
@@ -190,7 +219,7 @@ export async function claimLeadForApplication(
     });
 
     if (updated.count === 0) {
-      return { success: false, reason: 'Lead was claimed by another process' };
+      return { success: false, reason: 'Lead was claimed by another process', code: 'CLAIMED' };
     }
 
     return { success: true };

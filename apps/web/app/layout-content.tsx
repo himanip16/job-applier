@@ -2,6 +2,7 @@
 
 import type { ReactNode } from 'react';
 import { useEffect } from 'react';
+import { usePathname } from 'next/navigation';
 import { Nav } from '../components/Nav';
 import { AuthGate } from '../components/AuthGate';
 import { AccountMenu } from '../components/AccountMenu';
@@ -11,12 +12,41 @@ import { setRateLimitModalHandler } from '../lib/api';
 import { ToastProvider } from '../components/Toast';
 import { AuthProvider } from '../lib/auth';
 
+// Browser tabs all read "Job Applier" without this; name each page instead.
+const PAGE_TITLES: Record<string, string> = {
+  discover: 'Find work',
+  watchlist: 'Watchlist',
+  runs: 'Applications',
+  applications: 'Application',
+  outreach: 'Networking',
+  tracker: 'Interviews',
+  resume: 'Resume Studio',
+  answers: 'Answer Library',
+  retro: 'Insights',
+  profile: 'Profile & Settings',
+  questions: 'Questions',
+  settings: 'Keys and settings',
+  signin: 'Sign in',
+};
+
+function pageTitle(pathname: string): string {
+  const segment = pathname.split('/')[1] ?? '';
+  const key = segment.replace(/-redesign$/, '');
+  const label = PAGE_TITLES[key];
+  return label ? `${label} · Job Applier` : 'Job Applier';
+}
+
 function ClientLayout({ children }: { children: ReactNode }) {
   const { rateLimitError, showRateLimitModal, hideRateLimitModal } = useError();
+  const pathname = usePathname() ?? '';
 
   useEffect(() => {
     setRateLimitModalHandler(showRateLimitModal);
   }, [showRateLimitModal]);
+
+  useEffect(() => {
+    document.title = pageTitle(pathname);
+  }, [pathname]);
 
   return (
     <>

@@ -73,7 +73,7 @@ export function registerApplicationRoutes(app: FastifyInstance, requireProfile: 
     }
 
     const queued: Array<{ id: string; applicationId: string }> = [];
-    const failed: Array<{ id: string; error: string }> = [];
+    const failed: Array<{ id: string; error: string; code?: string }> = [];
     const BATCH_SIZE = 5;
 
     try {
@@ -89,7 +89,7 @@ export function registerApplicationRoutes(app: FastifyInstance, requireProfile: 
                 // Pass manual: false to enforce eligibility rules for bulk apply
                 const prepared = await prepareApplication(profile.id, id, { requiresReview, writeCoverLetter, manual: false, fastMode });
                 if ('code' in prepared) {
-                  return { id, error: prepared.error, success: false };
+                  return { id, error: prepared.error, code: prepared.reasonCode, success: false };
                 }
                 if (prepared.alreadyRunning) {
                   return { id, applicationId: prepared.applicationId, success: true, alreadyRunning: true };
@@ -98,7 +98,7 @@ export function registerApplicationRoutes(app: FastifyInstance, requireProfile: 
                 await enqueue(prepared.applicationId, { tailor: autoTailorResume });
                 return { id, applicationId: prepared.applicationId, success: true };
               } catch (err) {
-                return { id, error: (err as Error).message, success: false };
+                return { id, error: (err as Error).message, code: 'ERROR', success: false };
               }
             }),
           );
@@ -111,10 +111,10 @@ export function registerApplicationRoutes(app: FastifyInstance, requireProfile: 
                   queued.push({ id: result.value.id, applicationId: result.value.applicationId });
                 }
               } else {
-                failed.push({ id: result.value.id, error: result.value.error });
+                failed.push({ id: result.value.id, error: result.value.error, code: result.value.code });
               }
             } else {
-              failed.push({ id: 'unknown', error: result.reason.message });
+              failed.push({ id: 'unknown', error: result.reason.message, code: 'ERROR' });
             }
           }
         }
