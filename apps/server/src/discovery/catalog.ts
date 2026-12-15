@@ -9,6 +9,8 @@ import type { WorkMode } from './sources/text.js';
 
 export interface CatalogCompany { id: string; name: string; source: string; handle: string }
 export const CATALOG_TTL = 4 * 3_600_000;
+/** Fast TTL for API sources (Greenhouse, Lever, Ashby, Workable) - 5 minutes */
+export const FAST_CATALOG_TTL = 5 * 60_000;
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const date = (value?: Date) => value && Number.isFinite(value.getTime()) ? value : null;
 const json = (value: unknown): Prisma.InputJsonValue => JSON.parse(JSON.stringify(value));
@@ -65,9 +67,12 @@ async function collect(
   await prisma.sourceSnapshot.upsert({ where, create: { companyId: company.id, scopeKey: scope.key, scope: json(scope.scope) }, update: {} });
   const token = randomUUID();
   // Database lease coalesces requests from separate server processes as well.
+  // Use fast TTL for API sources (Greenhouse, Lever, Ashby, Workable)
+  const isApiSource = ['greenhouse', 'lever', 'ashby', 'workable'].includes(company.source);
+  const ttl = isApiSource ? FAST_CATALOG_TTL : CATALOG_TTL;
   for (;;) {
     const snapshot = await prisma.sourceSnapshot.findUniqueOrThrow({ where });
-    if (snapshot.fetchedAt && ((!opts.force && Date.now() - snapshot.fetchedAt.getTime() < CATALOG_TTL) || snapshot.fetchedAt >= started)) {
+    if (snapshot.fetchedAt && ((!opts.force && Date.now() - snapshot.fetchedAt.getTime() < ttl) || snapshot.fetchedAt >= started)) {
       snapshot.warnings.forEach(w => hints.onWarning?.(w));
       return readCatalog(company, snapshot.postingIds);
     }
@@ -180,12 +185,29 @@ async function collect(
       });
       const snapshotIds = ids;
       await tx.sourceSnapshot.update({ where, data: { postingIds: snapshotIds, fetchedCount, keptCount: ids.length, fetchedAt: now, complete, warnings, lastError: null, leaseToken: null, leaseUntil: null } });
-      await tx.company.update({ where: { id: company.id }, data: { lastCrawledAt: now, lastCrawlNote: `${jobs.length} postings; ${complete ? 'complete feed' : 'scoped/partial coverage'}` } });
+      await tx.company.update({
+        where: { id: company.id },
+        data: {
+          lastCrawledAt: now,
+          lastCrawlNote: `${jobs.length} postings; ${complete ? 'complete feed' : 'scoped/partial coverage'}`,
+          lastSuccessAt: now,
+          failureCount: 0,
+        },
+      });
       return snapshotIds;
     }, { timeout: 120_000 });
     return readCatalog(company, ids);
   } catch (error) {
     await prisma.sourceSnapshot.updateMany({ where: { ...where.companyId_scopeKey, leaseToken: token }, data: { lastError: String(error), leaseToken: null, leaseUntil: null } });
+    await prisma.company.update({
+      where: { id: company.id },
+      data: {
+        lastCrawledAt: new Date(),
+        lastCrawlNote: `failed: ${String(error)}`,
+        lastFailureAt: new Date(),
+        failureCount: { increment: 1 },
+      },
+    });
     throw error; // Last successful snapshot and posting availability remain intact.
   }
 }

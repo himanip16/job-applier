@@ -1,5 +1,5 @@
 import { prisma, type Prisma } from '../lib/db.js';
-import { decidedPostings } from './alreadyDecided.js';
+import { decidedPostings, sameJobKey } from './alreadyDecided.js';
 import type { DeepScoreEntry } from './deepScore.js';
 import { canonicalUrl } from './jobSearchUtils.js';
 import { postingUrlKey } from './postingIdentity.js';
@@ -68,7 +68,7 @@ export interface Intake {
   /** Canonical URLs already in the queue, decided or not. Grows as leads are saved. */
   known: Set<string>;
   knownPostings: Set<string>;
-  /** sameJobKey of postings dismissed, saved or applied to, under whatever URL. */
+  /** postingUrlKey and sameJobKey of postings dismissed, saved or applied to, under whatever URL. */
   decidedJobs: Set<string>;
 }
 
@@ -132,7 +132,9 @@ export async function admit(
 
     const named: DiscoveredJob = { ...job, companyName: company.name || job.companyName };
     // The same role re-listed under a new link, or found on another board.
-    if (intake.decidedJobs.has(postingUrlKey(job.url))) {
+    const urlKey = postingUrlKey(job.url);
+    const jobKey = named.companyName && job.title ? sameJobKey(named.companyName, job.title) : null;
+    if (intake.decidedJobs.has(urlKey) || (jobKey && intake.decidedJobs.has(jobKey))) {
       tally.rejected.alreadySeen++;
       continue;
     }
@@ -174,9 +176,13 @@ export async function admitRanked(
   batches: Array<{ company: { id: string; name: string }; jobs: DiscoveredJob[] }>,
   tally: IntakeTally,
   trackCompanyRejections?: boolean,
+  opts?: { fastMode?: boolean },
 ): Promise<{ kept: Map<string, number>; companyRejections?: Map<string, CompanyRejectionBreakdown> }> {
-  const waiting = await prisma.jobLead.count({ where: { profileId: intake.profileId, status: 'NEW' } });
-  const capacity = Math.max(0, 100 - waiting);
+  const fastMode = opts?.fastMode ?? false;
+  // In fast mode, skip the queue count query since capacity is infinite
+  const waiting = fastMode ? 0 : await prisma.jobLead.count({ where: { profileId: intake.profileId, status: 'NEW' } });
+  // In fast mode, use a much higher capacity limit to queue more jobs quickly
+  const capacity = fastMode ? Number.POSITIVE_INFINITY : Math.max(0, 100 - waiting);
 
   // Initialize company rejection tracking if requested
   const companyRejections = trackCompanyRejections ? new Map<string, CompanyRejectionBreakdown>() : undefined;
@@ -186,13 +192,12 @@ export async function admitRanked(
     }
   }
 
-  const scored = batches.flatMap(({ company, jobs }) => jobs.map(job => ({ company, job })))
-    .map(item => ({ ...item, score: scoreLexically(item.job, intake.scoring).score }));
+  const allItems = batches.flatMap(({ company, jobs }) => jobs.map(job => ({ company, job })));
 
   const candidates: Array<{ company: { id: string; name: string }; job: DiscoveredJob; score: number }> = [];
   const rejected: Array<{ company: { id: string; name: string }; job: DiscoveredJob; reason: Rejection }> = [];
 
-  for (const item of scored) {
+  for (const item of allItems) {
     const rejection = screen(item.job, intake.rules);
     if (rejection) {
       tally.rejected[rejection]++;
@@ -205,7 +210,10 @@ export async function admitRanked(
       rejected.push({ company: item.company, job: item.job, reason: rejection });
       continue;
     }
-    const known = intake.known.has(postingUrlKey(item.job.url)) || intake.decidedJobs.has(postingUrlKey(item.job.url)) || (item.job.catalogId && intake.knownPostings.has(item.job.catalogId));
+    const urlKey = postingUrlKey(item.job.url);
+    const companyName = item.company.name || item.job.companyName;
+    const jobKey = companyName && item.job.title ? sameJobKey(companyName, item.job.title) : null;
+    const known = intake.known.has(urlKey) || intake.decidedJobs.has(urlKey) || (jobKey && intake.decidedJobs.has(jobKey)) || (item.job.catalogId && intake.knownPostings.has(item.job.catalogId));
     if (known) {
       tally.rejected.alreadySeen++;
       if (trackCompanyRejections) {
@@ -216,7 +224,12 @@ export async function admitRanked(
       rejected.push({ company: item.company, job: item.job, reason: 'alreadySeen' });
       continue;
     }
-    if (item.score < 40) {
+    // Score only the survivors
+    const score = scoreLexically(item.job, intake.scoring).score;
+    // In fast mode, use a lower score threshold (25 instead of 40)
+    // In normal mode, use the 40 threshold
+    const scoreThreshold = fastMode ? 25 : 40;
+    if (score < scoreThreshold) {
       tally.rejected.scoreBelow40++;
       if (trackCompanyRejections) {
         const breakdown = companyRejections!.get(item.company.id)!;
@@ -226,11 +239,16 @@ export async function admitRanked(
       rejected.push({ company: item.company, job: item.job, reason: 'scoreBelow40' });
       continue;
     }
-    candidates.push(item);
+    candidates.push({ ...item, score });
   }
 
-  // Sort candidates by score
-  candidates.sort((a, b) => b.score - a.score || a.job.url.localeCompare(b.job.url));
+  // Sort candidates: by newest in fast mode, by score otherwise
+  if (fastMode) {
+    const when = (x: { job: DiscoveredJob }) => (x.job.postedAt ?? x.job.firstSeenAt)?.getTime() ?? 0;
+    candidates.sort((a, b) => when(b) - when(a) || a.job.url.localeCompare(b.job.url));
+  } else {
+    candidates.sort((a, b) => b.score - a.score || a.job.url.localeCompare(b.job.url));
+  }
 
   // Track queue full rejections
   if (candidates.length > capacity) {
@@ -246,8 +264,15 @@ export async function admitRanked(
   }
 
   const kept = new Map<string, number>();
+  // Group jobs by company to batch inserts
+  const byCompany = new Map<string, { company: { id: string; name: string }; jobs: DiscoveredJob[] }>();
   for (const { company, job } of candidates.slice(0, capacity)) {
-    kept.set(company.id, (kept.get(company.id) ?? 0) + await admit(intake, company, [job], tally));
+    const entry = byCompany.get(company.id) ?? { company, jobs: [] };
+    entry.jobs.push(job);
+    byCompany.set(company.id, entry);
+  }
+  for (const { company, jobs } of byCompany.values()) {
+    kept.set(company.id, (kept.get(company.id) ?? 0) + await admit(intake, company, jobs, tally));
   }
 
   return { kept, companyRejections };
@@ -259,6 +284,7 @@ export async function admitRanked(
  */
 async function insertLeads(batch: PendingLead[], tally: IntakeTally): Promise<number> {
   const failed = new Set<string>();
+  const duplicates = new Set<string>();
   let created: { id: string; url: string }[];
   try {
     created = await prisma.jobLead.createManyAndReturn({
@@ -274,8 +300,15 @@ async function insertLeads(batch: PendingLead[], tally: IntakeTally): Promise<nu
       try {
         created.push(await prisma.jobLead.create({ data: p.data, select: { id: true, url: true } }));
       } catch (err) {
-        failed.add(p.data.url);
-        tally.errors.push({ where: `saving ${p.data.url}`, error: (err as Error).message });
+        const error = err as { code?: string };
+        // P2002 is Prisma's unique constraint violation - count as duplicate, not error
+        if (error.code === 'P2002') {
+          duplicates.add(p.data.url);
+          tally.rejected.alreadySeen++;
+        } else {
+          failed.add(p.data.url);
+          tally.errors.push({ where: `saving ${p.data.url}`, error: (err as Error).message });
+        }
       }
     }
   }
@@ -285,7 +318,7 @@ async function insertLeads(batch: PendingLead[], tally: IntakeTally): Promise<nu
   for (const p of batch) {
     const id = idByUrl.get(p.data.url);
     if (!id) {
-      if (!failed.has(p.data.url)) tally.rejected.alreadySeen++;
+      if (!failed.has(p.data.url) && !duplicates.has(p.data.url)) tally.rejected.alreadySeen++;
       continue;
     }
     saved++;

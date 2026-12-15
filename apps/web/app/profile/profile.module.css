@@ -5,8 +5,9 @@
 .page {
   max-width: 1200px;
   margin: 0 auto;
-  padding: var(--space-6) var(--space-5);
+  padding: var(--space-3) var(--space-5);
   padding-bottom: 5rem;
+  scroll-behavior: smooth;
 }
 
 /* ---- Profile Header ---- */
@@ -67,6 +68,29 @@
   color: var(--good);
   font-size: var(--fs-sm);
   font-weight: 600;
+  border: none;
+  cursor: pointer;
+  transition: all var(--fast) var(--ease);
+}
+
+.statusBadge:hover {
+  filter: brightness(0.95);
+}
+
+.statusBadge.ready {
+  background: var(--good-soft);
+  color: var(--good);
+}
+
+.statusBadge.missing {
+  background: var(--panel-2);
+  color: var(--muted);
+  border: 1px solid var(--border);
+}
+
+.statusBadge.missing:hover {
+  background: var(--panel-3);
+  color: var(--text);
 }
 
 .autosaveText {
@@ -100,6 +124,7 @@
 .navItem {
   display: flex;
   align-items: center;
+  justify-content: flex-start;
   gap: .6rem;
   padding: .6rem .85rem;
   border: none;
@@ -111,6 +136,21 @@
   cursor: pointer;
   transition: all var(--fast) var(--ease);
   text-align: left;
+}
+
+.navItem:focus {
+  outline: none;
+}
+
+.navItem:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.navItem svg {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
 }
 
 .navItem:hover {
@@ -136,10 +176,21 @@
   border-radius: 12px;
   background: var(--panel);
   box-shadow: 0 1px 2px rgba(15, 23, 42, .05), 0 4px 14px rgba(15, 23, 42, .05);
+  scroll-margin-top: var(--space-6);
 }
 
 .sectionHeader {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
   margin-bottom: var(--space-4);
+  flex-wrap: wrap;
+}
+
+.sectionHeader > div {
+  flex: 1;
+  min-width: 0;
 }
 
 .sectionHeader h2 {
@@ -151,50 +202,19 @@
 
 .sectionHeader p {
   margin: 0;
+  max-width: 60ch;
   color: var(--muted);
   font-size: var(--fs-sm);
   line-height: 1.5;
 }
 
-/* ---- Add Button ---- */
-.addButton {
-  display: inline-flex;
-  align-items: center;
-  gap: .5rem;
-  padding: .6rem 1rem;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--panel);
-  color: var(--text);
-  font-size: var(--fs-sm);
-  font-weight: 500;
-  cursor: pointer;
-  transition: border-color var(--fast) var(--ease), background var(--fast) var(--ease);
-}
-
-.addButton:hover {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-}
-
-.addButton input {
+/* ---- File Card ---- */
+.fileInput {
   position: absolute;
   width: 1px;
   height: 1px;
   opacity: 0;
 }
-
-.addButton.over {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-}
-
-.addButton.busy {
-  cursor: progress;
-  opacity: .8;
-}
-
-/* ---- File Card ---- */
 .fileCard {
   display: flex;
   align-items: center;
@@ -238,41 +258,41 @@
 }
 
 .usedBadge {
+  display: flex;
+  align-items: center;
+  gap: .4rem;
   padding: .4rem .85rem;
   border: none;
   border-radius: 20px;
-  background: var(--good);
-  color: white;
+  background: var(--good-soft);
+  color: var(--good);
   font-size: var(--fs-xs);
   font-weight: 600;
   cursor: default;
 }
 
-/* ---- Autofill Button ---- */
-.autofillBtn {
-  display: inline-flex;
+.fileActions {
+  display: flex;
   align-items: center;
-  gap: .4rem;
-  padding: .5rem .85rem;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--panel);
-  color: var(--text);
-  font-size: var(--fs-sm);
-  font-weight: 500;
+  gap: .5rem;
+}
+
+.fileActionBtn {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
   cursor: pointer;
-  transition: border-color var(--fast) var(--ease), background var(--fast) var(--ease);
-  margin-bottom: var(--space-4);
+  transition: all var(--fast) var(--ease);
 }
 
-.autofillBtn:hover:not(:disabled) {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-}
-
-.autofillBtn:disabled {
-  opacity: .5;
-  cursor: not-allowed;
+.fileActionBtn:hover {
+  background: var(--panel-2);
+  color: var(--text);
 }
 
 /* ---- Form Fields ---- */
@@ -342,11 +362,12 @@
 .editSplit {
   font-size: var(--fs-xs);
   color: var(--accent);
-  text-decoration: none;
+  text-decoration: underline;
+  cursor: pointer;
 }
 
 .editSplit:hover {
-  text-decoration: underline;
+  color: var(--accent-dark);
 }
 
 .field.fresh input {
@@ -372,7 +393,7 @@
 
 .row {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  grid-template-columns: repeat(2, 1fr);
   gap: .8rem;
 }
 
@@ -389,6 +410,7 @@
   font-weight: 500;
   cursor: pointer;
   transition: border-color var(--fast) var(--ease), background var(--fast) var(--ease);
+  position: relative;
 }
 
 .ghostBtn:hover:not(:disabled) {
@@ -399,6 +421,11 @@
 .ghostBtn:disabled {
   opacity: .5;
   cursor: not-allowed;
+}
+
+.ghostBtn:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 /* ---- Toast ---- */

@@ -42,7 +42,7 @@ export async function decidedPostings(profileId: string): Promise<Decided> {
         profileId,
         status: { in: ['REJECTED', 'SHORTLISTED', 'APPLIED'] },
       },
-      select: { url: true, companyName: true, title: true, decidedAt: true, createdAt: true },
+      select: { url: true, companyName: true, title: true, decidedAt: true, discoveredAt: true },
     }),
     // A failed or cancelled run sends its card back to For you on purpose (leadSync).
     prisma.application.findMany({
@@ -56,7 +56,7 @@ export async function decidedPostings(profileId: string): Promise<Decided> {
 
   // Filter out decisions older than expiry date
   const recentLeads = leads.filter(l => {
-    const decisionDate = l.decidedAt ?? l.createdAt;
+    const decisionDate = l.decidedAt ?? l.discoveredAt;
     return decisionDate >= expiryDate;
   });
 
@@ -69,11 +69,16 @@ export async function decidedPostings(profileId: string): Promise<Decided> {
   for (const l of recentLeads) {
     decided.urls.add(canonicalUrl(l.url));
     decided.jobs.add(postingUrlKey(l.url));
+    // Also track by company+title to catch the same role under different URLs
+    if (l.companyName && l.title) decided.jobs.add(sameJobKey(l.companyName, l.title));
   }
   for (const { job } of recentApps) {
     decided.urls.add(canonicalUrl(job.url));
     // A run from a pasted URL is 'pending' until its page has been read.
-    if (job.company !== 'pending' && job.title !== 'pending') decided.jobs.add(postingUrlKey(job.url));
+    if (job.company !== 'pending' && job.title !== 'pending') {
+      decided.jobs.add(postingUrlKey(job.url));
+      decided.jobs.add(sameJobKey(job.company, job.title));
+    }
   }
   return decided;
 }

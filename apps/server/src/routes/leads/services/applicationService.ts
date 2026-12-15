@@ -11,11 +11,13 @@ import { validateApplicationEligibility } from '../../../engine/validation/index
 import { learnFromDecision } from '../../../discovery/scoring.js';
 import { adapterFor } from '../../../ats/registry.js';
 import { activeRuns } from '../../../engine/queue.js';
+import { enqueue } from '../../../engine/queue.js';
 
 export interface PrepareApplicationOptions {
-  requiresReview: boolean;
+  requiresReview?: boolean;
   writeCoverLetter: boolean;
   manual?: boolean;
+  fastMode?: boolean;
 }
 
 export interface PrepareApplicationSuccess {
@@ -49,7 +51,9 @@ export async function prepareApplication(
   leadId: string,
   opts: PrepareApplicationOptions,
 ): Promise<PrepareApplicationResult> {
-  const { requiresReview, writeCoverLetter, manual = true } = opts;
+  const { requiresReview, writeCoverLetter, manual = true, fastMode = false } = opts;
+  // In fast mode, default to no review for speed
+  const actualRequiresReview = requiresReview ?? !fastMode;
 
   // ========== READ-ONLY CHECKS (no side effects) ==========
 
@@ -189,12 +193,12 @@ export async function prepareApplication(
     // 8. Create or update application (only reset from FAILED/CANCELLED)
     const application = await tx.application.upsert({
       where: { profileId_jobId: { profileId, jobId: job.id } },
-      create: { profileId, jobId: job.id, requiresReview, writeCoverLetter },
+      create: { profileId, jobId: job.id, requiresReview: actualRequiresReview, writeCoverLetter },
       update: {
         // Only allow reset from FAILED or CANCELLED
         status: 'QUEUED',
         blockedReason: null,
-        requiresReview,
+        requiresReview: actualRequiresReview,
         writeCoverLetter,
       },
     });
@@ -222,4 +226,64 @@ export async function prepareApplication(
   }
 
   return result;
+}
+
+/**
+ * Fast auto-apply for new leads from the poller.
+ *
+ * This bypasses HTTP routes and uses optimized settings for speed:
+ * - requiresReview: false (no review step)
+ * - writeCoverLetter: false (no cover letter generation)
+ * - manual: false (enforce eligibility rules)
+ * - fastMode: true (loose validation for optional fields)
+ * - tailor: false (skip resume tailoring - use base resume)
+ *
+ * Runs ~5 applications in parallel for throughput.
+ *
+ * @param profileId - The profile ID
+ * @param leadIds - Array of lead IDs to apply to
+ * @returns Object with queued and failed counts
+ */
+export async function autoApply(
+  profileId: string,
+  leadIds: string[],
+): Promise<{ queued: number; failed: number }> {
+  const BATCH_SIZE = 5;
+  let queued = 0;
+  let failed = 0;
+
+  // Process in batches of ~5 for parallelism
+  for (let i = 0; i < leadIds.length; i += BATCH_SIZE) {
+    const batch = leadIds.slice(i, i + BATCH_SIZE);
+    const results = await Promise.allSettled(
+      batch.map(async (leadId) => {
+        const prepared = await prepareApplication(profileId, leadId, {
+          requiresReview: false,
+          writeCoverLetter: false,
+          manual: false,
+          fastMode: true,
+        });
+
+        // Skip if error or already running
+        if ('code' in prepared || prepared.alreadyRunning) {
+          return { success: false };
+        }
+
+        // Enqueue without tailoring for speed
+        await enqueue(prepared.applicationId, { tailor: false });
+        return { success: true };
+      }),
+    );
+
+    // Count results
+    for (const result of results) {
+      if (result.status === 'fulfilled' && result.value.success) {
+        queued++;
+      } else {
+        failed++;
+      }
+    }
+  }
+
+  return { queued, failed };
 }

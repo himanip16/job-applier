@@ -36,28 +36,47 @@ export async function markSubmitted(
   learned?: { fields: FormField[]; answers: Map<string, ResolvedAnswer>; companyKey: string },
 ): Promise<void> {
   try {
-    // Manual submission may be confirmed before the engine enters SUBMITTING.
-    await prisma.application.updateMany({
-      where: { id: applicationId, status: { not: 'SUBMITTED' } },
-      data: { reconciliationRequired: true },
-    });
     await prisma.$transaction(async (tx) => {
-    const app = await tx.application.update({
-      where: { id: applicationId },
-      data: { status: 'SUBMITTED', submittedAt: new Date(), confirmation, blockedReason: null },
-    });
-    await writeOutboxEvent('application.submitted', applicationId, 'application', {
-      applicationId, profileId: app.profileId, jobId: app.jobId, confirmation,
-      timestamp: new Date().toISOString(),
-      ...(learned ? { learned: {
-        fields: learned.fields,
-        // The in-memory privacy flag must be applied before serializing.
-        answers: [...learned.answers].filter(([, answer]) =>
-          !thisApplicationOnly.has(answer) && (answer.remember || answer.source === 'USER') &&
-          answer.source !== 'GENERATED' && answer.source !== 'SKIPPED' && answer.value !== null),
-        companyKey: learned.companyKey,
-      } } : {}),
-    }, tx);
+      // Fetch the application with job to calculate time-to-submit
+      const application = await tx.application.findUnique({
+        where: { id: applicationId },
+        include: { job: true },
+      });
+      if (!application) throw new Error(`Application ${applicationId} not found`);
+
+      // Calculate time from job discovery to submission
+      const jobDiscoveredAt = application.job.discoveredAt || application.createdAt;
+      const timeToSubmitMs = new Date().getTime() - jobDiscoveredAt.getTime();
+      const timeToSubmitMinutes = Math.round(timeToSubmitMs / (60 * 1000));
+
+      // Manual submission may be confirmed before the engine enters SUBMITTING.
+      // Set reconciliationRequired within the transaction for atomicity.
+      await tx.application.updateMany({
+        where: { id: applicationId, status: { not: 'SUBMITTED' } },
+        data: { reconciliationRequired: true },
+      });
+      const app = await tx.application.update({
+        where: { id: applicationId },
+        data: {
+          status: 'SUBMITTED',
+          submittedAt: new Date(),
+          confirmation,
+          blockedReason: null,
+          timeToSubmitMinutes,
+        },
+      });
+      await writeOutboxEvent('application.submitted', applicationId, 'application', {
+        applicationId, profileId: app.profileId, jobId: app.jobId, confirmation,
+        timestamp: new Date().toISOString(),
+        ...(learned ? { learned: {
+          fields: learned.fields,
+          // The in-memory privacy flag must be applied before serializing.
+          answers: [...learned.answers].filter(([, answer]) =>
+            !thisApplicationOnly.has(answer) && (answer.remember || answer.source === 'USER') &&
+            answer.source !== 'GENERATED' && answer.source !== 'SKIPPED' && answer.value !== null),
+          companyKey: learned.companyKey,
+        } } : {}),
+      }, tx);
     });
   } catch (error) {
     throw new SubmissionPersistenceError(error);

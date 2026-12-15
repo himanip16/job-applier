@@ -15,9 +15,10 @@ import { topCompanies, type TargetCompany } from './topCompanies.js';
 import { isFirecrawlConfigured } from './firecrawl.js';
 import { canonicalUrl } from './jobSearchUtils.js';
 import { MAX_POSTING_AGE_DAYS } from './jobFilters.js';
-import { ago, crawlKey, markCrawled, recentCrawls, RECRAWL_AFTER_MS } from './crawlTracker.js';
+import { ago, crawlKey, markCrawled, recentCrawls } from './crawlTracker.js';
 import { openSearch } from './openSearch.js';
 import { boardSearchTitles } from './titleMatch.js';
+import { autoApply } from '../routes/leads/services/applicationService.js';
 
 /**
  * Finding openings at the companies worth working for.
@@ -103,7 +104,7 @@ export interface FindJobsDeps {
   plan: (profileId: string, opts: { maxQueries: number; country?: Country; openToIndia?: boolean }) => Promise<SearchPlan>;
   companies: (limit: number) => TargetCompany[];
   fetchCompany: (company: TargetCompany, hints: FetchHints) => Promise<DiscoveredJob[]>;
-  /** Sites read within RECRAWL_AFTER_MS, keyed by crawlKey(source, handle). */
+  /** Sites read within their source-specific recrawl window, keyed by crawlKey(source, handle). */
   recentCrawls: (refs: { source: string; handle: string }[]) => Promise<Map<string, Date>>;
 }
 
@@ -139,7 +140,7 @@ export interface FindJobsOptions {
    * - full: Recheck all companies, ignoring the cooldown, with reduced concurrency.
    */
   mode?: 'incremental' | 'full';
-  /** @deprecated Use mode: 'full' instead. Read every site, even ones read within the last RECRAWL_AFTER_MS. */
+  /** @deprecated Use mode: 'full' instead. Read every site, even ones read within their recrawl window. */
   force?: boolean;
   /** Search the web for additional company boards, using Firecrawl credits. */
   broaderSearch?: boolean;
@@ -163,6 +164,37 @@ const FULL_REFRESH_START_INTERVAL_MS = 500;
 
 /** Maximum time to spend reading a single company before timing out. */
 const COMPANY_READ_TIMEOUT_MS = 180_000;
+
+/** Per-host concurrency limit for rate-limited sources like Workday. */
+const HOST_CONCURRENCY_LIMIT = 1;
+/** Minimum delay between requests to the same host (ms). */
+const HOST_REQUEST_DELAY_MS = 2000;
+/** Maximum retry attempts for rate-limited requests. */
+const MAX_HOST_RETRIES = 3;
+
+/**
+ * Extract hostname from a company handle for throttling purposes.
+ * For Workday: tenant.wdN/site -> tenant.wdN.myworkdayjobs.com
+ * For other sources: extract domain from handle if it's a URL, otherwise use a generic key.
+ */
+function extractHostname(company: TargetCompany): string {
+  if (company.source === 'workday') {
+    const m = company.handle.match(/^([a-z0-9-]+)\.(wd\d+)\/([A-Za-z0-9_-]+)$/i);
+    if (m) {
+      const [, tenant, wd] = m as unknown as [string, string, string];
+      return `${tenant}.${wd}.myworkdayjobs.com`;
+    }
+  }
+  if (company.source === 'careers-page' && company.handle.startsWith('http')) {
+    try {
+      return new URL(company.handle).hostname;
+    } catch {
+      return company.handle;
+    }
+  }
+  // For other sources, use the handle as-is or a derived key
+  return `${company.source}:${company.handle}`;
+}
 
 /** Maximum time for the entire search operation before timing out. */
 const OVERALL_SEARCH_TIMEOUT_MS = 20 * 60 * 1000;
@@ -365,6 +397,101 @@ async function runSearch(
     await scheduled;
   };
 
+  // Host-based throttling: track last request time per host and active requests
+  const hostLastRequest = new Map<string, number>();
+  const hostActiveRequests = new Map<string, number>();
+  const hostQueues = new Map<string, Promise<void>>();
+
+  /**
+   * Wait for host availability: ensure only one request per host at a time,
+   * with a minimum delay between requests.
+   */
+  const waitForHost = async (hostname: string): Promise<void> => {
+    const queue = hostQueues.get(hostname) ?? Promise.resolve();
+    const scheduled = queue.then(async () => {
+      // Wait for any active request to complete
+      while ((hostActiveRequests.get(hostname) ?? 0) >= HOST_CONCURRENCY_LIMIT) {
+        await new Promise<void>((resolve) => setTimeout(resolve, 100));
+      }
+      // Wait for minimum delay since last request
+      const lastRequest = hostLastRequest.get(hostname) ?? 0;
+      const now = Date.now();
+      const delay = Math.max(0, lastRequest + HOST_REQUEST_DELAY_MS - now);
+      if (delay > 0) {
+        await new Promise<void>((resolve) => setTimeout(resolve, delay));
+      }
+      // Mark this host as having an active request
+      hostActiveRequests.set(hostname, (hostActiveRequests.get(hostname) ?? 0) + 1);
+      hostLastRequest.set(hostname, Date.now());
+    });
+    hostQueues.set(hostname, scheduled.catch(() => {}));
+    await scheduled;
+  };
+
+  /**
+   * Release a host after a request completes.
+   */
+  const releaseHost = (hostname: string): void => {
+    hostActiveRequests.set(hostname, Math.max(0, (hostActiveRequests.get(hostname) ?? 0) - 1));
+  };
+
+  /**
+   * Execute a company read with retry logic for rate-limited responses.
+   */
+  const readCompanyWithRetry = async (
+    company: TargetCompany,
+    hints: FetchHints,
+    catalogCompany: { id: string; name: string; source: string; handle: string },
+  ): Promise<DiscoveredJob[]> => {
+    const hostname = extractHostname(company);
+    let attempt = 0;
+    let lastError: Error | null = null;
+
+    while (attempt < MAX_HOST_RETRIES) {
+      attempt++;
+      try {
+        await waitForHost(hostname);
+        try {
+          const jobs = await Promise.race([
+            (opts.catalogOnly ? readCatalog(catalogCompany) : collectSource(catalogCompany, hints, {
+              force: forceFullRefresh,
+              fetchJobs: () => readCompany(company, hints),
+            })),
+            new Promise<never>((_, reject) =>
+              setTimeout(() => reject(new Error(`Company read timed out after ${COMPANY_READ_TIMEOUT_MS / 1000}s`)), COMPANY_READ_TIMEOUT_MS)
+            ),
+          ]);
+          return jobs;
+        } finally {
+          releaseHost(hostname);
+        }
+      } catch (err) {
+        lastError = err as Error;
+        const error = err as Error;
+        // Check if this is a rate limit error (429)
+        if (error.message.includes('429') || error.message.includes('rate limit') || error.message.includes('too many requests')) {
+          const retryAfter = extractRetryAfter(error.message);
+          const delay = retryAfter ?? (Math.pow(2, attempt) * 1000); // Exponential backoff
+          log(`  ${company.company}: Rate limited, retry ${attempt}/${MAX_HOST_RETRIES} after ${delay}ms`);
+          await new Promise<void>((resolve) => setTimeout(resolve, delay));
+          continue;
+        }
+        // For other errors, don't retry
+        throw err;
+      }
+    }
+    throw lastError ?? new Error('Max retries exceeded');
+  };
+
+  /**
+   * Extract Retry-After value from error message or headers if available.
+   * This is a simple implementation; in production you'd parse actual HTTP headers.
+   */
+  const extractRetryAfter = (errorMessage: string): number | null => {
+    const match = errorMessage.match(/retry-after[:\s]+(\d+)/i);
+    return match && match[1] ? parseInt(match[1], 10) * 1000 : null;
+  };
+
   const worker = async () => {
     while (next < companies.length) {
       const company = companies[next++]!;
@@ -384,16 +511,8 @@ async function runSearch(
         const registered = await registerCompany({ ats: company.source, slug: company.handle }, company.company);
         const catalogCompany = { id: registered.id, name: company.company, source: company.source, handle: company.handle };
 
-        // Wrap the company read with a timeout to prevent a single slow source from blocking indefinitely
-        const jobs = await Promise.race([
-          (opts.catalogOnly ? readCatalog(catalogCompany) : collectSource(catalogCompany, hints, {
-            force: forceFullRefresh,
-            ...(opts.deps?.fetchCompany ? { fetchJobs: () => readCompany(company, hints) } : {}),
-          })),
-          new Promise<never>((_, reject) =>
-            setTimeout(() => reject(new Error(`Company read timed out after ${COMPANY_READ_TIMEOUT_MS / 1000}s`)), COMPANY_READ_TIMEOUT_MS)
-          ),
-        ]);
+        // Use host-throttled read with retry logic
+        const jobs = await readCompanyWithRetry(company, hints, catalogCompany);
 
         outcome.openings = jobs.length;
         const missingDescriptions = jobs.filter((j) => !j.descriptionText.trim()).length;
@@ -408,7 +527,7 @@ async function runSearch(
           report.errors.push({ where: company.company, error: errorMsg });
           log(`  ${company.company} (${company.source}): ${errorMsg}`);
         } else {
-          log(`  ${company.company} (${company.source}): ${jobs.length} opening(s), ${outcome.kept} new`);
+          log(`  ${company.company} (${company.source}): ${jobs.length} opening(s)`);
         }
       } catch (err) {
         outcome.error = (err as Error).message;
@@ -434,7 +553,15 @@ async function runSearch(
   report.boards.sort((a, b) => rank.get(a.company)! - rank.get(b.company)!);
   fetched.sort((a, b) => rank.get(a.company.company)! - rank.get(b.company.company)!);
 
-  const { kept, companyRejections } = await admitRanked(intake, fetched.map(f => ({ company: f.registered, jobs: f.jobs })), tally, true);
+  const { kept, companyRejections } = await admitRanked(intake, fetched.map(f => ({ company: f.registered, jobs: f.jobs })), tally, true, { fastMode: true });
+
+  // Queue new leads for auto-apply in fast mode (batches of 5, no tailoring)
+  if (tally.fresh.length > 0) {
+    log(`  Auto-queuing ${tally.fresh.length} new leads for application...`);
+    const result = await autoApply(intake.profileId, tally.fresh.map(l => l.id));
+    log(`  Queued ${result.queued} applications, ${result.failed} failed`);
+  }
+
   for (const f of fetched) {
     f.outcome.kept = kept.get(f.registered.id) ?? 0;
     if (companyRejections) {

@@ -883,6 +883,11 @@ const companies = [
     "company": "JioStar",
     "domain": "jiostar.com",
     "job_links": []
+  },
+  {
+    "company": "PhonePe",
+    "domain": "phonepe.com",
+    "job_links": []
   }
 ];
 
@@ -944,6 +949,8 @@ const COMPANY_ATS_MAPPING: Record<string, { source: string; handle: string }> = 
   'jiostar.com': { source: 'greenhouse', handle: 'jiostar' },
   'blackduck.com': { source: 'greenhouse', handle: 'blackduck' },
   'enterprisebot.com': { source: 'greenhouse', handle: 'enterprisebot' },
+  // PhonePe configured manually in database as smartrecruiters/PHONEPELIMITED
+  // 'phonepe.com': { source: 'smartrecruiters', handle: 'PHONEPELIMITED' },
 };
 
 async function determineSource(domain: string): Promise<string> {

@@ -1,9 +1,14 @@
 /**
  * Run guard to prevent concurrent operations per profile.
  *
- * Uses in-memory tracking for single-instance deployments.
- * For multi-instance deployments, this should be replaced with
- * Postgres advisory locks or a database-backed status row.
+ * IMPORTANT: Uses in-memory tracking for single-instance deployments.
+ * This WILL NOT work across processes - the API server and standalone worker
+ * can each take the lock independently. For multi-instance deployments, this
+ * should be replaced with Postgres advisory locks or a database-backed status row.
+ *
+ * Example Postgres advisory lock replacement:
+ * const lockId = `pg_try_advisory_xact_lock(hash(profileId))`;
+ * or use a database row with a unique constraint on (profileId, operation).
  */
 
 const active = new Map<string, string>(); // profileId -> operation

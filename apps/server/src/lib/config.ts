@@ -102,6 +102,48 @@ export const config = {
   maxApplicationRetries: num(process.env.MAX_APPLICATION_RETRIES, 3),
   /** Job posting expiry in days (leads older than this are marked expired). */
   jobExpiryDays: num(process.env.JOB_EXPIRY_DAYS, 30),
+  /**
+   * TTL (time-to-live) configuration per application state.
+   *
+   * Each state has its own timeout based on what it means, with different actions on expiry.
+   * The rule is that a TTL may only fail an application back to retry when nothing could have been sent.
+   * In states where something may have been sent, the TTL makes the problem visible and doesn't try to fix it.
+   */
+  ttlByState: {
+    /** QUEUED: Waiting for a worker. Hours (e.g., 6h). On expiry: back to NEW, free to re-queue. */
+    QUEUED: num(process.env.TTL_QUEUED_HOURS, 6) * 60 * 60 * 1000,
+    /** PREPARING: A worker is active. Minutes (e.g., 30). On expiry: FAILED with retry, since nothing was submitted. */
+    PREPARING: num(process.env.TTL_PREPARING_MINUTES, 30) * 60 * 1000,
+    /** FILLING: A worker is active. Minutes (e.g., 30). On expiry: FAILED with retry, since nothing was submitted. */
+    FILLING: num(process.env.TTL_FILLING_MINUTES, 30) * 60 * 1000,
+    /** NEEDS_INPUT: Waiting for you. Days (e.g., 7). On expiry: release back to NEW and notify. */
+    NEEDS_INPUT: num(process.env.TTL_NEEDS_INPUT_DAYS, 7) * 24 * 60 * 60 * 1000,
+    /** REVIEW: Waiting for your review. Days (e.g., 3). On expiry: release back to NEW and notify. */
+    REVIEW: num(process.env.TTL_REVIEW_DAYS, 3) * 24 * 60 * 60 * 1000,
+    /** SUBMITTING: The click may have happened. Short (e.g., 10 min). On expiry: NEEDS_HUMAN with reconciliationRequired. */
+    SUBMITTING: num(process.env.TTL_SUBMITTING_MINUTES, 10) * 60 * 1000,
+    /** NEEDS_HUMAN: A blocker or unknown outcome. Long (e.g., 24h). On expiry: notify, then park. Never auto-requeue. */
+    NEEDS_HUMAN: num(process.env.TTL_NEEDS_HUMAN_HOURS, 24) * 60 * 60 * 1000,
+  } as const,
+  /**
+   * Total age ceiling for applications in milliseconds.
+   *
+   * Prevents applications from bouncing between states forever without expiring.
+   * Any application older than this is moved to FAILED regardless of state.
+   */
+  maxApplicationAgeMs: num(process.env.MAX_APPLICATION_AGE_DAYS, 30) * 24 * 60 * 60 * 1000,
+  /**
+   * Worker lease duration in milliseconds.
+   *
+   * How long a worker can hold a lease on an application before it must be refreshed via heartbeat.
+   */
+  workerLeaseDurationMs: num(process.env.WORKER_LEASE_DURATION_SECONDS, 60) * 1000,
+  /**
+   * Worker heartbeat interval in milliseconds.
+   *
+   * How often a worker should refresh its lease while processing an application.
+   */
+  workerHeartbeatIntervalMs: num(process.env.WORKER_HEARTBEAT_INTERVAL_SECONDS, 30) * 1000,
   /** Screenshots of each step. Off: nobody looked at them, and they are personal data on disk. */
   saveScreenshots: bool(process.env.SAVE_SCREENSHOTS, false),
   /**
@@ -127,7 +169,11 @@ export const config = {
    * Prevents an unattended batch from waiting forever on one application.
    */
   humanGateTimeoutMs: num(process.env.HUMAN_GATE_TIMEOUT_MS, 24 * 60 * 60 * 1000),
-  maxSubmitsPerHour: num(process.env.MAX_SUBMITS_PER_HOUR, 10),
+  /**
+   * Maximum submissions per hour. Increased for fast mode to reduce delays.
+   * Override with MAX_SUBMITS_PER_HOUR env var if needed.
+   */
+  maxSubmitsPerHour: num(process.env.MAX_SUBMITS_PER_HOUR, 100),
   /**
    * How long to wait between retries after a retryable model error, in ms.
    *

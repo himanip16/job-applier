@@ -6,6 +6,18 @@ import { normalizeLabel, tokenize } from '@ja/shared';
  */
 
 /**
+ * Lenient title filter: only blocks obvious mismatches, lets unfamiliar titles through.
+ * Core engineering terms always win over the blocklist.
+ */
+const CORE = /\b(software|back[- ]?end|full[- ]?stack|sde|sse|swe)\b/i;
+const NOT_FOR_ME = /\b(sales|marketing|recruiter|accountant|finance|legal|human resources|designer|civil|mechanical)\b/i;
+
+export function keepTitle(title: string): boolean {
+  if (/\bintern(ship)?\b/i.test(title)) return false;
+  return CORE.test(title) || !NOT_FOR_ME.test(title);
+}
+
+/**
  * Does a posting we found incidentally look like something this candidate
  * asked for?
  *
@@ -16,6 +28,9 @@ import { normalizeLabel, tokenize } from '@ja/shared';
  * their siblings have to look like one of the planned role titles.
  */
 export function titleMatchesPlan(title: string, roleTitles: string[]): boolean {
+  // Lenient pre-filter: let through anything that's not obviously wrong
+  if (!keepTitle(title)) return false;
+
   if (!roleTitles.length) return false;
   const normalisedTitle = normalizeTitle(title);
   const titleTokens = new Set(tokenize(normalisedTitle));
@@ -96,6 +111,9 @@ export function boardSearchTitles(roles: string[]): string[] {
 
 /** Generic software titles can describe a speciality in the actual job text. */
 export function jobMatchesPlan(job: { title: string; descriptionText?: string | null }, roles: string[], targetSkills: string[] = []): boolean {
+  // Lenient pre-filter: let through anything that's not obviously wrong
+  if (!keepTitle(job.title)) return false;
+
   // Exact match first (original behavior)
   if (titleMatchesPlan(job.title, roles)) return true;
 

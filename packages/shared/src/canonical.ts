@@ -317,11 +317,46 @@ export const CANONICAL_QUESTIONS: CanonicalQuestion[] = [
     patterns: [/background check/i, /criminal record/i],
   },
   // ---- Sensitive / EEO. Never inferred. Default to "decline to answer". ----
-  { key: 'eeo.gender', prompt: 'Gender', kind: 'ENUM', patterns: [/^gender/i, /gender identity/i], sensitive: true },
+  { key: 'demographic.gender', prompt: 'Gender', kind: 'ENUM', patterns: [/^gender/i, /gender identity/i], sensitive: true },
   { key: 'eeo.race', prompt: 'Race / ethnicity', kind: 'ENUM', patterns: [/race/i, /ethnicity/i, /hispanic/i], sensitive: true },
   { key: 'eeo.veteran', prompt: 'Veteran status', kind: 'ENUM', patterns: [/veteran/i, /military service/i], sensitive: true },
-  { key: 'eeo.disability', prompt: 'Disability status', kind: 'ENUM', patterns: [/disability/i, /disabled/i], sensitive: true },
+  { key: 'demographic.disability', prompt: 'Disability status', kind: 'ENUM', patterns: [/disability/i, /disabled/i], sensitive: true },
   { key: 'eeo.sexual_orientation', prompt: 'Sexual orientation', kind: 'ENUM', patterns: [/sexual orientation/i, /lgbt/i], sensitive: true },
+  // ---- Indian demographic fields (sensitive) ----
+  {
+    key: 'demographic.category',
+    prompt: 'Social category ( caste / reservation category )',
+    kind: 'ENUM',
+    patterns: [/category/i],
+    negativePatterns: [/job\s*category/i, /experience\s*level/i, /employment\s*type/i, /fresher/i],
+    sensitive: true,
+  },
+  {
+    key: 'demographic.religion',
+    prompt: 'Religion',
+    kind: 'ENUM',
+    patterns: [/religion/i, /faith/i],
+    sensitive: true,
+  },
+  // ---- Personal facts (not sensitive, always answered the same way) ----
+  {
+    key: 'personal.dob',
+    prompt: 'Date of birth',
+    kind: 'DATE',
+    patterns: [/date\s*of\s*birth/i, /dob/i, /birth\s*date/i],
+  },
+  {
+    key: 'personal.nationality',
+    prompt: 'Nationality',
+    kind: 'TEXT',
+    patterns: [/nationality/i],
+  },
+  {
+    key: 'personal.marital_status',
+    prompt: 'Marital status',
+    kind: 'ENUM',
+    patterns: [/marital\s*status/i],
+  },
   // ---- Company-specific essays. Generated per application, never reused. ----
   {
     key: 'essay.why_company',
@@ -359,11 +394,49 @@ const INDEX = new Map(CANONICAL_QUESTIONS.map((q) => [q.key, q]));
 export const getCanonical = (key: string) => INDEX.get(key);
 
 /**
+ * Check if field options indicate this is a demographic category field.
+ *
+ * "Category" is ambiguous - it can mean job category (Fresher/Experienced) or
+ * social category/caste (OBC/SC/ST/EWS). Only treat it as demographic when
+ * the options include caste-related values.
+ */
+export function isDemographicCategoryByOptions(options?: { label: string }[]): boolean {
+  if (!options || options.length === 0) return false;
+  const lowerLabels = options.map((o) => o.label.toLowerCase());
+  return lowerLabels.some((l) =>
+    /\b(obc|sc|st|ews|general|unreserved|open|ur)\b/i.test(l) &&
+    !/\b(fresher|experienced|entry|mid|senior|lead|manager|intern)\b/i.test(l)
+  );
+}
+
+/**
+ * Check if field options indicate this is a religion field.
+ */
+export function isReligionByOptions(options?: { label: string }[]): boolean {
+  if (!options || options.length === 0) return false;
+  const lowerLabels = options.map((o) => o.label.toLowerCase());
+  return lowerLabels.some((l) =>
+    /\b(hindu|muslim|christian|sikh|buddhist|jain|pars|other)\b/i.test(l)
+  );
+}
+
+/**
+ * Check if field options indicate this is a disability field.
+ */
+export function isDisabilityByOptions(options?: { label: string }[]): boolean {
+  if (!options || options.length === 0) return false;
+  const lowerLabels = options.map((o) => o.label.toLowerCase());
+  return lowerLabels.some((l) =>
+    /\b(disabled|disability|yes|no|pwd|person with disability)\b/i.test(l)
+  );
+}
+
+/**
  * Match a raw form label to a canonical question.
  * Returns the highest-priority match; order in CANONICAL_QUESTIONS is
  * significant (more specific questions come first within a topic).
  */
-export function matchCanonical(label: string): CanonicalQuestion | undefined {
+export function matchCanonical(label: string, options?: { label: string }[]): CanonicalQuestion | undefined {
   const text = label.replace(/\s+/g, ' ').trim();
   if (!text) return undefined;
   for (const q of CANONICAL_QUESTIONS) {
@@ -380,6 +453,12 @@ export function matchCanonical(label: string): CanonicalQuestion | undefined {
 
     // If no positive pattern matches, skip this question
     if (!positiveMatch) continue;
+
+    // Special handling for demographic.category: check options to disambiguate
+    if (q.key === 'demographic.category' && !isDemographicCategoryByOptions(options)) {
+      positiveMatch = false;
+      continue;
+    }
 
     // Check if any negative pattern matches (negative guardrails)
     if (q.negativePatterns) {

@@ -23,6 +23,8 @@ const applyOptions = z.object({
   writeCoverLetter: z.boolean().default(false),
   // Automatically tailor resume for this job
   autoTailorResume: z.boolean().default(true),
+  // Fast mode: skip review and use loose validation for speed
+  fastMode: z.boolean().default(false),
 });
 
 export function registerApplicationRoutes(app: FastifyInstance, requireProfile: RequireProfile) {
@@ -30,16 +32,17 @@ export function registerApplicationRoutes(app: FastifyInstance, requireProfile: 
   app.post<{ Params: { id: string } }>('/api/leads/:id/apply', async (req, reply) => {
     const profile = await requireProfile(req, reply);
     if (!profile) return;
-    const { requiresReview, writeCoverLetter, autoTailorResume } = applyOptions.parse(req.body ?? {});
+    const { requiresReview, writeCoverLetter, autoTailorResume, fastMode } = applyOptions.parse(req.body ?? {});
 
-    const prepared = await prepareApplication(profile.id, req.params.id, { requiresReview, writeCoverLetter, manual: true });
+    const prepared = await prepareApplication(profile.id, req.params.id, { requiresReview, writeCoverLetter, manual: true, fastMode });
     if ('code' in prepared) {
       const { code, ...body } = prepared;
       return reply.code(code).send(body);
     }
     if (prepared.alreadyRunning) return { applicationId: prepared.applicationId, tailoredResumeId: null };
 
-    await rescoreLexical(profile.id);
+    // Run rescoreLexical in background like bulk apply to avoid blocking
+    void rescoreLexical(profile.id).catch(() => {});
 
     // Use tailor-later approach for consistency with bulk apply and to avoid orphaning
     // if the model call fails. The queue will handle tailoring when the run starts.
@@ -59,7 +62,7 @@ export function registerApplicationRoutes(app: FastifyInstance, requireProfile: 
   app.post('/api/leads/apply-bulk', async (req, reply) => {
     const profile = await requireProfile(req, reply);
     if (!profile) return;
-    const { ids, requiresReview, writeCoverLetter, autoTailorResume } = applyOptions
+    const { ids, requiresReview, writeCoverLetter, autoTailorResume, fastMode } = applyOptions
       .extend({ ids: z.array(z.string().min(1)).min(1).max(MAX_APPLY_BATCH) })
       .parse(req.body ?? {});
 
@@ -71,28 +74,54 @@ export function registerApplicationRoutes(app: FastifyInstance, requireProfile: 
 
     const queued: Array<{ id: string; applicationId: string }> = [];
     const failed: Array<{ id: string; error: string }> = [];
+    const BATCH_SIZE = 5;
 
-    await exclusive(profile.id, 'bulk apply', async () => {
-      for (const id of [...new Set(ids)]) {
-        try {
-          // Pass manual: false to enforce eligibility rules for bulk apply
-          const prepared = await prepareApplication(profile.id, id, { requiresReview, writeCoverLetter, manual: false });
-          if ('code' in prepared) {
-            failed.push({ id, error: prepared.error });
-            continue;
+    try {
+      await exclusive(profile.id, 'bulk apply', async () => {
+        const uniqueIds = [...new Set(ids)];
+
+        // Process in batches of ~5 for parallelism
+        for (let i = 0; i < uniqueIds.length; i += BATCH_SIZE) {
+          const batch = uniqueIds.slice(i, i + BATCH_SIZE);
+          const results = await Promise.allSettled(
+            batch.map(async (id) => {
+              try {
+                // Pass manual: false to enforce eligibility rules for bulk apply
+                const prepared = await prepareApplication(profile.id, id, { requiresReview, writeCoverLetter, manual: false, fastMode });
+                if ('code' in prepared) {
+                  return { id, error: prepared.error, success: false };
+                }
+                if (prepared.alreadyRunning) {
+                  return { id, applicationId: prepared.applicationId, success: true, alreadyRunning: true };
+                }
+                if (autoTailorResume) await bus.emitEvent(prepared.applicationId, 'LOG', TAILOR_LATER_NOTE);
+                await enqueue(prepared.applicationId, { tailor: autoTailorResume });
+                return { id, applicationId: prepared.applicationId, success: true };
+              } catch (err) {
+                return { id, error: (err as Error).message, success: false };
+              }
+            }),
+          );
+
+          // Collect results from batch
+          for (const result of results) {
+            if (result.status === 'fulfilled') {
+              if (result.value.success) {
+                if (!result.value.alreadyRunning) {
+                  queued.push({ id: result.value.id, applicationId: result.value.applicationId });
+                }
+              } else {
+                failed.push({ id: result.value.id, error: result.value.error });
+              }
+            } else {
+              failed.push({ id: 'unknown', error: result.reason.message });
+            }
           }
-          if (!prepared.alreadyRunning) {
-            if (autoTailorResume) await bus.emitEvent(prepared.applicationId, 'LOG', TAILOR_LATER_NOTE);
-            await enqueue(prepared.applicationId, { tailor: autoTailorResume });
-          }
-          queued.push({ id, applicationId: prepared.applicationId });
-        } catch (err) {
-          failed.push({ id, error: (err as Error).message });
         }
-      }
-    }).catch((err) => {
+      });
+    } catch (err) {
       return reply.code(409).send({ error: (err as Error).message });
-    });
+    }
 
     // Once for the batch, not once per job: it re-reads every unscored lead.
     void rescoreLexical(profile.id).catch(() => {});

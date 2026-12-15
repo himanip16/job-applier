@@ -7,7 +7,7 @@ import { config } from './config.js';
 import { adapterFor } from '../ats/registry.js';
 import { learnFromDecision } from '../discovery/signalLearning.js';
 import { API_SOURCES } from '../discovery/sources/index.js';
-import { claimLeadForApplication, markExpiredLeads, hasScheduledInterview } from '../engine/applicationReliability.js';
+import { claimLeadForApplication, markExpiredLeads, hasScheduledInterview, sweepExpiredApplications } from '../engine/applicationReliability.js';
 import { validateApplicationEligibility } from '../engine/validation/index.js';
 import { writeOutboxEvent } from '../engine/outbox.js';
 import { bestEffort, BestEffortError, RecoverableError, CriticalError } from './errorHandler.js';
@@ -323,7 +323,14 @@ export function startScheduler(): void {
   schedule('0 3 * * *', 'employer discovery', () => runBackground('employers', discoverEmployers));
   schedule('15 */4 * * *', 'posting refresh', () => runBackground('postings', refreshPostings));
   schedule('45 4 * * *', 'digest', runScheduledJobDiscovery);
-  logger.info('[scheduler] Started independent employer discovery, posting refresh, and digest delivery');
+  // Run application sweep every 5 minutes instead of daily
+  schedule('*/5 * * * *', 'application sweep', async () => {
+    const { applicationsProcessed, leadsReleased, byState } = await sweepExpiredApplications();
+    if (applicationsProcessed > 0 || leadsReleased > 0) {
+      logger.info({ applicationsProcessed, leadsReleased, byState }, '[scheduler] Application sweep completed');
+    }
+  });
+  logger.info('[scheduler] Started independent employer discovery, posting refresh, digest delivery, and application sweep');
 }
 
 /**

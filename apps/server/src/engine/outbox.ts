@@ -1,5 +1,6 @@
 import type { FormField, ResolvedAnswer } from '@ja/shared';
 import { prisma, type Prisma } from '../lib/db.js';
+import { logger } from '../lib/logger.js';
 
 /**
  * Transactional outbox pattern for reliable event delivery.
@@ -132,7 +133,7 @@ export function getDeliveryPerformance(): {
  */
 function calculateNextRetry(attempts: number): Date {
   const delay = Math.min(
-    RETRY_CONFIG.initialDelayMs * Math.pow(RETRY_CONFIG.backoffMultiplier, attempts),
+    RETRY_CONFIG.initialDelayMs * Math.pow(RETRY_CONFIG.backoffMultiplier, attempts - 1),
     RETRY_CONFIG.maxDelayMs
   );
   // Add jitter (±25%) to avoid thundering herd
@@ -256,13 +257,14 @@ export async function deliverOutboxEvents(): Promise<{
   // - Not yet delivered
   // - Not dead-lettered
   // - Either never attempted, or ready for retry (nextRetryAt <= now)
+  // - Not locked by another worker (lockedUntil is null or expired)
   const events = await prisma.outboxEvent.findMany({
     where: {
       deliveredAt: null,
       deadLettered: false,
-      OR: [
-        { nextRetryAt: null }, // Never attempted
-        { nextRetryAt: { lte: now } }, // Ready for retry
+      AND: [
+        { OR: [{ nextRetryAt: null }, { nextRetryAt: { lte: now } }] },
+        { OR: [{ lockedUntil: null }, { lockedUntil: { lt: now } }] },
       ],
     },
     orderBy: { createdAt: 'asc' },
@@ -274,21 +276,40 @@ export async function deliverOutboxEvents(): Promise<{
   let deadLettered = 0;
 
   for (const event of events) {
+    // Claim the event with a lease to prevent duplicate delivery by multiple workers
+    const claimed = await prisma.outboxEvent.updateMany({
+      where: {
+        id: event.id,
+        deliveredAt: null,
+        deadLettered: false,
+        OR: [
+          { lockedUntil: null },
+          { lockedUntil: { lt: new Date() } },
+        ],
+      },
+      data: { lockedUntil: new Date(Date.now() + 60_000) }, // 60 second lease
+    });
+
+    if (claimed.count === 0) {
+      // Another worker claimed this event
+      continue;
+    }
+
     const startTime = Date.now();
     try {
       await deliverEvent(event);
       await prisma.outboxEvent.update({
         where: { id: event.id },
-        data: { deliveredAt: new Date() },
+        data: { deliveredAt: new Date(), lockedUntil: null },
       });
       const duration = Date.now() - startTime;
       recordDelivery(duration);
       delivered++;
     } catch (err) {
+      recordFailure();
       const errorMessage = (err as Error).message;
       const newAttempts = event.attempts + 1;
 
-      recordFailure();
       if (newAttempts > 1) {
         recordRetry();
       }
@@ -302,10 +323,19 @@ export async function deliverOutboxEvents(): Promise<{
             lastError: errorMessage,
             deadLettered: true,
             deadLetterReason: `Max retry attempts (${RETRY_CONFIG.maxAttempts}) exceeded. Last error: ${errorMessage}`,
+            lockedUntil: null,
           },
         });
         recordDeadLetter();
         deadLettered++;
+
+        // Alert for dead-lettered application.submitted events
+        if (event.eventType === 'application.submitted') {
+          logger.error(
+            { eventId: event.id, eventType: event.eventType, entityId: event.entityId, err },
+            '[Outbox] CRITICAL: application.submitted event dead-lettered - may cause double apply'
+          );
+        }
       } else {
         // Calculate next retry time with exponential backoff
         const nextRetryAt = calculateNextRetry(newAttempts);
@@ -316,6 +346,7 @@ export async function deliverOutboxEvents(): Promise<{
             attempts: newAttempts,
             lastError: errorMessage,
             nextRetryAt,
+            lockedUntil: null,
           },
         });
         failed++;
@@ -346,40 +377,6 @@ interface DeliveryAdapter {
 }
 
 /**
- * Idempotency key store.
- *
- * Tracks which events have been processed to prevent duplicate side effects.
- * This is a simple in-memory store; for production, use Redis or a database table.
- */
-const processedEvents = new Set<string>();
-
-/**
- * Check if an event has already been processed.
- */
-function isEventProcessed(eventId: string): boolean {
-  return processedEvents.has(eventId);
-}
-
-/**
- * Mark an event as processed.
- */
-function markEventProcessed(eventId: string): void {
-  processedEvents.add(eventId);
-}
-
-/**
- * Clean up old processed event entries to prevent memory leaks.
- * Runs periodically to remove entries older than the specified TTL.
- */
-function cleanupProcessedEvents(ttlMs: number = 24 * 60 * 60 * 1000): void {
-  // In a real implementation with Redis, this would use TTL.
-  // For in-memory, we just clear everything periodically.
-  if (processedEvents.size > 10000) {
-    processedEvents.clear();
-  }
-}
-
-/**
  * Logging adapter - delivers events to the application log.
  * Useful for development and debugging.
  */
@@ -398,12 +395,14 @@ class LoggingAdapter implements DeliveryAdapter {
     entityType: string;
   }): Promise<void> {
     // Idempotent: logging is naturally idempotent
-    console.log(`[Outbox] ${event.eventType} for ${event.entityType}:${event.entityId}`, {
-      eventId: event.id,
-      payload: event.eventType === 'application.submitted'
-        ? { ...(event.payload as OutboxPayloads['application.submitted']), learned: undefined }
-        : event.payload,
-    });
+    // Never log learned answers - they contain personal data
+    const payload = event.eventType === 'application.submitted'
+      ? { ...(event.payload as OutboxPayloads['application.submitted']), learned: undefined }
+      : event.payload;
+    logger.info(
+      { eventId: event.id, entityType: event.entityType, entityId: event.entityId, payload },
+      `[Outbox] ${event.eventType} for ${event.entityType}:${event.entityId}`
+    );
   }
 }
 
@@ -428,11 +427,10 @@ class AnalyticsAdapter implements DeliveryAdapter {
   }): Promise<void> {
     // TODO: Integrate with actual analytics system
     // For now, just log that we would track this
-    console.log(`[Analytics] Would track event: ${event.eventType}`, {
-      eventId: event.id,
-      entityType: event.entityType,
-      entityId: event.entityId,
-    });
+    logger.info(
+      { eventId: event.id, eventType: event.eventType, entityType: event.entityType, entityId: event.entityId },
+      '[Analytics] Would track event'
+    );
   }
 }
 
@@ -460,9 +458,7 @@ class WebhookAdapter implements DeliveryAdapter {
     // - Fetch configured webhooks for this event type
     // - Send event payload to each webhook
     // - Handle idempotency via event ID in headers
-    console.log(`[Webhook] Would deliver to webhooks: ${event.eventType}`, {
-      eventId: event.id,
-    });
+    logger.info({ eventId: event.id, eventType: event.eventType }, '[Webhook] Would deliver to webhooks');
   }
 }
 
@@ -482,8 +478,8 @@ const adapters: DeliveryAdapter[] = [
  * If any adapter fails, the entire delivery is considered failed and will be retried.
  * This ensures at-least-once delivery semantics.
  *
- * Idempotency: The event ID is used to track processing and prevent duplicate
- * side effects when the same event is delivered multiple times.
+ * Idempotency: Uses deliveredAt in the database as the source of truth.
+ * Bookkeeping functions (markLeadApplied, persistLearnedAnswers) are idempotent.
  */
 async function deliverEvent(event: {
   id: string;
@@ -494,6 +490,7 @@ async function deliverEvent(event: {
 }): Promise<void> {
   // Bookkeeping has its own durable retry lifecycle. It must never re-run
   // the browser submission, and must finish before the event is delivered.
+  // These functions are idempotent - safe to run multiple times.
   if (event.eventType === 'application.submitted') {
     const payload = event.payload as OutboxPayloads['application.submitted'];
     const { markLeadApplied } = await import('./leadSync.js');
@@ -504,16 +501,11 @@ async function deliverEvent(event: {
         payload.learned.fields, new Map(payload.learned.answers), payload.learned.companyKey);
     }
   }
-  // Check if this event has already been processed (idempotency)
-  if (isEventProcessed(event.id)) {
-    console.log(`[Outbox] Event ${event.id} already processed, skipping`);
-    return;
-  }
 
   const applicableAdapters = adapters.filter((a) => a.canHandle(event.eventType));
 
   if (applicableAdapters.length === 0) {
-    console.log(`[Outbox] No adapters for event type: ${event.eventType}`);
+    logger.debug({ eventType: event.eventType }, '[Outbox] No adapters for event type');
     return;
   }
 
@@ -522,13 +514,10 @@ async function deliverEvent(event: {
     try {
       await adapter.deliver(event);
     } catch (err) {
-      console.error(`[Outbox] Adapter ${adapter.name} failed for event ${event.id}:`, err);
+      logger.error({ eventId: event.id, adapter: adapter.name, err }, '[Outbox] Adapter failed');
       throw err; // Re-throw to trigger retry
     }
   }
-
-  // Mark as processed only after all adapters succeed
-  markEventProcessed(event.id);
 }
 
 /**

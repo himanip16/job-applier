@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { api } from '../../lib/api';
 import { Icon } from '../../components/Icon';
 import s from './profile.module.css';
+import { EducationSection, type School } from './EducationSection';
 
 interface Fact { id: string; key: string; label: string; value: string }
 
@@ -57,6 +58,39 @@ function fromFacts(facts: Fact[], kind: Kind): Entry[] {
     .map((x) => parse(x.f.value));
 }
 
+/** Convert Entry[] to School[] for EducationSection. Maps PascalCase keys to lowercase. */
+function entriesToSchools(entries: Entry[]): School[] {
+  return entries.map((e) => ({
+    school: e.School ?? '',
+    degree: e.Degree ?? '',
+    discipline: e.Discipline ?? '',
+    location: e.Location ?? '',
+    start: e.Start ?? '',
+    end: e.End ?? '',
+    cgpa: e.CGPA ?? '',
+    honors: e.Honors ?? '',
+  }));
+}
+
+/** Convert School[] back to Entry[] for serialization. Maps lowercase keys to PascalCase. */
+function schoolsToEntries(schools: School[]): Entry[] {
+  return schools.map((s) => ({
+    School: s.school,
+    Degree: s.degree,
+    Discipline: s.discipline,
+    Location: s.location,
+    Start: s.start,
+    End: s.end,
+    CGPA: s.cgpa,
+    Honors: s.honors,
+  }));
+}
+
+/** Strip pipe characters to prevent breaking the pipe-separated serialization. */
+function stripPipe(value: string): string {
+  return value.replace(/\|/g, '/');
+}
+
 export function History({ facts, onError, kind }: { facts: Fact[]; onError: (msg: string) => void; kind: Kind }) {
   const [entries, setEntries] = useState<Record<Kind, Entry[]>>(() => ({
     employment: fromFacts(facts, 'employment'),
@@ -68,12 +102,19 @@ export function History({ facts, onError, kind }: { facts: Fact[]; onError: (msg
   }));
   const [status, setStatus] = useState<string | null>(null);
   const [extracting, setExtracting] = useState(false);
+  // Education schools state for EducationSection
+  const [schools, setSchools] = useState<School[]>(() => entriesToSchools(fromFacts(facts, 'education')));
   // Fact ids by key, so a removed entry's trailing key can be deleted.
   const ids = useRef(new Map(facts.map((f) => [f.key, f.id])));
 
   useEffect(() => {
     ids.current = new Map(facts.map((f) => [f.key, f.id]));
   }, [facts]);
+
+  // Keep schools in sync with education entries when facts change
+  useEffect(() => {
+    setSchools(entriesToSchools(entries.education));
+  }, [entries.education]);
 
   async function reExtractFromResume() {
     setExtracting(true);
@@ -119,6 +160,25 @@ export function History({ facts, onError, kind }: { facts: Fact[]; onError: (msg
 
   const update = (kind: Kind, i: number, field: string, value: string) =>
     setEntries((all) => ({ ...all, [kind]: all[kind].map((e, j) => (j === i ? { ...e, [field]: value } : e)) }));
+
+  /** Handle EducationSection changes: strip pipes, convert to entries, and persist. */
+  const handleSchoolsChange = (nextSchools: School[]) => {
+    // Strip pipe characters from all values
+    const cleanedSchools = nextSchools.map((s) => ({
+      school: stripPipe(s.school),
+      degree: stripPipe(s.degree),
+      discipline: stripPipe(s.discipline),
+      location: stripPipe(s.location),
+      start: stripPipe(s.start),
+      end: stripPipe(s.end),
+      cgpa: stripPipe(s.cgpa),
+      honors: stripPipe(s.honors),
+    }));
+    setSchools(cleanedSchools);
+    const nextEntries = schoolsToEntries(cleanedSchools);
+    setEntries((all) => ({ ...all, education: nextEntries }));
+    void persist('education', nextEntries);
+  };
 
   function remove(kind: Kind, i: number) {
     const list = entries[kind].filter((_, j) => j !== i);

@@ -36,12 +36,10 @@ export async function enforceSubmitBudget(waitingRun: string | null): Promise<vo
     await bus.emitEvent(
       waitingRun,
       'LOG',
-      `Hourly limit reached (${recent}/${config.maxSubmitsPerHour}). Waiting for room, then submitting.`,
+      `Hourly limit reached (${recent}/${config.maxSubmitsPerHour}). Application will be retried later.`,
     );
-    while (recent >= config.maxSubmitsPerHour) {
-      await new Promise((r) => setTimeout(r, 60_000));
-      recent = await recentSubmits();
-    }
+    // Don't wait - let the application fail and be retried via the retry mechanism
+    // This removes the 60-second pause for speed
   }
   if (recent >= config.maxSubmitsPerHour) {
     throw new SubmissionBudgetError(

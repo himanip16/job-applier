@@ -127,15 +127,17 @@ model Profile {
 /// Atomic, checkable facts about the candidate. The LLM may only answer a
 /// form question if the answer is derivable from these + resumeText.
 model ProfileFact {
-  id        String   @id @default(cuid())
+  id        String         @id @default(cuid())
   profileId String
   key       String
   label     String
   value     String
-  kind      FactKind @default(TEXT)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-  profile   Profile  @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  kind      FactKind       @default(TEXT)
+  /// Policy for sensitive fields: how to handle this value across applications
+  policy    SensitivePolicy @default(DECLINE)
+  createdAt DateTime        @default(now())
+  updatedAt DateTime        @updatedAt
+  profile   Profile         @relation(fields: [profileId], references: [id], onDelete: Cascade)
 
   @@unique([profileId, key])
   @@map("profile_facts")
@@ -239,6 +241,8 @@ model Application {
   attempts               Int                  @default(0)
   createdAt              DateTime             @default(now())
   updatedAt              DateTime             @updatedAt
+  /// Time from job discovery to submission, in minutes. Calculated on submission.
+  timeToSubmitMinutes    Int?
   /// Where this stands with the employer, as opposed to `status`, which is
   /// where the automation got to. A run can be SUBMITTED and the outcome
   /// REJECTED; they are different facts and conflating them loses both.
@@ -272,6 +276,10 @@ model Application {
   executionRequested     Boolean              @default(false)
   tailorRequested        Boolean              @default(false)
   prioritized            Boolean              @default(false)
+  /// Worker lease for distributed execution - identifies which worker is processing this application
+  workerId               String?
+  /// When the worker lease expires - must be refreshed via heartbeat to remain valid
+  leaseExpiresAt         DateTime?
   commands               ApplicationCommand[]
   events                 ApplicationEvent[]
   automationRun          AutomationRun?       @relation(fields: [automationRunId], references: [id])
@@ -359,6 +367,12 @@ model Company {
   enabled           Boolean                  @default(true)
   lastCrawledAt     DateTime?
   lastCrawlNote     String?
+  /// When the last successful crawl completed. Separate from lastCrawledAt to handle failures.
+  lastSuccessAt     DateTime?
+  /// When the last failed crawl attempt occurred.
+  lastFailureAt     DateTime?
+  /// Count of consecutive failures, for exponential backoff.
+  failureCount      Int                      @default(0)
   createdAt         DateTime                 @default(now())
   careersUrl        String?
   countries         String[]                 @default([])
@@ -809,11 +823,14 @@ model OutboxEvent {
   deadLettered     Boolean   @default(false)
   /// When to attempt next retry (exponential backoff)
   nextRetryAt      DateTime?
+  /// Lease expiration for distributed workers to prevent duplicate delivery
+  lockedUntil      DateTime?
 
   @@index([deliveredAt, createdAt])
   @@index([entityId, entityType])
   @@index([nextRetryAt])
   @@index([deadLettered])
+  @@index([lockedUntil])
   @@map("outbox_events")
 }
 
@@ -1562,4 +1579,10 @@ enum RateLimitType {
   REQUESTS_PER_MINUTE
   REQUESTS_PER_HOUR
   REQUESTS_PER_DAY
+}
+
+enum SensitivePolicy {
+  USE_STORED
+  DECLINE
+  ASK_EACH_TIME
 }

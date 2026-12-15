@@ -9,6 +9,8 @@ import { thisApplicationOnly } from './browserEdits.js';
  * Doing it here rather than at resolve time means a run that dies halfway
  * never poisons the bank with values that were never actually accepted.
  */
+const PERSONAL_KEYS = new Set(['gender', 'race', 'disability', 'veteran', 'caste', 'work_authorization', 'sponsorship']);
+
 export async function persistLearnedAnswers(
   applicationId: string,
   profileId: string,
@@ -23,6 +25,7 @@ export async function persistLearnedAnswers(
     if (!answer.remember) continue;
     if (thisApplicationOnly.has(answer)) continue;
     if (answer.source === 'GENERATED' || answer.source === 'SKIPPED') continue;
+    if (PERSONAL_KEYS.has(answer.canonicalKey ?? '') && answer.source !== 'USER') continue;
     const field = byId.get(fieldId);
     if (!field || answer.value === null) continue;
     const canonical = answer.canonicalKey ? getCanonical(answer.canonicalKey) : undefined;

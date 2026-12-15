@@ -21,6 +21,7 @@ import { handleValidationError } from './submissionValidator.js';
 import { captureFilledForm, captureAfterSubmit } from './submissionArtifacts.js';
 import { setAside, markSubmitted, markNeedsHuman, getJobIdForApplication } from './applicationStatus.js';
 import { markLeadApplied } from './leadSync.js';
+import { assertWorker } from '../automation/workerLease.js';
 
 /**
  * The last few feet, which are the ones that matter.
@@ -62,21 +63,32 @@ export async function finishApplication(args: {
   // the things only a person can do: a captcha, a field that would not fill,
   // or a final step nobody has mapped that the walk found no button for.
   // Those are set aside so the queue moves on instead of waiting.
+  //
+  // For speed: only stop for critical issues (CAPTCHA, login wall, required fields).
+  // Submit with blank optional fields instead of parking for review.
   const autopilot = !app.requiresReview;
   const unmappedEnd = (adapter.id === 'generic' || !!adapter.alwaysReview) && !(autopilot && submitControl);
-  const needsHands = !!challenge || plan.some((p) => p.error) || unmappedEnd;
+  // Only treat as needing human intervention if: CAPTCHA, unmapped end (no submit button),
+  // or REQUIRED fields that failed to fill. Optional field errors are ignored in autopilot.
+  const hasRequiredErrors = plan.some((p) => p.error && p.required);
+  const needsHands = !!challenge || unmappedEnd || hasRequiredErrors;
 
   if (autopilot && needsHands) {
     const reason = challenge
       ? `${challenge.detail} The form is filled and open in the browser.`
       : unmappedEnd
         ? 'Could not find the final submit button on this site. The form is filled and open in the browser.'
-        : 'Some fields would not fill. The form is open in the browser.';
+        : 'Required fields would not fill. The form is open in the browser.';
     await setAside(applicationId, reason);
     return;
   }
   if (autopilot && challenge) {
     await bus.emitEvent(applicationId, 'LOG', `${challenge.detail} Submitting anyway; if it challenges, this is set aside for you.`);
+  }
+  // Log optional field errors but don't stop submission in autopilot mode
+  if (autopilot && plan.some((p) => p.error && !p.required)) {
+    const optionalErrors = plan.filter((p) => p.error && !p.required).map((p) => p.label || p.fieldId);
+    await bus.emitEvent(applicationId, 'LOG', `Optional fields not filled: ${optionalErrors.join(', ')}. Submitting anyway.`);
   }
 
   if (!autopilot) {
@@ -153,6 +165,9 @@ export async function finishApplication(args: {
   }
   await edits.capture();
   const urlBefore = page.url();
+  // Check lease immediately before submit to prevent race where lease expires
+  // during a long pause (e.g., laptop sleep, GC pause) and another worker takes over.
+  await assertWorker();
   await pressSubmit();
   let outcome = await detectSubmissionOutcome(page, urlBefore);
 

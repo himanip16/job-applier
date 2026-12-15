@@ -66,3 +66,18 @@ export async function whileWaitingOnHuman<T>(applicationId: string, wait: Promis
 export function runningIds(): string[] {
   return [...holding];
 }
+
+/**
+ * Wait until all slots are free (no applications are actively running).
+ * Used during graceful shutdown to ensure in-flight submissions complete.
+ */
+export async function waitForIdle(timeoutMs: number): Promise<void> {
+  if (holding.size === 0) return;
+  const startTime = Date.now();
+  while (holding.size > 0) {
+    if (Date.now() - startTime > timeoutMs) {
+      throw new Error(`Timeout waiting for idle after ${timeoutMs}ms; ${holding.size} applications still running`);
+    }
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+}

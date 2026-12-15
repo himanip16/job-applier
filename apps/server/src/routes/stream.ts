@@ -55,7 +55,12 @@ export function registerStreamRoutes(app: FastifyInstance, requireProfile: Requi
 
     req.raw.on('close', () => {
       clearInterval(heartbeat);
-      bus.off(channel, send);
+      try {
+        bus.off(channel, send);
+      } catch (err) {
+        // Log but don't throw - connection is already closing
+        console.error('[SSE] Error removing event listener:', err);
+      }
     });
   });
 }

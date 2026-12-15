@@ -1,0 +1,259 @@
+/* Uses your existing variables; the values after the commas are fallbacks. */
+/* Note: Outer .contentSection provides background, radius, and shadow */
+.section {
+  padding: 0;
+}
+
+.header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.description {
+  margin: 4px 0 0;
+  max-width: 28rem;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--muted, #6b6a5e);
+}
+
+/* Buttons */
+.secondaryButton {
+  display: inline-flex;
+  align-items: center;
+  height: 40px;
+  padding: 0 16px;
+  border: 1px solid var(--border, #d8d2c4);
+  border-radius: 8px;
+  background: transparent;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  color: inherit;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.secondaryButton:hover {
+  background: rgba(0, 0, 0, 0.03);
+}
+.secondaryButton:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.undoToast {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 16px;
+  margin-top: 16px;
+  border-radius: 8px;
+  background: var(--accent-soft, rgba(47, 107, 79, 0.1));
+  color: var(--accent, #2f6b4f);
+  font-size: 14px;
+  animation: slideIn 0.2s ease-out;
+}
+
+.undoButton {
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--accent, #2f6b4f);
+  cursor: pointer;
+  text-decoration: underline;
+}
+.undoButton:hover {
+  color: var(--accent-dark, #1a4a33);
+}
+
+@keyframes slideIn {
+  from {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.removeButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font: inherit;
+  font-size: 14px;
+  color: var(--muted, #6b6a5e);
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+.removeButton:hover {
+  background: rgba(179, 54, 43, 0.1);
+  color: #b3362b;
+}
+
+.addButton {
+  width: 100%;
+  margin-top: 8px;
+  padding: 14px;
+  border: 1px dashed var(--border, #c9c3b2);
+  border-radius: 12px;
+  background: transparent;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--accent, #2f6b4f);
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+.addButton:hover {
+  border-color: var(--accent, #2f6b4f);
+  background: rgba(47, 107, 79, 0.05);
+}
+
+.secondaryButton:focus-visible,
+.removeButton:focus-visible,
+.addButton:focus-visible {
+  outline: 3px solid rgba(47, 107, 79, 0.3);
+  outline-offset: 2px;
+}
+
+/* Schools: divider between entries instead of a card inside the card */
+.schools {
+  margin-top: 24px;
+}
+
+.school {
+  padding: 24px 0;
+  border-top: 1px solid rgba(0, 0, 0, 0.07);
+}
+.school:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.schoolHeader {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 20px;
+}
+
+.schoolName {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.schoolMeta {
+  margin: 2px 0 0;
+  font-size: 14px;
+  color: var(--muted, #6b6a5e);
+}
+
+/* 12-column grid: every row lines up */
+.grid {
+  display: grid;
+  grid-template-columns: repeat(12, 1fr);
+  gap: 20px 16px;
+  align-items: start;
+}
+
+.field {
+  display: block;
+  grid-column: span 12;
+}
+
+.labelRow {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.optional {
+  font-weight: 400;
+  color: var(--muted, #9a9788);
+}
+
+.hint {
+  display: block;
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--muted, #7a7869);
+}
+
+.input,
+.textarea {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--border, #d8d2c4);
+  border-radius: 8px;
+  background: #fff;
+  padding: 0 14px;
+  font: inherit;
+  font-size: 15px;
+  color: inherit;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.input {
+  height: 44px;
+}
+.textarea {
+  min-height: 84px;
+  padding: 10px 14px;
+  line-height: 1.5;
+  resize: vertical;
+}
+.input::placeholder,
+.textarea::placeholder {
+  color: #9a9788;
+}
+.input:hover,
+.textarea:hover {
+  border-color: #b9b3a2;
+}
+.input:focus,
+.textarea:focus {
+  outline: none;
+  border-color: var(--accent, #2f6b4f);
+  box-shadow: 0 0 0 4px rgba(47, 107, 79, 0.15);
+}
+
+/* Column spans: half and third widths on wider screens */
+@media (min-width: 768px) {
+  .half {
+    grid-column: span 6;
+  }
+  .quarter {
+    grid-column: span 3;
+  }
+}
+/* Start and end year stay side by side on phones */
+@media (max-width: 767px) {
+  .quarter {
+    grid-column: span 6;
+  }
+}
+.full {
+  grid-column: span 12;
+}

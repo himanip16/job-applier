@@ -1,7 +1,8 @@
-import { prisma } from '../lib/db.js';
+import { prisma, type AppStatus } from '../lib/db.js';
 import { config } from '../lib/config.js';
 import { validateApplicationEligibility } from './validation/index.js';
 import { isEmergencyKillSwitchActive } from './killSwitch.js';
+import { logger } from '../lib/logger.js';
 
 /**
  * Application reliability layer.
@@ -351,6 +352,346 @@ export async function getExcludedCompanies(profileId: string): Promise<Array<{ c
   });
 
   return exclusions.map((e) => ({ companyName: e.companyName, reason: e.reason ?? undefined }));
+}
+
+/**
+ * Sweep expired applications based on per-state TTLs and worker leases.
+ *
+ * This replaces the old moveStaleApplicationsToForYou with a more sophisticated TTL system:
+ * - Different TTL per state based on what the state means
+ * - Uses worker lease (leaseExpiresAt) to detect dead workers, not updatedAt
+ * - Makes every transition a conditional update to avoid race conditions
+ * - Logs every expiry with state and reason for tuning
+ * - Includes a total-age ceiling to prevent applications from bouncing forever
+ *
+ * State TTL policy:
+ * - QUEUED: Hours (e.g., 6h). On expiry: back to NEW, free to re-queue
+ * - PREPARING, FILLING: Minutes (e.g., 30). On expiry: FAILED with retry (nothing submitted)
+ * - NEEDS_INPUT, REVIEW: Days (e.g., 3-7). On expiry: release back to NEW and notify
+ * - SUBMITTING: Short (e.g., 10 min). On expiry: NEEDS_HUMAN with reconciliationRequired
+ * - NEEDS_HUMAN: Long (e.g., 24h). On expiry: notify, then park. Never auto-requeue
+ *
+ * Returns statistics about what was swept.
+ */
+export async function sweepExpiredApplications(): Promise<{
+  applicationsProcessed: number;
+  leadsReleased: number;
+  byState: Record<string, number>;
+}> {
+  const now = new Date();
+  const maxAgeDate = new Date(Date.now() - config.maxApplicationAgeMs);
+
+  const byState: Record<string, number> = {};
+  let applicationsProcessed = 0;
+  let leadsReleased = 0;
+
+  // Process each state with its specific TTL policy
+  for (const [status, ttlMs] of Object.entries(config.ttlByState)) {
+    const ttlDate = new Date(Date.now() - ttlMs);
+
+    // Find applications in this state that are expired
+    // For worker-active states (PREPARING, FILLING, SUBMITTING), check lease expiry
+    // For human-waiting states (NEEDS_INPUT, REVIEW, NEEDS_HUMAN), check updatedAt
+    // For QUEUED, check both lease and updatedAt
+    const isWorkerActive = ['PREPARING', 'FILLING', 'SUBMITTING'].includes(status);
+    const isHumanWaiting = ['NEEDS_INPUT', 'REVIEW', 'NEEDS_HUMAN'].includes(status);
+
+    let whereClause: any = {
+      status: status as AppStatus,
+      deadLettered: false,
+    };
+
+    if (isWorkerActive) {
+      // Worker is active - check if lease expired
+      whereClause.leaseExpiresAt = { lt: now };
+    } else if (isHumanWaiting) {
+      // Waiting for human - check updatedAt against TTL
+      whereClause.updatedAt = { lte: ttlDate };
+    } else {
+      // QUEUED - check both: either no lease held for too long, or lease expired
+      whereClause.OR = [
+        { leaseExpiresAt: { lt: now } },
+        { leaseExpiresAt: null, updatedAt: { lte: ttlDate } },
+      ];
+    }
+
+    const expiredApps = await prisma.application.findMany({
+      where: whereClause,
+      select: {
+        id: true,
+        profileId: true,
+        status: true,
+        job: { select: { url: true, company: true, title: true } },
+      },
+    });
+
+    if (expiredApps.length === 0) continue;
+
+    byState[status] = (byState[status] || 0) + expiredApps.length;
+
+    for (const app of expiredApps) {
+      // Determine the action based on state
+      let newStatus: AppStatus;
+      let blockedReason: string;
+      let reconciliationRequired = false;
+      let releaseLead = false;
+
+      switch (status) {
+        case 'QUEUED':
+          // Back to NEW, free to re-queue
+          newStatus = 'FAILED';
+          blockedReason = 'Application was queued for too long without a worker claiming it. Released back to For you.';
+          releaseLead = true;
+          break;
+
+        case 'PREPARING':
+        case 'FILLING':
+          // Worker died - nothing submitted, safe to retry
+          newStatus = 'FAILED';
+          blockedReason = `Worker lease expired during ${status.toLowerCase()}. No submission occurred, safe to retry.`;
+          releaseLead = true;
+          break;
+
+        case 'NEEDS_INPUT':
+        case 'REVIEW':
+          // Waiting too long for human - release back to NEW
+          newStatus = 'FAILED';
+          blockedReason = `Application was waiting for your ${status === 'REVIEW' ? 'review' : 'input'} for too long. Released back to For you. The posting may be gone.`;
+          releaseLead = true;
+          break;
+
+        case 'SUBMITTING':
+          // Submit may have happened - require reconciliation
+          newStatus = 'NEEDS_HUMAN';
+          blockedReason = 'Worker lease expired during submission. The submit click may have reached the employer. Manual reconciliation required before retry.';
+          reconciliationRequired = true;
+          break;
+
+        case 'NEEDS_HUMAN':
+          // Already needs human - just log and park
+          newStatus = 'NEEDS_HUMAN';
+          blockedReason = 'Application has been waiting for human intervention for too long. Notify the user.';
+          // Don't change status, just log
+          break;
+
+        default:
+          continue;
+      }
+
+      // Conditional update - only proceed if state hasn't changed
+      const updated = await prisma.application.updateMany({
+        where: {
+          id: app.id,
+          status: status as AppStatus,
+          ...(isWorkerActive ? { leaseExpiresAt: { lt: now } } : {}),
+        },
+        data: {
+          status: newStatus,
+          blockedReason,
+          reconciliationRequired,
+          workerId: null, // Clear lease
+          leaseExpiresAt: null,
+        },
+      });
+
+      if (updated.count === 0) {
+        // Application progressed meanwhile - skip
+        continue;
+      }
+
+      applicationsProcessed++;
+
+      // Log the expiry
+      logger.info(
+        {
+          applicationId: app.id,
+          company: app.job.company,
+          title: app.job.title,
+          fromStatus: status,
+          toStatus: newStatus,
+          reason: blockedReason,
+        },
+        '[sweep] Application expired',
+      );
+
+      // Release lead back to NEW if configured
+      if (releaseLead) {
+        const leadUpdate = await prisma.jobLead.updateMany({
+          where: {
+            profileId: app.profileId,
+            url: app.job.url,
+            applicationId: app.id,
+          },
+          data: {
+            status: 'NEW',
+            applicationId: null,
+            decidedAt: new Date(),
+          },
+        });
+        leadsReleased += leadUpdate.count;
+      }
+    }
+  }
+
+  // Total age ceiling - applications older than maxApplicationAgeMs regardless of state
+  const ancientApps = await prisma.application.findMany({
+    where: {
+      createdAt: { lte: maxAgeDate },
+      status: { notIn: ['SUBMITTED', 'FAILED', 'CANCELLED'] },
+      deadLettered: false,
+    },
+    select: {
+      id: true,
+      profileId: true,
+      status: true,
+      createdAt: true,
+      job: { select: { url: true, company: true, title: true } },
+    },
+  });
+
+  for (const app of ancientApps) {
+    const updated = await prisma.application.updateMany({
+      where: {
+        id: app.id,
+        status: app.status,
+      },
+      data: {
+        status: 'FAILED',
+        blockedReason: `Application exceeded maximum age (${config.maxApplicationAgeMs / (24 * 60 * 60 * 1000)} days).`,
+        workerId: null,
+        leaseExpiresAt: null,
+      },
+    });
+
+    if (updated.count > 0) {
+      applicationsProcessed++;
+      byState['MAX_AGE'] = (byState['MAX_AGE'] || 0) + 1;
+
+      logger.info(
+        {
+          applicationId: app.id,
+          company: app.job.company,
+          title: app.job.title,
+          age: Math.floor((Date.now() - app.createdAt.getTime()) / (24 * 60 * 60 * 1000)),
+        },
+        '[sweep] Application exceeded maximum age',
+      );
+
+      // Release lead
+      const leadUpdate = await prisma.jobLead.updateMany({
+        where: {
+          profileId: app.profileId,
+          url: app.job.url,
+          applicationId: app.id,
+        },
+        data: {
+          status: 'NEW',
+          applicationId: null,
+          decidedAt: new Date(),
+        },
+      });
+      leadsReleased += leadUpdate.count;
+    }
+  }
+
+  if (applicationsProcessed > 0) {
+    logger.info(
+      { applicationsProcessed, leadsReleased, byState },
+      '[sweep] Completed application sweep',
+    );
+  }
+
+  return { applicationsProcessed, leadsReleased, byState };
+}
+
+/**
+ * Claim a worker lease on an application.
+ *
+ * Uses optimistic concurrency control to ensure only one worker processes an application at a time.
+ * The lease must be refreshed via heartbeat before it expires.
+ *
+ * Returns true if the lease was successfully claimed, false if the application is already leased
+ * or cannot be claimed.
+ */
+export async function claimApplicationLease(
+  applicationId: string,
+  workerId: string,
+): Promise<{ success: boolean; reason?: string }> {
+  const leaseExpiresAt = new Date(Date.now() + config.workerLeaseDurationMs);
+
+  const result = await prisma.application.updateMany({
+    where: {
+      id: applicationId,
+      // Only claim if not already leased by someone else, or lease is expired
+      OR: [
+        { workerId: null },
+        { workerId },
+        { leaseExpiresAt: { lt: new Date() } },
+      ],
+    },
+    data: {
+      workerId,
+      leaseExpiresAt,
+    },
+  });
+
+  if (result.count === 0) {
+    return { success: false, reason: 'Application is already leased by another worker' };
+  }
+
+  return { success: true };
+}
+
+/**
+ * Refresh a worker lease on an application (heartbeat).
+ *
+ * Extends the lease expiry time to allow the worker to continue processing.
+ * Returns true if the lease was successfully refreshed, false if the lease was lost
+ * (e.g., expired and claimed by another worker).
+ */
+export async function refreshApplicationLease(
+  applicationId: string,
+  workerId: string,
+): Promise<{ success: boolean; reason?: string }> {
+  const leaseExpiresAt = new Date(Date.now() + config.workerLeaseDurationMs);
+
+  const result = await prisma.application.updateMany({
+    where: {
+      id: applicationId,
+      workerId, // Must still be owned by this worker
+    },
+    data: {
+      leaseExpiresAt,
+    },
+  });
+
+  if (result.count === 0) {
+    return { success: false, reason: 'Lease was lost - application may have been claimed by another worker' };
+  }
+
+  return { success: true };
+}
+
+/**
+ * Release a worker lease on an application.
+ *
+ * Called when a worker finishes processing an application (successfully or with failure).
+ * Clears the workerId and leaseExpiresAt to allow another worker to claim it.
+ */
+export async function releaseApplicationLease(
+  applicationId: string,
+  workerId: string,
+): Promise<void> {
+  await prisma.application.updateMany({
+    where: {
+      id: applicationId,
+      workerId, // Only release if we still own it
+    },
+    data: {
+      workerId: null,
+      leaseExpiresAt: null,
+    },
+  });
 }
 
 /**

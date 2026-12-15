@@ -38,11 +38,15 @@ export async function pumpQueue(): Promise<void> {
   pumping = true;
   try {
     await assertWorker();
+    if (await isEmergencyKillSwitchActive()) return;
     const candidates = await prisma.application.findMany({
       where: { status: 'QUEUED', executionRequested: true, executionOwner: null,
         reconciliationRequired: false, submittedAt: null, deadLettered: false,
         OR: [{ nextRetryAt: null }, { nextRetryAt: { lte: new Date() } }],
-      }, orderBy: [{ prioritized: 'desc' }, { updatedAt: 'asc' }], take: 100,
+      },
+      include: { job: true },
+      orderBy: [{ prioritized: 'desc' }, { job: { discoveredAt: 'desc' } }, { updatedAt: 'asc' }],
+      take: 100,
     });
     for (const app of candidates) {
       if (active.has(app.id)) continue;
@@ -65,10 +69,22 @@ export async function pumpQueue(): Promise<void> {
 }
 
 async function execute(app: { id: string; profileId: string; tailorRequested: boolean }) {
+  const timeoutController = new AbortController();
+  const timeoutId = setTimeout(() => timeoutController.abort(), 5 * 60_000);
   try {
     if (app.tailorRequested) await tailorForApplication(app.id);
     await assertWorker();
-    await runApplication(app.id);
+    if (await isEmergencyKillSwitchActive()) return;
+    // Wrap runApplication in a 5-minute timeout to prevent stuck browsers from holding slots forever
+    await Promise.race([
+      runApplication(app.id, timeoutController.signal),
+      new Promise<never>((_, reject) => {
+        timeoutId.unref();
+        timeoutController.signal.addEventListener('abort', () => {
+          reject(new Error('Timed out after 5 minutes'));
+        });
+      }),
+    ]);
     // The runner records expected failures and may resolve normally.
     const result = await prisma.application.findUnique({ where: { id: app.id } });
     if (result?.status === 'FAILED' && !result.reconciliationRequired && retryableFailure(result.blockedReason ?? '')) {

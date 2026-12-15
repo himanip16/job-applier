@@ -6,6 +6,7 @@ import { startScheduler } from '../lib/scheduler.js';
 import { rescoreLexical } from '../discovery/rescoring/lexicalRescoring.js';
 import { reconcileLeads } from '../engine/leadSync.js';
 import { startApplicationWorker } from '../automation/workerRuntime.js';
+import { initNotificationService } from '../engine/notificationService.js';
 
 /**
  * Load persistent state before accepting requests. In particular, saved keys
@@ -21,6 +22,8 @@ export async function prepareRuntime() {
   const moved = Object.entries(await reconcileLeads().catch(() => ({})));
   if (moved.length) logger.info({ moved: Object.fromEntries(moved) }, 'Re-sorted job cards after run status changes');
 
+  // Initialize notification service for stuck applications
+  initNotificationService();
 }
 
 /** Start background work only after the process is listening. */

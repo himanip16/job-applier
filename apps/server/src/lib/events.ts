@@ -33,4 +33,25 @@ class RunBus extends EventEmitter {
 }
 
 export const bus = new RunBus();
-bus.setMaxListeners(0);
+// Set a high but finite limit to detect actual leaks while allowing many SSE connections
+// Each SSE connection adds 1 listener per application being streamed
+bus.setMaxListeners(1000);
+
+/**
+ * Clean up old application events.
+ *
+ * Removes events that were created more than the specified days ago to
+ * prevent the application_events table from growing indefinitely.
+ */
+export async function cleanupOldEvents(daysToKeep: number = 14): Promise<number> {
+  const cutoffDate = new Date();
+  cutoffDate.setDate(cutoffDate.getDate() - daysToKeep);
+
+  const result = await prisma.applicationEvent.deleteMany({
+    where: {
+      createdAt: { lte: cutoffDate },
+    },
+  });
+
+  return result.count;
+}

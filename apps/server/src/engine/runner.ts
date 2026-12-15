@@ -46,13 +46,18 @@ export { SubmissionBudgetError } from './submissionBudget.js';
  * stays open on the half-filled form, which is what makes the
  * popup-and-remember flow work at all.
  */
-export async function runApplication(applicationId: string): Promise<void> {
+export async function runApplication(applicationId: string, abortSignal?: AbortSignal): Promise<void> {
   const app = await prisma.application.findUniqueOrThrow({
     where: { id: applicationId },
     include: { job: true, profile: { include: { facts: true, resumes: true } } },
   });
 
   if (app.status !== 'QUEUED' || app.reconciliationRequired || app.submittedAt) return;
+
+  // Check if aborted before starting
+  if (abortSignal?.aborted) {
+    throw new Error('Application run aborted due to timeout');
+  }
 
   // Re-check kill switch at submit time to catch mid-queue activations
   if (await isEmergencyKillSwitchActive()) {
@@ -78,6 +83,13 @@ export async function runApplication(applicationId: string): Promise<void> {
   let page: Page | null = null;
   let closePage = false;
   let edits: BrowserEdits | null = null;
+
+  // Set up abort handler to close page on timeout
+  const abortHandler = () => {
+    closePage = true;
+    void page?.close().catch(() => {});
+  };
+  abortSignal?.addEventListener('abort', abortHandler);
 
   // Claim before the error handler: losing a concurrent claim is not a run failure.
   const claimed = await prisma.application.updateMany({

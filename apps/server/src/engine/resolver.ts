@@ -14,6 +14,84 @@ import { inferAnswers, type Inference } from '../llm/inferAnswer.js';
 import { generateEssayAnswer } from '../llm/coverLetter.js';
 import { answerFromHistory, answerFromSavedHistory, degreeLevel } from './repeatableSections.js';
 import { convertSalaries } from './salaryCurrency.js';
+import { tryAutoAnswer, type AutoAnswer } from './autoAnswerRules.js';
+import { extractWorkRights, workRights, extractJobCountry, authResultToBoolean } from './workRights.js';
+
+/**
+ * Synonym table for Indian social category options.
+ *
+ * Different forms use different labels for the same category. This maps
+ * variants to a canonical value for matching against stored facts.
+ */
+const CATEGORY_SYNONYMS: Record<string, string[]> = {
+  General: ['General', 'General/Unreserved', 'Open', 'UR', 'Unreserved', 'General Category'],
+  OBC: ['OBC', 'OBC-NCL', 'Other Backward Class', 'Other Backward Classes', 'OBC (NCL)'],
+  SC: ['SC', 'Scheduled Caste', 'Scheduled Castes'],
+  ST: ['ST', 'Scheduled Tribe', 'Scheduled Tribes'],
+  EWS: ['EWS', 'Economically Weaker Section', 'Economically Weaker Sections'],
+};
+
+/**
+ * Normalize a category value to its canonical form.
+ */
+function normalizeCategory(value: string): string {
+  const normalized = value.trim();
+  for (const [canonical, synonyms] of Object.entries(CATEGORY_SYNONYMS)) {
+    if (synonyms.some((s) => s.toLowerCase() === normalized.toLowerCase())) {
+      return canonical;
+    }
+  }
+  return normalized;
+}
+
+/**
+ * Detect date format from field placeholder or widget.
+ * Returns 'DD/MM/YYYY', 'MM/DD/YYYY', 'YYYY-MM-DD', or null if unclear.
+ */
+function detectDateFormat(field: FormField): 'DD/MM/YYYY' | 'MM/DD/YYYY' | 'YYYY-MM-DD' | null {
+  const placeholder = (field.placeholder ?? '').toLowerCase();
+  const helpText = (field.helpText ?? '').toLowerCase();
+
+  // Check placeholder patterns
+  if (/dd[/\-\.]mm[/\-\.]yyyy|dd[/\-\.]mm[/\-\.]yy/i.test(placeholder) ||
+      /dd[/\-\.]mm[/\-\.]yyyy|dd[/\-\.]mm[/\-\.]yy/i.test(helpText)) {
+    return 'DD/MM/YYYY';
+  }
+  if (/mm[/\-\.]dd[/\-\.]yyyy|mm[/\-\.]dd[/\-\.]yy/i.test(placeholder) ||
+      /mm[/\-\.]dd[/\-\.]yyyy|mm[/\-\.]dd[/\-\.]yy/i.test(helpText)) {
+    return 'MM/DD/YYYY';
+  }
+  if (/yyyy[/\-\.]mm[/\-\.]dd|yy[/\-\.]mm[/\-\.]dd/i.test(placeholder) ||
+      /yyyy[/\-\.]mm[/\-\.]dd|yy[/\-\.]mm[/\-\.]dd/i.test(helpText)) {
+    return 'YYYY-MM-DD';
+  }
+
+  // Default to ISO for date pickers
+  if (field.widget === 'date-picker' || field.kind === 'DATE') {
+    return 'YYYY-MM-DD';
+  }
+
+  return null;
+}
+
+/**
+ * Format an ISO date string (YYYY-MM-DD) to the target format.
+ */
+function formatDate(isoDate: string, format: 'DD/MM/YYYY' | 'MM/DD/YYYY' | 'YYYY-MM-DD'): string {
+  const match = isoDate.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return isoDate; // Return as-is if not ISO format
+
+  const [, year, month, day] = match;
+  switch (format) {
+    case 'DD/MM/YYYY':
+      return `${day}/${month}/${year}`;
+    case 'MM/DD/YYYY':
+      return `${month}/${day}/${year}`;
+    case 'YYYY-MM-DD':
+    default:
+      return isoDate;
+  }
+}
 
 export type Resolution =
   | { kind: 'answer'; answer: ResolvedAnswer }
@@ -133,6 +211,24 @@ async function resolveWithoutModel(field: FormField, ctx: ResolveContext): Promi
   const fromSession = ctx.sessionAnswers.get(field.id);
   if (fromSession) return { kind: 'answer', answer: fromSession };
 
+  // 0a. Auto-answer common low-risk questions (referral, source, age confirmation, etc.)
+  const autoAnswer = tryAutoAnswer(field);
+  if (autoAnswer) {
+    return {
+      kind: 'answer',
+      answer: {
+        fieldId: field.id,
+        value: autoAnswer.value,
+        displayValue: autoAnswer.displayValue,
+        source: 'RULE',
+        confidence: 0.95,
+        rationale: autoAnswer.rationale,
+        remember: false,
+        canonicalKey: field.canonicalKey,
+      },
+    };
+  }
+
   // 0b. A row of an Employment / Education section, from the matching
   //     employment.N / education.N fact the candidate saved.
   const historical = fromHistory(field, ctx);
@@ -148,7 +244,7 @@ async function resolveWithoutModel(field: FormField, ctx: ResolveContext): Promi
   // 1. Structured profile data. No ambiguity, no cost.
   const direct = fromProfile(key, ctx.profile);
   if (direct !== null) {
-    const shaped = shapeForField(direct, field);
+    const shaped = shapeForField(direct, field, key);
     if (shaped) {
       return {
         kind: 'answer',
@@ -173,7 +269,7 @@ async function resolveWithoutModel(field: FormField, ctx: ResolveContext): Promi
   if (canonical?.sensitive || field.sensitive) {
     const stated = ctx.profile.facts.find((f) => f.key === key);
     if (stated) {
-      const shaped = shapeForField(stated.value, field);
+      const shaped = shapeForField(stated.value, field, key);
       if (shaped) {
         return {
           kind: 'answer',
@@ -237,7 +333,7 @@ async function resolveWithoutModel(field: FormField, ctx: ResolveContext): Promi
   if (key) {
     const fact = ctx.profile.facts.find((f) => f.key === key);
     if (fact) {
-      const shaped = shapeForField(fact.value, field);
+      const shaped = shapeForField(fact.value, field, key);
       if (shaped) {
         return {
           kind: 'answer',
@@ -258,7 +354,7 @@ async function resolveWithoutModel(field: FormField, ctx: ResolveContext): Promi
 
   // 3a. The expected CTC saved on the profile page, when no fact says otherwise.
   if (key === 'compensation.expectation' && ctx.profile.expectedCTC?.trim()) {
-    const shaped = shapeForField(ctx.profile.expectedCTC, field);
+    const shaped = shapeForField(ctx.profile.expectedCTC, field, key);
     if (shaped) {
       return {
         kind: 'answer',
@@ -278,7 +374,7 @@ async function resolveWithoutModel(field: FormField, ctx: ResolveContext): Promi
 
   // 3a'. The current CTC saved on the profile page, likewise.
   if (key === 'compensation.current' && ctx.profile.currentCTC?.trim()) {
-    const shaped = shapeForField(ctx.profile.currentCTC, field);
+    const shaped = shapeForField(ctx.profile.currentCTC, field, key);
     if (shaped) {
       return {
         kind: 'answer',
@@ -312,6 +408,38 @@ async function resolveWithoutModel(field: FormField, ctx: ResolveContext): Promi
         canonicalKey: key,
       },
     };
+  }
+
+  // 3c. Rule-based work authorization. Deterministic lookup from recorded
+  //     citizenship, residence, and permits. Never touches the LLM.
+  if (key === 'work_auth.authorized' || key === 'work_auth.sponsorship_required') {
+    const rights = extractWorkRights(ctx.profile.facts);
+    if (rights) {
+      const jobCountry = extractJobCountry(ctx.jobLocation);
+      const result = workRights(rights, jobCountry);
+      const fieldToCheck = key === 'work_auth.authorized' ? 'authorized' : 'needsSponsorship';
+      const booleanValue = authResultToBoolean(result, fieldToCheck);
+
+      if (booleanValue !== null) {
+        const shaped = shapeForField(booleanValue, field, key);
+        if (shaped) {
+          return {
+            kind: 'answer',
+            answer: {
+              fieldId: field.id,
+              value: shaped.value,
+              displayValue: shaped.display,
+              source: 'RULE',
+              confidence: 1,
+              rationale: result.why,
+              remember: false,
+              canonicalKey: key,
+            },
+          };
+        }
+      }
+      // If the rule returned null (uncertain), fall through to the answer bank or model
+    }
   }
 
   // 4. Company-specific free text. Generated fresh every time, never recycled
@@ -387,7 +515,7 @@ async function resolveWithoutModel(field: FormField, ctx: ResolveContext): Promi
       Array.isArray(stored) && stored.every((v) => typeof v === 'string')
         ? (stored as string[])
         : remembered.answer.displayValue;
-    const shaped = shapeForField(usable, field);
+    const shaped = shapeForField(usable, field, key);
     if (shaped) {
       await noteAnswerUsed(remembered.answer.id);
       return {
@@ -516,10 +644,20 @@ function fromProfile(key: string | undefined, p: Profile): string | null {
 function shapeForField(
   raw: string | string[] | null,
   field: FormField,
+  canonicalKey?: string,
 ): { value: string | string[]; display: string } | null {
   if (raw === null) return null;
   const list = Array.isArray(raw) ? raw : [raw];
   if (!list.length || list.every((v) => !v?.trim())) return null;
+
+  // Special handling for DOB: format date based on field's expected format
+  if (canonicalKey === 'personal.dob' && list.length === 1) {
+    const dateFormat = detectDateFormat(field);
+    if (dateFormat) {
+      const formatted = formatDate(list[0]!, dateFormat);
+      return { value: formatted, display: formatted };
+    }
+  }
 
   const needsOption =
     field.kind === 'SELECT' ||
@@ -534,7 +672,9 @@ function shapeForField(
 
   const picked: string[] = [];
   for (const want of list) {
-    const m = matchOption(want, field.options, field.label);
+    // Normalize category values before matching
+    const normalizedValue = canonicalKey === 'demographic.category' ? normalizeCategory(want) : want;
+    const m = matchOption(normalizedValue, field.options, field.label);
     // 0.7 is the point below which the match is a guess rather than a mapping.
     if (!m || m.score < 0.7) return null;
     picked.push(m.option.label);
