@@ -3,7 +3,7 @@ import { normalizeLabel, type FormField, type ResolvedAnswer } from '@ja/shared'
 import type { AtsAdapter } from '../ats/types.js';
 import { assertOpen, PageClosedError } from '../browser/session.js';
 import {
-  fillField, verifyFilled, inspectControl, alreadyHolds, FillError, type ControlState,
+  fillField, verifyFilled, inspectControl, alreadyHolds, bestOption, FillError, type ControlState,
 } from '../browser/fill.js';
 import { bus } from '../lib/events.js';
 import { entry, type FieldPlanEntry } from './fieldPlan.js';
@@ -38,7 +38,7 @@ async function fillPlannedField(planned: FormField, context: FillStepContext): P
   const answer = answers.get(planned.id);
   if (!answer || answer.value === null || answer.displayValue === '') {
     plan.push(entry(planned, answer, false));
-    return false;
+    return planned.required;
   }
   const field = await currentControl(context, planned);
   if (!field) {
@@ -73,7 +73,7 @@ async function fillPlannedField(planned: FormField, context: FillStepContext): P
         `"${field.label}" did not hold the value we set (page shows: ${truncate(check.actual)}).`,
       );
     }
-    return false;
+    return field.required && !check.ok;
   }
 
   plan.push({ ...entry(field, answer, false), error: failure });
@@ -101,6 +101,9 @@ function listFallbacks(
 ): { values: string[]; why: string }[] {
   if (Array.isArray(wanted)) return [];
   const out: { values: string[]; why: string }[] = [];
+  // What the list is known to carry: the options harvested at extraction, or
+  // the ones the failed attempt actually saw.
+  const listed = [...new Set([...seen, ...(field.options ?? []).map((o) => o.label)])];
   if (/degree|qualification/i.test(field.label) && !/field of study|discipline|major/i.test(field.label)) {
     const level = degreeLevel(wanted);
     if (level) {
@@ -113,7 +116,11 @@ function listFallbacks(
       if (same.length === 1) out.push({ values: same, why: 'the only option at that degree level' });
     }
   }
-  if (/school|university|college|institution/i.test(field.label)) {
+  // Only where the list actually offers "Other": a yes/no question can carry
+  // "university" in its label ("Are you enrolled at a university?") and has
+  // no such escape hatch.
+  const hasOther = listed.some((o) => normalizeLabel(o) === 'other');
+  if (/school|university|college|institution/i.test(field.label) && (hasOther || !listed.length)) {
     out.push({ values: ['Other'], why: 'not in this form\'s school list, so "Other" was chosen' });
   }
   // How did you hear about us: the saved "Job Board / Job Portal" is not on
@@ -122,7 +129,7 @@ function listFallbacks(
   // known, so no site is picked for you: the same source as this list words
   // it, its one generic job-board option, or "Other".
   if (/hear about|how did you (find|learn)|referral source|^source$/i.test(field.label)) {
-    const pool = [...new Set([...seen, ...(field.options ?? []).map((o) => o.label)])];
+    const pool = listed;
     const w = normalizeLabel(wanted);
     if (w.length >= 4) {
       const named = pool.filter((o) => normalizeLabel(o).includes(w));
@@ -146,9 +153,17 @@ async function fillListFallback(
   wanted: string | string[],
   seen: string[] = [],
 ): Promise<boolean> {
+  // Each fallback still costs a full type-and-wait against the list, so only
+  // spend it on values the list is known to carry - judged by the same
+  // matching the dropdown fill uses. With no list information at all, try
+  // them anyway: the failure mode there is one slow attempt, not a wrong pick.
+  const pool = [...new Set([...seen, ...(field.options ?? []).map((o) => o.label)])].map((label) => ({ label }));
+  const locationish = /location|city|state|country|region|address/i.test(`${field.label} ${field.canonicalKey ?? ''}`);
+  const offered = (value: string) => pool.length === 0 || Boolean(bestOption(pool, value, locationish));
   for (const { values, why } of listFallbacks(field, wanted, seen)) {
     for (const value of values) {
-      const { check } = await fillWithRecovery(applicationId, page, adapter, field, value);
+      if (!offered(value)) continue;
+      const { check } = await fillWithRecovery(applicationId, page, adapter, field, value, { noRefind: true });
       if (!check?.ok) continue;
       const said = `"${truncate(String(wanted))}" is ${why} ("${value}").`;
       plan.push({ ...entry(field, answer, true), value, rationale: said, verified: check.actual });
@@ -200,6 +215,12 @@ async function currentControl(
     .catch(() => null);
   // Unknown identity is not evidence of a move; the fill path still recovers.
   if (stamped === '' || stamped === field.name) return field;
+  // A group's stamp sits on its first input, not the container its selector
+  // named, so "the first node carrying this name" is the wrong place to move
+  // it - that would point the field at one radio of the group.
+  if (field.widget === 'radio-group' || field.widget === 'checkbox-group' || field.widget === 'button-group') {
+    return field;
+  }
   const handle = /data-ja-field="([^"]+)"/.exec(field.selector)?.[1];
   if (!handle) return field;
   const restamped = await page
@@ -270,7 +291,7 @@ async function preserveHumanValue(
   const wanted = answer.value as string | string[];
   const now = await verifyFilled(page, field, wanted);
   const shown = now.actual.trim();
-  const blank = !shown || /^(select\b|not ticked$|verification failed|(expanded |collapsed )?0 items? selected)/i.test(shown);
+  const blank = !shown || /^(select\b|please select\b|choose\s*(…|\.{3})|not ticked$|verification failed|(expanded |collapsed )?0 items? selected)/i.test(shown);
   if (now.ok || !blank) {
     plan.push({
       ...entry(field, answer, true),
@@ -293,6 +314,7 @@ async function fillWithRecovery(
   adapter: AtsAdapter,
   field: FormField,
   wanted: string | string[],
+  opts: { noRefind?: boolean } = {},
 ): Promise<{ check: Awaited<ReturnType<typeof verifyFilled>> | null; failure: string; seen: string[] }> {
   const attempt = async (target: FormField) => {
     await fillField(page, target, wanted);
@@ -319,8 +341,10 @@ async function fillWithRecovery(
     // country picker rebuilds the number input beside it — and the
     // handle we stamped during extraction then points at a node that no
     // longer exists. Look the field up again by label before believing
-    // it cannot be filled.
-    const fresh = await refindField(page, adapter, field);
+    // it cannot be filled. Fallback values skip this: they are tried against
+    // a control we already located, and a re-read would re-open every
+    // dropdown on the form for nothing.
+    const fresh = opts.noRefind ? null : await refindField(page, adapter, field);
     if (fresh) {
       try {
         check = await attempt(fresh);

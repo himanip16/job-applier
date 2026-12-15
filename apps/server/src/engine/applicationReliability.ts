@@ -605,6 +605,13 @@ export async function sweepExpiredApplications(): Promise<{
 }
 
 /**
+ * States a worker may claim a lease on. Terminal states (SUBMITTED, FAILED,
+ * CANCELLED) and human-waiting states (NEEDS_INPUT, REVIEW, NEEDS_HUMAN) are
+ * excluded - they are not worker work.
+ */
+const CLAIMABLE_STATUSES: AppStatus[] = ['QUEUED', 'PREPARING', 'FILLING', 'SUBMITTING'];
+
+/**
  * Claim a worker lease on an application.
  *
  * Uses optimistic concurrency control to ensure only one worker processes an application at a time.
@@ -616,12 +623,15 @@ export async function sweepExpiredApplications(): Promise<{
 export async function claimApplicationLease(
   applicationId: string,
   workerId: string,
-): Promise<{ success: boolean; reason?: string }> {
+): Promise<{ success: boolean; reason?: string; code?: 'NOT_FOUND' | 'NOT_CLAIMABLE' | 'LEASED' }> {
   const leaseExpiresAt = new Date(Date.now() + config.workerLeaseDurationMs);
 
   const result = await prisma.application.updateMany({
     where: {
       id: applicationId,
+      // Only worker-active states can be claimed; terminal and human-waiting
+      // states must not be picked up by a worker.
+      status: { in: [...CLAIMABLE_STATUSES] },
       // Only claim if not already leased by someone else, or lease is expired
       OR: [
         { workerId: null },
@@ -636,7 +646,21 @@ export async function claimApplicationLease(
   });
 
   if (result.count === 0) {
-    return { success: false, reason: 'Application is already leased by another worker' };
+    const app = await prisma.application.findUnique({
+      where: { id: applicationId },
+      select: { status: true },
+    });
+    if (!app) {
+      return { success: false, reason: 'Application not found', code: 'NOT_FOUND' };
+    }
+    if (!CLAIMABLE_STATUSES.includes(app.status)) {
+      return {
+        success: false,
+        reason: `Cannot claim application in ${app.status} state`,
+        code: 'NOT_CLAIMABLE',
+      };
+    }
+    return { success: false, reason: 'Application is already leased by another worker', code: 'LEASED' };
   }
 
   return { success: true };
@@ -652,13 +676,14 @@ export async function claimApplicationLease(
 export async function refreshApplicationLease(
   applicationId: string,
   workerId: string,
-): Promise<{ success: boolean; reason?: string }> {
+): Promise<{ success: boolean; reason?: string; code?: 'LOST' }> {
   const leaseExpiresAt = new Date(Date.now() + config.workerLeaseDurationMs);
 
   const result = await prisma.application.updateMany({
     where: {
       id: applicationId,
       workerId, // Must still be owned by this worker
+      leaseExpiresAt: { gt: new Date() }, // An expired lease must be re-claimed, not refreshed
     },
     data: {
       leaseExpiresAt,
@@ -666,7 +691,7 @@ export async function refreshApplicationLease(
   });
 
   if (result.count === 0) {
-    return { success: false, reason: 'Lease was lost - application may have been claimed by another worker' };
+    return { success: false, reason: 'Lease was lost - application may have been claimed by another worker', code: 'LOST' };
   }
 
   return { success: true };

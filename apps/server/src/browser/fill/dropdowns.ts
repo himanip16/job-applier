@@ -78,40 +78,49 @@ export async function fillReactSelect(page: Page, field: FormField, value: strin
     )
     .catch(() => true);
 
-  for (const want of wants) {
-    await input.click({ timeout: FIELD_TIMEOUT_MS });
-    if (!typeable) {
-      if ((await input.getAttribute('aria-expanded')) !== 'true') await input.press('ArrowDown');
-      const option = await waitForOption(page, field, want);
-      if (!option) throw new FillError(`Could not find option "${want}" for ${field.label}`, field);
-      await option.click();
-      await page.waitForTimeout(120);
-      continue;
-    }
-    // Typing narrows a long list (country pickers run to 240 entries) and also
-    // opens the menu when a bare click did not.
-    await input.fill('').catch(() => {});
-    await input.type(want.slice(0, 40), { delay: 15 });
-
-    let option = await waitForOption(page, field, want);
-    // SuccessFactors' UI5 pick-lists may list nothing for typed words until
-    // their dropdown arrow is pressed.
-    if (!option && (await openUi5ValueHelp(input))) option = await waitForOption(page, field, want);
-    if (!option) {
-      // Some react-selects filter to nothing on a long string; retry on a
-      // shorter prefix before giving up.
+  const offered: string[] = [];
+  try {
+    for (const want of wants) {
+      await input.click({ timeout: FIELD_TIMEOUT_MS });
+      if (!typeable) {
+        if ((await input.getAttribute('aria-expanded')) !== 'true') await input.press('ArrowDown');
+        const option = await waitForOption(page, field, want, offered);
+        if (!option) {
+          throw new FillError(`Could not find option "${want}" for ${field.label}`, field, true, [...new Set(offered)]);
+        }
+        await option.click();
+        await page.waitForTimeout(120);
+        continue;
+      }
+      // Typing narrows a long list (country pickers run to 240 entries) and also
+      // opens the menu when a bare click did not.
       await input.fill('').catch(() => {});
-      await input.type(want.split(/[\s,(]/)[0] ?? want, { delay: 15 });
-      const retry = await waitForOption(page, field, want);
-      if (!retry) throw new FillError(`Could not find option "${want}" for ${field.label}`, field);
-      await retry.click();
-    } else {
-      await option.click();
+      await input.type(want.slice(0, 40), { delay: 15 });
+
+      let option = await waitForOption(page, field, want, offered);
+      // SuccessFactors' UI5 pick-lists may list nothing for typed words until
+      // their dropdown arrow is pressed.
+      if (!option && (await openUi5ValueHelp(input))) option = await waitForOption(page, field, want, offered);
+      if (!option) {
+        // Some react-selects filter to nothing on a long string; retry on a
+        // shorter prefix before giving up.
+        await input.fill('').catch(() => {});
+        await input.type(want.split(/[\s,(]/)[0] ?? want, { delay: 15 });
+        const retry = await waitForOption(page, field, want, offered);
+        if (!retry) {
+          throw new FillError(`Could not find option "${want}" for ${field.label}`, field, true, [...new Set(offered)]);
+        }
+        await retry.click();
+      } else {
+        await option.click();
+      }
+      await page.waitForTimeout(120);
     }
-    await page.waitForTimeout(120);
+  } finally {
+    // Close the menu so it cannot swallow the next click - on failure too,
+    // where the typed text would otherwise stay in the box.
+    await page.keyboard.press('Escape').catch(() => {});
   }
-  // Close the menu so it cannot swallow the next click.
-  await page.keyboard.press('Escape').catch(() => {});
 }
 
 /**

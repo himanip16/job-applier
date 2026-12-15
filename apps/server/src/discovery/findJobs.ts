@@ -52,6 +52,13 @@ export interface BoardOutcome {
   /** Rejection reason counts for this company. */
   rejections?: Record<string, number>;
   error?: string;
+  /**
+   * Why a board could not be read, when "failed" would be wrong:
+   * 'rate-limited' means the site asked us to slow down (retry next run),
+   * 'needs-page' means a careers-page crawl found nothing parseable and the
+   * company needs a real careers URL or a headless pass.
+   */
+  status?: 'rate-limited' | 'needs-page';
   warnings?: string[];
   via?: 'list' | 'search';
 }
@@ -144,6 +151,14 @@ export interface FindJobsOptions {
   force?: boolean;
   /** Search the web for additional company boards, using Firecrawl credits. */
   broaderSearch?: boolean;
+  /**
+   * Boards a previous attempt of this same run already finished. They are not
+   * read again; their catalog postings still go through intake, so resuming
+   * after a restart loses nothing.
+   */
+  completedBoards?: BoardOutcome[];
+  /** Called after each company finishes, with the live progress plus boards so far. */
+  onProgress?: (snapshot: SearchProgressSnapshot) => void;
   deps?: Partial<FindJobsDeps>;
 }
 
@@ -215,6 +230,11 @@ export interface SearchProgress {
 }
 
 const progressByProfile = new Map<string, SearchProgress>();
+
+/** SearchProgress plus the per-company outcomes, for persisting a run. */
+export interface SearchProgressSnapshot extends SearchProgress {
+  boards: BoardOutcome[];
+}
 
 /** Track active searches to prevent concurrent runs for the same profile. */
 const activeSearchesByProfile = new Set<string>();
@@ -390,6 +410,19 @@ async function runSearch(
 
   const readCompany = opts.deps?.fetchCompany ?? fetchCompany;
 
+  // Companies a previous attempt of this run already read. Their postings are
+  // still in the catalog, so they go straight to intake without a new fetch.
+  const doneKeys = new Set(
+    (opts.completedBoards ?? []).filter((b) => !b.error).map((b) => crawlKey(b.ats, b.slug)),
+  );
+
+  /** Live snapshot for whoever persists the run (findRun.ts). */
+  const snapshot = (): SearchProgressSnapshot => ({
+    ...progress,
+    reading: [...progress.reading],
+    boards: report.boards.map((b) => ({ ...b })),
+  });
+
   let next = 0;
   let nextFullRefreshStart = 0;
   let fullRefreshStartQueue: Promise<void> = Promise.resolve();
@@ -519,8 +552,14 @@ async function runSearch(
         const registered = await registerCompany({ ats: company.source, slug: company.handle }, company.company);
         const catalogCompany = { id: registered.id, name: company.company, source: company.source, handle: company.handle };
 
-        // Use host-throttled read with retry logic
-        const jobs = await readCompanyWithRetry(company, hints, catalogCompany);
+        let jobs: DiscoveredJob[];
+        if (doneKeys.has(crawlKey(company.source, company.handle))) {
+          // Finished by an earlier attempt of this run: reuse the catalog.
+          jobs = await readCatalog(catalogCompany);
+        } else {
+          // Use host-throttled read with retry logic
+          jobs = await readCompanyWithRetry(company, hints, catalogCompany);
+        }
 
         outcome.openings = jobs.length;
         const missingDescriptions = jobs.filter((j) => !j.descriptionText.trim()).length;
@@ -532,6 +571,11 @@ async function runSearch(
         if (company.source === 'careers-page' && jobs.length === 0) {
           const errorMsg = 'could not parse (JS-rendered page or missing careers section)';
           outcome.error = errorMsg;
+          outcome.status = 'needs-page';
+          await prisma.company.update({
+            where: { id: registered.id },
+            data: { lastCrawlNote: 'needs a page: careers site could not be parsed' },
+          }).catch(() => {});
           report.errors.push({ where: company.company, error: errorMsg });
           log(`  ${company.company} (${company.source}): ${errorMsg}`);
         } else {
@@ -539,12 +583,14 @@ async function runSearch(
         }
       } catch (err) {
         outcome.error = (err as Error).message;
+        if (/429|rate.?limit|too many requests/i.test(outcome.error)) outcome.status = 'rate-limited';
         report.errors.push({ where: company.company, error: outcome.error });
         log(`  ${company.company} (${company.source}): FAILED - ${outcome.error}`);
       } finally {
         progress.reading = progress.reading.filter((name) => name !== company.company);
         progress.companiesDone++;
         progress.newLeads = tally.saved;
+        opts.onProgress?.(snapshot());
       }
     }
   };

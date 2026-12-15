@@ -15,6 +15,7 @@ import {
   inspectControl,
   alreadyHolds,
 } from '../src/browser/fill.js';
+import { fillCheckboxGroup } from '../src/browser/fill/groups.js';
 import { detectBlockers, detectSubmissionOutcome } from '../src/browser/blockers.js';
 import { detectNextAction } from '../src/ats/nextAction.js';
 
@@ -372,6 +373,25 @@ describe('a phone country picker, as Greenhouse actually renders it', () => {
     // A word-boundary rule, so "us" cannot land on Belarus.
     expect(bestOption(options, 'us')?.value).not.toBe('BY');
     expect(bestOption(options, 'Atlantis')).toBeNull();
+  });
+});
+
+describe('checkbox groups', () => {
+  it('does not change the form when a wanted option is missing', async () => {
+    const page = await browser.newPage();
+    await page.setContent(`
+      <div id="skills">
+        <label><input type="checkbox" value="typescript"> TypeScript</label>
+        <label><input type="checkbox" value="go" checked> Go</label>
+      </div>`);
+    const field = {
+      id: 'skills', selector: '#skills', kind: 'CHECKBOX_GROUP' as const,
+      label: 'Skills', required: false, widget: 'checkbox-group' as const, sensitive: false,
+    };
+    await expect(fillCheckboxGroup(page, field, ['TypeScript', 'Rust'])).rejects.toThrow('Missing options');
+    expect(await page.locator('#skills input[value="go"]').isChecked()).toBe(true);
+    expect(await page.locator('#skills input[value="typescript"]').isChecked()).toBe(false);
+    await page.close();
   });
 });
 

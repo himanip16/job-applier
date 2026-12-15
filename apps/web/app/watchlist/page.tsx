@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { api } from '../../lib/api';
 import { Icon } from '../../components/Icon';
+import { ErrorNotice } from '../../components/ErrorNotice';
 import type { Company } from '../discover/types';
 import s from './watchlist.module.css';
 
@@ -202,7 +203,12 @@ function AddCompanyModal({ isOpen, onClose, onAdd, sources }: AddCompanyModalPro
 export default function WatchlistPage() {
   const [companies, setCompanies] = useState<Company[]>([]);
   const [sources, setSources] = useState<{ id: string; handleHint: string }[]>([]);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{
+    title: string;
+    detail?: string;
+    raw: string;
+    retry?: () => void;
+  } | null>(null);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState('');
   const [discoverBusy, setDiscoverBusy] = useState(false);
@@ -236,11 +242,24 @@ export default function WatchlistPage() {
   }, []);
 
   const load = useCallback(async () => {
+    const fetchCompanies = () => api<{ companies: Company[] }>('/api/companies');
     try {
-      const c = await api<{ companies: Company[] }>('/api/companies');
+      const c = await fetchCompanies();
       setCompanies(c.companies);
-    } catch (e) {
-      setError((e as Error).message);
+    } catch {
+      // The dev server reloads on save; one retry covers that before we
+      // bother the user with an error.
+      try {
+        const c = await fetchCompanies();
+        setCompanies(c.companies);
+      } catch (e) {
+        setError({
+          title: "Couldn't load your watchlist",
+          detail: 'Showing your last list.',
+          raw: (e as Error).message,
+          retry: load,
+        });
+      }
     }
   }, []);
 
@@ -259,11 +278,22 @@ export default function WatchlistPage() {
       const response = await api<{ newVerified?: number; report?: { newVerified?: number; refreshed?: number; running?: boolean; errors?: string[] } }>('/api/discovery/employers', { method: 'POST' });
       const r = response.report;
       setResult(r?.running ? 'This job is already running.' : `${response.newVerified ?? r?.newVerified ?? 0} newly verified employer boards.`);
-      if (r?.errors?.length) setError(`${r.errors.length} sources could not be completed. ${r.errors[0]}`);
+      if (r?.errors?.length) {
+        setError({
+          title: `${r.errors.length} source${r.errors.length === 1 ? '' : 's'} could not be completed`,
+          detail: r.errors[0],
+          raw: r.errors.join('\n'),
+        });
+      }
       setLastDiscovered(new Date().toISOString());
       await load();
     } catch (e) {
-      setError((e as Error).message);
+      setError({
+        title: "Couldn't discover employers",
+        detail: 'Your watchlist is unchanged.',
+        raw: (e as Error).message,
+        retry: runDiscover,
+      });
     } finally {
       setDiscoverBusy(false);
     }
@@ -277,11 +307,22 @@ export default function WatchlistPage() {
       const response = await api<{ newVerified?: number; report?: { newVerified?: number; refreshed?: number; running?: boolean; errors?: string[] } }>('/api/discovery/refresh-postings', { method: 'POST' });
       const r = response.report;
       setResult(`${r?.refreshed ?? 0} source scopes refreshed.`);
-      if (r?.errors?.length) setError(`${r.errors.length} sources could not be completed. ${r.errors[0]}`);
+      if (r?.errors?.length) {
+        setError({
+          title: `${r.errors.length} source${r.errors.length === 1 ? '' : 's'} could not be completed`,
+          detail: r.errors[0],
+          raw: r.errors.join('\n'),
+        });
+      }
       setLastRefreshed(new Date().toISOString());
       await load();
     } catch (e) {
-      setError((e as Error).message);
+      setError({
+        title: "Couldn't refresh boards",
+        detail: 'Showing your last list.',
+        raw: (e as Error).message,
+        retry: runRefresh,
+      });
     } finally {
       setRefreshBusy(false);
     }
@@ -359,21 +400,21 @@ export default function WatchlistPage() {
       {/* Header */}
       <div className={s.header}>
         <h1 className={s.title}>Watchlist</h1>
-      </div>
-
-      {/* Action Buttons */}
-      <div className={s.actionButtons}>
-        <button
-          className={`${s.actionButton} ${s.primary}`}
-          onClick={() => setShowAddModal(true)}
-        >
-          <Icon name="plus" size={16} />
-          Add company
-        </button>
-        <details ref={moreRef} className={s.menu}>
-          <summary>
-            More <Icon name="chevron" size={14} />
-          </summary>
+        <div className={s.actionButtons}>
+          <button
+            className={`${s.actionButton} ${s.primary}`}
+            onClick={(e) => {
+              setShowAddModal(true);
+              e.currentTarget.blur();
+            }}
+          >
+            <Icon name="plus" size={16} />
+            Add company
+          </button>
+          <details ref={moreRef} className={s.menu}>
+            <summary onClick={(e) => e.currentTarget.blur()}>
+              More <Icon name="chevron" size={14} />
+            </summary>
           <div
             className={s.menuBody}
             onClick={(e) => {
@@ -397,7 +438,8 @@ export default function WatchlistPage() {
               </span>
             </button>
           </div>
-        </details>
+          </details>
+        </div>
       </div>
 
       {/* Coverage Summary */}
@@ -415,21 +457,34 @@ export default function WatchlistPage() {
         </span>
         {never > 0 && (
           <button
-            className={`${s.actionButton} ${s.summaryAction}`}
-            onClick={() => setStatusFilter('never')}
+            className={s.showNever}
+            onClick={(e) => {
+              setStatusFilter('never');
+              e.currentTarget.blur();
+            }}
           >
-            Show them
+            Show {never}
           </button>
         )}
       </div>
 
-      {error && <div className="notice bad">{error}</div>}
+      {error && (
+        <ErrorNotice
+          title={error.title}
+          detail={error.detail}
+          raw={error.raw}
+          onRetry={error.retry}
+          onDismiss={() => setError(null)}
+        />
+      )}
       {result && <div className="notice good">{result}</div>}
 
       {/* Search and Filter Bar */}
       <div className={s.filterBar}>
         <div className={s.searchBox}>
-          <Icon name="search" size={16} className={s.searchIcon} />
+          <span className={s.searchIcon}>
+            <Icon name="search" size={16} />
+          </span>
           <input
             type="text"
             placeholder="Search companies"
@@ -472,6 +527,24 @@ export default function WatchlistPage() {
             <option value="lastChecked">Recently checked</option>
             <option value="status">Status</option>
           </select>
+          {(searchQuery !== '' || statusFilter !== 'all' || sourceFilter !== 'all') && (
+            <div className={s.filterMeta}>
+              <span className={s.filterCount}>
+                {filteredCompanies.length} of {companies.length}
+              </span>
+              <button
+                type="button"
+                className={s.clearFilters}
+                onClick={() => {
+                  setSearchQuery('');
+                  setStatusFilter('all');
+                  setSourceFilter('all');
+                }}
+              >
+                Clear
+              </button>
+            </div>
+          )}
         </div>
       </div>
 
@@ -485,7 +558,7 @@ export default function WatchlistPage() {
           <div className={s.emptyDescription}>
             Add companies to your watch list to track their job postings.
           </div>
-          <button className={`${s.actionButton} ${s.primary}`} onClick={() => setShowAddModal(true)}>
+          <button className={`${s.actionButton} ${s.primary}`} onClick={(e) => { setShowAddModal(true); e.currentTarget.blur(); }}>
             <Icon name="plus" size={16} />
             Add company
           </button>
@@ -556,7 +629,9 @@ export default function WatchlistPage() {
                       </div>
                     </td>
                     <td className={s.tableCell}>
-                      <span className={s.checkedTime}>{formatRelativeTime(c.lastCrawledAt)}</span>
+                      {status !== 'never' && (
+                        <span className={s.checkedTime}>{formatRelativeTime(c.lastCrawledAt)}</span>
+                      )}
                     </td>
                   </tr>
                 );

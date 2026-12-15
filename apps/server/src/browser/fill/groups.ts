@@ -73,8 +73,10 @@ export async function fillCheckboxGroup(
   if (missing.length) throw new FillError(`Missing options for ${field.label}: ${missing.join(', ')}`, field);
   for (const row of rows) {
     if (row.disabled) continue;
-    if (row.wanted) await row.box.check({ force: true });
-    else if (uncheckOthers && await row.box.isChecked().catch(() => false)) await row.box.uncheck({ force: true }).catch(() => {});
+    if (row.wanted) await setCheckedCovered(page, row.box, true);
+    else if (uncheckOthers && await row.box.isChecked().catch(() => false)) {
+      await setCheckedCovered(page, row.box, false);
+    }
   }
 }
 

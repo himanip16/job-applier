@@ -49,6 +49,19 @@ export function registerCompanyRoutes(app: FastifyInstance, requireProfile: Requ
         handle: z.string().min(1),
       })
       .parse(req.body);
+    // Same company on the same board can be added under handle variants
+    // ("abnormal" vs "abnormalsecurity"); collapse those onto one row.
+    const nameKey = body.name.trim().toLowerCase();
+    const existing = await prisma.company.findFirst({
+      where: { source: body.source, name: { equals: nameKey, mode: 'insensitive' } },
+    });
+    if (existing) {
+      const company = await prisma.company.update({
+        where: { id: existing.id },
+        data: { name: body.name.trim(), enabled: true },
+      });
+      return { company, deduplicated: true };
+    }
     const company = await prisma.company.upsert({
       where: { source_handle: { source: body.source, handle: body.handle } },
       create: body,

@@ -12,8 +12,10 @@
 /* Header */
 .header {
   display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-3);
 }
 
 .title {
@@ -56,6 +58,13 @@
 .menu > summary:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+  box-shadow: none;
+}
+
+.actionButton:focus:not(:focus-visible),
+.menu > summary:focus:not(:focus-visible) {
+  outline: none;
+  box-shadow: none;
 }
 
 .actionButton:disabled {
@@ -64,13 +73,14 @@
 }
 
 .actionButton.primary {
-  background: var(--good);
-  border-color: var(--good);
-  color: #ffffff;
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-contrast);
 }
 
 .actionButton.primary:hover {
-  filter: brightness(0.92);
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
 }
 
 .spin {
@@ -189,16 +199,12 @@
   font-weight: 400;
 }
 
-/* Coverage Summary */
+/* Coverage Summary - a plain line, the filters below carry the controls */
 .summaryBar {
   display: flex;
   align-items: center;
   gap: var(--space-3);
   flex-wrap: wrap;
-  padding: var(--space-3) var(--space-4);
-  background: var(--panel);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
 }
 
 .summaryItem {
@@ -228,8 +234,21 @@
   color: var(--border-strong);
 }
 
-.summaryAction {
+.showNever {
   margin-left: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.showNever:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 /* Filter Bar */
@@ -255,7 +274,12 @@
   pointer-events: none;
 }
 
-.searchInput {
+/*
+ * The extra .searchBox ancestor is load-bearing: forms.css styles
+ * `input[type=text]` (0,1,1), which would otherwise beat a bare class and
+ * wipe out the left padding that keeps the icon off the text.
+ */
+.searchBox .searchInput {
   width: 100%;
   padding: var(--space-3);
   padding-left: 2.5rem;
@@ -267,13 +291,13 @@
   transition: all var(--fast) var(--ease);
 }
 
-.searchInput:focus {
+.searchBox .searchInput:focus {
   outline: none;
   border-color: var(--accent-border);
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
-.searchInput::placeholder {
+.searchBox .searchInput::placeholder {
   color: var(--muted);
 }
 
@@ -304,6 +328,35 @@
   outline: none;
   border-color: var(--accent-border);
   box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.filterMeta {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: auto;
+  white-space: nowrap;
+}
+
+.filterCount {
+  font-size: var(--fs-sm);
+  color: var(--muted);
+}
+
+.clearFilters {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-size: var(--fs-sm);
+  font-weight: 560;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.clearFilters:hover {
+  color: var(--accent-hover);
 }
 
 /* Table */
@@ -465,7 +518,7 @@
 }
 
 /* Responsive */
-@media (max-width: 1024px) {
+@media (max-width: 700px) {
   .filterBar {
     flex-direction: column;
     align-items: stretch;
@@ -495,20 +548,10 @@
   }
 
   .actionButtons {
-    flex-direction: column;
-    align-items: stretch;
+    flex-wrap: wrap;
   }
 
-  .menu {
-    align-self: flex-start;
-  }
-
-  .menuBody {
-    right: auto;
-    left: 0;
-  }
-
-  .summaryAction {
+  .showNever {
     margin-left: 0;
   }
 

@@ -50,7 +50,7 @@ export async function fillField(page: Page, field: FormField, value: string | st
       await fillRadioGroup(page, field, asOne(value, field));
       break;
     case 'checkbox-group':
-      await fillCheckboxGroup(page, field, Array.isArray(value) ? value : [value], { uncheckOthers: field.widget === 'checkbox-group' });
+      await fillCheckboxGroup(page, field, Array.isArray(value) ? value : [value], { uncheckOthers: true });
       break;
     case 'button-group':
       await fillButtonGroup(page, field, asOne(value, field));

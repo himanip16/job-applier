@@ -8,6 +8,7 @@
   --bg-subtle: #efe9da;
   --panel: #ffffff;
   --panel-2: #faf8f2;
+  --panel-hover: #f3efe4;
   --border: #e4dcc9;
   --border-strong: #cfc7b5;
 
@@ -17,6 +18,9 @@
 
   /* Primary actions and selected rows */
   --accent: #1b3328;
+  --accent-hover: #2c4a3a;
+  --accent-active: #12241b;
+  --accent-contrast: #ffffff;
   --accent-soft: #e6efdc;
   --accent-border: #b7cfa6;
   --focus: #d9ef7a;
@@ -26,7 +30,7 @@
   --info-soft: #e1edf5;
   --info-border: #aac8dd;
 
-  --good: #2e7d4f;  --good-soft: #dcebd2;  --good-border: #b3d3a4;
+  --good: #276a43;  --good-soft: #dcebd2;  --good-border: #b3d3a4;
   --warn: #8a5a00;  --warn-soft: #f6ecd0;  --warn-border: #e3cf97;
   --bad:  #a8321f;  --bad-soft:  #f8d9d3;  --bad-border:  #e8aba1;
 

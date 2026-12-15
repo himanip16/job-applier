@@ -9,6 +9,7 @@ import type { RequireProfile } from './types.js';
 import { prisma } from '../lib/db.js';
 import { discoverEmployers, verifyEmployer } from '../discovery/employerDiscovery.js';
 import { refreshPostings, runBackground } from '../discovery/background.js';
+import { latestFindRun, startFindRun } from '../discovery/findRun.js';
 
 export function registerDiscoveryRoutes(app: FastifyInstance, requireProfile: RequireProfile) {
   app.post('/api/discovery/employers', async (req, reply) => {
@@ -78,6 +79,8 @@ export function registerDiscoveryRoutes(app: FastifyInstance, requireProfile: Re
         mode: z.enum(['incremental', 'full']).default('incremental'),
         /** Kept for older clients; new clients should send `mode`. */
         force: z.boolean().optional(),
+        /** Continue the newest interrupted/failed run instead of starting over. */
+        resume: z.boolean().default(false),
       })
       .parse(req.body ?? {});
 
@@ -85,14 +88,29 @@ export function registerDiscoveryRoutes(app: FastifyInstance, requireProfile: Re
       return reply.code(400).send({ error: `Searching in "${body.country}" is not supported yet.` });
     }
 
-    try {
-      if (!body.dryRun) await prisma.profile.update({ where: { id: profile.id }, data: { discoveryCountry: body.country ?? null, discoveryOpenToIndia: !body.country } });
-      return { report: await findJobs(profile.id, { ...body, openToIndia: !body.country }) };
-    } catch (err) {
-      // Everything reachable from here is a message written for a person -
-      // an empty profile, a rejected key, an exhausted balance.
-      return reply.code(400).send({ error: (err as Error).message });
+    if (body.dryRun) {
+      try {
+        return { report: await findJobs(profile.id, { ...body, openToIndia: !body.country }) };
+      } catch (err) {
+        return reply.code(400).send({ error: (err as Error).message });
+      }
     }
+
+    // A real search runs in the background: it outlives this request, saves
+    // progress per company, and a restart only pauses it until it is resumed.
+    if (!body.resume) {
+      await prisma.profile.update({ where: { id: profile.id }, data: { discoveryCountry: body.country ?? null, discoveryOpenToIndia: !body.country } });
+    }
+    const { resume: _resume, force: _force, ...params } = body;
+    const run = await startFindRun(profile.id, { ...params, mode: body.force ? 'full' : body.mode, openToIndia: !body.country, resume: body.resume });
+    return { run };
+  });
+
+  /** The newest find run for this profile, live or finished. The page polls this. */
+  app.get('/api/discovery/find/status', async (req, reply) => {
+    const profile = await requireProfile(req, reply);
+    if (!profile) return;
+    return { run: await latestFindRun(profile.id) };
   });
 
   /** How far the running search has got; the page polls this to show jobs as they arrive. */

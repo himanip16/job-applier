@@ -97,6 +97,7 @@ model Profile {
   resumeKeywords           Json?
   discoveryCountry         String?
   discoveryOpenToIndia     Boolean                  @default(true)
+  discoveryRuns            DiscoveryRun[]
   extractedEducation       Json?
   extractedExperience      Json?
   preferredLocation        String?
@@ -1057,6 +1058,34 @@ model SchedulerLease {
   @@index([leaseKey, status])
   @@index([expiresAt])
   @@map("scheduler_leases")
+}
+
+/// A "Find new jobs" run, persisted so a server restart pauses it instead of
+/// losing it. Per-company outcomes land in `progress.boards` as the run goes;
+/// resuming a run reuses those boards and re-reads only what is left.
+model DiscoveryRun {
+  id        String    @id @default(cuid())
+  profileId String
+  profile   Profile   @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  /// What kind of run this is. Only 'find' today.
+  kind      String    @default("find")
+  /// running | done | failed | interrupted (server restarted mid-run)
+  status    String    @default("running")
+  /// The options the run was started with.
+  params    Json
+  /// Live counters plus per-company board outcomes, updated as companies finish.
+  progress  Json?
+  /// The full JobSearchReport, stored when the run finishes.
+  report    Json?
+  error     String?
+  /// The interrupted/failed run this one resumed from, if any.
+  resumeOf  String?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  finishedAt DateTime?
+
+  @@index([profileId, createdAt])
+  @@map("discovery_runs")
 }
 
 /// Detailed failure attempt records for the dead-letter queue.

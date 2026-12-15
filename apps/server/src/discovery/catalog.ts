@@ -199,13 +199,16 @@ async function collect(
     return readCatalog(company, ids);
   } catch (error) {
     await prisma.sourceSnapshot.updateMany({ where: { ...where.companyId_scopeKey, leaseToken: token }, data: { lastError: String(error), leaseToken: null, leaseUntil: null } });
+    // A rate limit is the site asking for a slower pace, not a broken board:
+    // note it differently so the watchlist does not read it as a failure, and
+    // leave the failure backoff alone so the next run tries again soon.
+    const rateLimited = /429|rate.?limit|too many requests/i.test(String(error));
     await prisma.company.update({
       where: { id: company.id },
       data: {
         lastCrawledAt: new Date(),
-        lastCrawlNote: `failed: ${String(error)}`,
-        lastFailureAt: new Date(),
-        failureCount: { increment: 1 },
+        lastCrawlNote: rateLimited ? `rate limited: ${String(error)}` : `failed: ${String(error)}`,
+        ...(rateLimited ? {} : { lastFailureAt: new Date(), failureCount: { increment: 1 } }),
       },
     });
     throw error; // Last successful snapshot and posting availability remain intact.
