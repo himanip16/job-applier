@@ -6,30 +6,17 @@ import { Icon } from '../../../components/Icon';
 import type { useSetupStatus, SetupStep } from '../../../lib/setup';
 import styles from '../discover.module.css';
 
-/** The needs-you count the banner was dismissed at; a new count brings it back. */
-const DISMISS_KEY = 'discover.needsYouDismissed';
-
 /**
  * The one slim banner above the tabs, carrying whatever needs attention.
- * Setup wins while it is incomplete; after that, runs waiting on answers.
- * Everything else - processing, applied, saved - is already a tab count.
+ * Setup wins while it is incomplete; runs waiting on answers are already the
+ * nav's "Answer now" pill, so they do not get a second banner here.
  */
 export function AttentionBanner({
   setup,
-  needsInput,
 }: {
   setup: ReturnType<typeof useSetupStatus>;
-  needsInput: number;
 }) {
   const [setupOpen, setSetupOpen] = useState(false);
-  const [dismissedCount, setDismissedCount] = useState<number | null>(() => {
-    try {
-      const raw = window.localStorage.getItem(DISMISS_KEY);
-      return raw === null ? null : Number(raw);
-    } catch {
-      return null;
-    }
-  });
 
   // Wait for the first overview; an error or an empty setup list fails open
   // rather than nagging about a checklist that may already be done.
@@ -42,39 +29,12 @@ export function AttentionBanner({
           <span className={styles.attentionText}>
             <Icon name="sparkles" size={15} /> Finish setting up · {setup.doneCount} of {setup.total} done
           </span>
-          <button type="button" className="btn" onClick={() => setSetupOpen(true)}>
+          <button type="button" className="btn small" onClick={() => setSetupOpen(true)}>
             Continue
           </button>
         </div>
         {setupOpen && <SetupDialog items={setup.items} onClose={() => setSetupOpen(false)} />}
       </>
-    );
-  }
-
-  if (needsInput > 0 && needsInput !== dismissedCount) {
-    const dismiss = () => {
-      setDismissedCount(needsInput);
-      try {
-        window.localStorage.setItem(DISMISS_KEY, String(needsInput));
-      } catch {
-        // Blocked storage: it may reappear next visit, which is the lesser problem.
-      }
-    };
-    return (
-      <div className={`notice warn ${styles.attention}`} role="alert">
-        <span className={styles.attentionText}>
-          <Icon name="alert" size={15} />
-          {needsInput} application{needsInput === 1 ? ' is' : 's are'} waiting for your answer
-        </span>
-        <span className={styles.attentionActions}>
-          <Link href="/questions" className="btn primary">
-            Answer now
-          </Link>
-          <button type="button" className="ghost" onClick={dismiss} title="Hide until the count changes">
-            Later
-          </button>
-        </span>
-      </div>
     );
   }
 

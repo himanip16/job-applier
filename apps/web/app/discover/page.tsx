@@ -84,7 +84,6 @@ export default function DiscoverPage() {
   const findBlock = blockReason(['search']);
   const modelBlock = blockReason(['model']);
   const applyBlock = blockReason(['model', 'resume']);
-  const needsInput = setupStatus.overview?.needsYou.needsInput ?? 0;
 
   // Which page of which slice of the queue is on screen. Kept in the address
   // bar too, so a reload or a shared link shows the same list.
@@ -767,15 +766,13 @@ export default function DiscoverPage() {
               type="button"
               className="primary"
               disabled={busy !== null || !!findBlock}
-              onClick={() => (searchError ? retryLastRun() : setAsking(findScope))}
+              onClick={() => setAsking(findScope)}
               title={
                 findBlock ??
-                (searchError
-                  ? 'The last search failed - try it again'
-                  : 'Search every top-paying company in a country, or just one company you name.')
+                'Search every top-paying company in a country, or just one company you name.'
               }
             >
-              <Icon name={searchError ? 'alert' : 'sparkles'} className={busy === 'find' || busy === 'company' ? 'spin' : undefined} />
+              <Icon name="sparkles" className={busy === 'find' || busy === 'company' ? 'spin' : undefined} />
               {busy === 'company'
                 ? `Searching ${companyName.trim()}…`
                 : busy === 'find'
@@ -784,9 +781,7 @@ export default function DiscoverPage() {
                     : progress?.phase === 'scoring'
                       ? 'Ranking…'
                       : 'Searching…'
-                  : searchError
-                    ? 'Last search failed · Retry'
-                    : 'Find new jobs'}
+                  : 'Find new jobs'}
             </button>
             <details ref={menuRef} className={styles.menu}>
               <summary>More <Icon name="chevron" size={14} /></summary>
@@ -839,18 +834,19 @@ export default function DiscoverPage() {
                 </button>
               </div>
             </details>
-            {searchError && (
-              <ErrorNotice
-                className={styles.findAlert}
-                title={searchError.title}
-                detail={searchError.detail}
-                raw={searchError.raw}
-                onRetry={retryLastRun}
-                onDismiss={() => setSearchError(null)}
-              />
-            )}
           </div>
         </div>
+
+        {searchError && (
+          <ErrorNotice
+            className={styles.marginTop09}
+            title={searchError.title}
+            detail={searchError.detail}
+            raw={searchError.raw}
+            onRetry={retryLastRun}
+            onDismiss={() => setSearchError(null)}
+          />
+        )}
 
         {busy === 'company' && (
           <div className={`notice ${styles.marginTop09}`} role="status" aria-live="polite">
@@ -881,7 +877,7 @@ export default function DiscoverPage() {
         {report && <SearchReportPanel report={report} onClose={() => setReport(null)} />}
       </div>
 
-      <AttentionBanner setup={setupStatus} needsInput={needsInput} />
+      <AttentionBanner setup={setupStatus} />
 
       <div className={styles.tabsRow}>
         <div className="tabs" role="tablist" aria-label="Job status">
@@ -1097,21 +1093,18 @@ function ErrorNotice({
   onDismiss: () => void;
 }) {
   return (
-    <div className={`notice bad${className ? ` ${className}` : ''}`} role="alert">
-      <div className={styles.alertMain}>
-        <Icon name="alert" size={16} className={styles.alertIcon} />
-        <div className={styles.alertText}>
-          <strong>{title}</strong>
-          {detail && <span className="muted small">{detail}</span>}
-          {raw && (
-            <details className={styles.alertDetails}>
-              <summary>Details</summary>
-              <code>{raw}</code>
-            </details>
-          )}
-        </div>
-      </div>
-      <div className={styles.alertActions}>
+    <div className={`${styles.errorBar}${className ? ` ${className}` : ''}`} role="alert">
+      <Icon name="alert" size={15} className={styles.errorIcon} />
+      <strong className={styles.errorTitle}>{title}</strong>
+      {detail && <span className={styles.errorDetail}>{detail}</span>}
+      <span className={styles.errorSpacer} />
+      {raw && (
+        <details className={styles.errorDetails}>
+          <summary>Details</summary>
+          <code>{raw}</code>
+        </details>
+      )}
+      <span className={styles.errorActions}>
         {onRetry && (
           <button type="button" className="small" onClick={onRetry}>
             Retry
@@ -1120,7 +1113,7 @@ function ErrorNotice({
         <button type="button" className="ghost small" onClick={onDismiss} aria-label="Dismiss">
           <Icon name="x" size={14} />
         </button>
-      </div>
+      </span>
     </div>
   );
 }

@@ -305,7 +305,22 @@ const SKILL_TAGS = new Set([
   'spark', 'tensorflow', 'pytorch', 'scikit', 'pandas', 'numpy',
   'swift', 'dart', 'flutter', 'ios', 'android',
   'git', 'jenkins', 'agile', 'scrum', 'microservices',
+  'backend', 'frontend', 'fullstack', 'full-stack', 'devops', 'platform',
 ]);
+
+/**
+ * Skills the scorer can only see as two neighbouring words - "Full Stack
+ * Engineer" tokenizes to "full" and "stack", and neither half is a skill on
+ * its own. When two shared terms sit together and form one of these, they
+ * render as a single chip.
+ */
+const SKILL_BIGRAMS = new Set([
+  'full stack', 'machine learning', 'react native', 'site reliability',
+  'back end', 'front end', 'data science', 'product design',
+]);
+
+/** Chips shown before the rest collapse into "+N". */
+const MAX_SKILL_CHIPS = 4;
 
 function MatchTags({
   reasons,
@@ -317,19 +332,37 @@ function MatchTags({
   };
 }) {
   const readable = (t: string) => t.length > 1 && SKILL_TAGS.has(t);
-  const shared = [...new Set(reasons.sharedTerms ?? [])].filter(readable).slice(0, 3);
+  // Adjacent shared terms that are really one skill ("full" + "stack") merge
+  // into a single chip; the scorer only ever sees single words.
+  const terms = [...new Set(reasons.sharedTerms ?? [])];
+  const shared: string[] = [];
+  for (let i = 0; i < terms.length; i++) {
+    const pair = terms[i + 1] ? `${terms[i]} ${terms[i + 1]}` : '';
+    if (SKILL_BIGRAMS.has(pair)) {
+      shared.push(pair);
+      i++;
+    } else if (readable(terms[i]!)) {
+      shared.push(terms[i]!);
+    }
+  }
   const capped =
     typeof reasons.capped === 'string' ? { tag: 'entry level', reason: reasons.capped } : reasons.capped;
   if (!shared.length && !capped) return null;
+
+  const shown = shared.slice(0, MAX_SKILL_CHIPS);
+  const hidden = shared.length - shown.length;
 
   return (
     <ul className="jc-reasons" aria-label="Why it ranked here">
       {capped && (
         <li className="jc-capped" title={capped.reason}>{capped.tag}</li>
       )}
-      {shared.map((t) => (
+      {shown.map((t) => (
         <li key={`s-${t}`} className="jc-for" title="In your resume">{t}</li>
       ))}
+      {hidden > 0 && (
+        <li className="jc-for" title={shared.slice(MAX_SKILL_CHIPS).join(', ')}>+{hidden}</li>
+      )}
     </ul>
   );
 }

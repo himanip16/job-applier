@@ -45,9 +45,12 @@
 
 /* ---- job cards ---- */
 .discover-job-list { display: grid; gap: .9rem; }
-.jc { padding: 1.25rem 1.35rem 1rem; border: 1px solid transparent; border-radius: 12px; background: var(--panel); box-shadow: var(--lift); transition: box-shadow var(--fast) var(--ease), transform var(--fast) var(--ease), border-color var(--fast) var(--ease); }
-.jc:hover { box-shadow: var(--shadow-md); transform: translateY(-1px); }
+.jc { padding: 1.25rem 1.35rem 1rem; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); box-shadow: var(--lift); transition: box-shadow var(--fast) var(--ease), transform var(--fast) var(--ease), border-color var(--fast) var(--ease); }
+.jc:hover { border-color: var(--border-strong); box-shadow: var(--shadow-md); transform: translateY(-1px); }
 .jc.is-selected { border-color: var(--accent-border); background: color-mix(in srgb, var(--accent) 5%, var(--panel)); }
+/* The heavy sticker outline is reserved for the card that is actually
+   picked or being used, so it still means something. */
+.jc.is-selected, .jc:focus-within { border-width: 2px; }
 .jc-head { display: flex; align-items: flex-start; gap: .8rem; }
 .jc-pick { margin-top: .35rem; flex: none; }
 .jc-titles { flex: 1; min-width: 0; }
@@ -100,12 +103,29 @@
 .jc-btn { border-radius: 8px !important; display: inline-flex; align-items: center; gap: .4rem; padding: .5rem 1.1rem !important; font-weight: 600; }
 .jc-main .primary.jc-btn { padding: .5rem 1.5rem !important; }
 
-/* One quiet row: ‹ page / pages › on the left, per-page on the right. */
+/* One quiet row: status on the left, numbered pages in the middle, per-page on the right. */
 .pager { display: flex; align-items: center; justify-content: space-between; gap: .8rem; flex-wrap: wrap; margin-top: .9rem; padding-top: .8rem; border-top: 1px solid var(--border); }
+.pager-status { margin: 0; color: var(--muted); font-size: var(--fs-sm); }
+.pager-status strong { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
 .pager-nav { display: flex; align-items: center; gap: .3rem; }
-.pager-pos { min-width: 3.4rem; text-align: center; color: var(--muted); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+.pager-btn {
+  min-width: 2.2rem; height: 2.2rem; padding: 0 .5rem;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 1px solid var(--border); border-radius: 8px;
+  background: var(--panel); color: var(--text-dim);
+  font-size: var(--fs-sm); font-variant-numeric: tabular-nums;
+}
+.pager-btn:hover:not(:disabled) { border-color: var(--border-strong); background: var(--panel-2); color: var(--text); }
+.pager-btn.current { background: var(--accent); border-color: var(--accent); color: var(--accent-contrast); }
+.pager-btn.current:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); color: var(--accent-contrast); }
+.pager-gap { padding: 0 .3rem; color: var(--muted); }
 .pager-size { display: flex; align-items: center; gap: .45rem; margin-left: auto; color: var(--muted); font-size: var(--fs-sm); }
 .pager-size select { height: auto; padding: .2rem .4rem; font-size: var(--fs-sm); }
+@media (max-width: 640px) {
+  .pager { justify-content: center; }
+  .pager-status { width: 100%; text-align: center; }
+  .pager-size { margin-left: 0; }
+}
 
 .discover-empty { text-align: center; padding: 3.5rem 1rem; max-width: 36rem; margin: auto; background: var(--panel); border-radius: 12px; box-shadow: var(--lift); }
 .discover-empty-icon { display: grid; place-items: center; width: 3.5rem; height: 3.5rem; border-radius: 12px; background: var(--accent-soft); color: var(--accent); font-size: 2rem; margin: 0 auto 1rem; }
@@ -346,13 +366,15 @@
 .discover-heading .primary, .discover-results .tabs button { display: inline-flex; align-items: center; gap: .45rem; }
 
 /*
- * Light scheme: the card is a printed sticker - ink border, hard offset
- * shadow, and it leans when you reach for it.
+ * Light scheme: same quiet card as dark - a hairline border and a soft lift.
+ * Only a picked or focused card gets the ink outline and hard offset shadow.
  */
 @media (prefers-color-scheme: light) {
-  .jc { border: 2px solid var(--ink); box-shadow: 3px 3px 0 var(--ink); }
-  .jc:hover { transform: translate(-1px, -1px); box-shadow: 5px 5px 0 var(--ink); }
-  .jc:active { transform: translate(1px, 1px); box-shadow: 2px 2px 0 var(--ink); }
+  .jc.is-selected, .jc:focus-within {
+    border: 2px solid var(--ink);
+    box-shadow: 3px 3px 0 var(--ink);
+  }
+  .jc.is-selected:hover { transform: translate(-1px, -1px); box-shadow: 5px 5px 0 var(--ink); }
 }
 
 /* ---- motion: quiet, and off for anyone who asked for less ---- */

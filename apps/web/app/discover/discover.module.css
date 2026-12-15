@@ -512,7 +512,9 @@
 
 /* The one slim banner above the tabs: setup first, then runs waiting on you. */
 .attention {
-  margin-bottom: 1rem;
+  margin-bottom: 12px;
+  padding: 8px 14px;
+  font-size: var(--fs-sm);
   align-items: center;
 }
 
@@ -644,58 +646,73 @@
   gap: 0.5rem;
 }
 
-/* ---- inline alerts -------------------------------------------------------- */
+/* ---- inline error bar ------------------------------------------------------ */
 
-/* Inside the header's button row it takes a full wrapped line, so the failure
-   sits next to the button that caused it instead of shoving the tabs down. */
-.findAlert {
-  flex: 1 1 100%;
-  min-width: 280px;
-}
-
-.alertMain {
+/* One line under the header: what failed, what it means for the list on
+   screen, a way out - never a second banner. The raw error folds into a
+   popover so the bar does not grow a third row. */
+.errorBar {
   display: flex;
-  gap: 10px;
-  align-items: flex-start;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  margin-bottom: 12px;
+  padding: 8px 14px;
+  border: 1px solid var(--bad-border);
+  border-radius: 10px;
+  background: var(--bad-soft);
+  font-size: 0.9rem;
 }
 
-.alertIcon {
+.errorIcon {
   flex: none;
-  margin-top: 2px;
   color: var(--bad);
 }
 
-.alertText {
-  display: grid;
-  gap: 3px;
-  min-width: 0;
+.errorTitle {
+  font-weight: 600;
 }
 
-.alertText strong {
-  color: var(--text);
+.errorDetail {
+  color: var(--muted);
+  font-size: var(--fs-sm);
 }
 
-.alertDetails {
-  margin-top: 2px;
+.errorSpacer {
+  flex: 1;
 }
 
-.alertDetails summary {
+.errorDetails {
+  position: relative;
+  flex: none;
+}
+
+.errorDetails summary {
   cursor: pointer;
-  width: fit-content;
   font-size: var(--fs-xs);
   color: var(--muted);
 }
 
-.alertDetails code {
+.errorDetails code {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 30;
   display: block;
-  margin-top: 4px;
+  width: max-content;
+  max-width: min(32rem, calc(100vw - 4rem));
+  padding: 10px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--panel);
+  box-shadow: var(--shadow-md);
   font-size: var(--fs-xs);
   color: var(--muted);
   white-space: pre-wrap;
   word-break: break-word;
 }
 
-.alertActions {
+.errorActions {
   display: flex;
   gap: 6px;
   align-items: center;
