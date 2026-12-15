@@ -74,8 +74,10 @@ button.ghost:disabled { background: transparent; border-color: transparent; }
  * the control that matters.
  */
 @media (prefers-color-scheme: light) {
+  /* One edge weight everywhere: a 2px ink border plus the hard offset, so the
+     bottom and right do not read as a second, doubled border. */
   button.primary, .btn.primary, a.primary {
-    background: var(--lime); border-color: var(--ink); color: var(--ink);
+    background: var(--lime); border: 2px solid var(--ink); color: var(--ink);
     box-shadow: 2px 2px 0 var(--ink);
   }
   button.primary:hover:not(:disabled), .btn.primary:hover:not(:disabled), a.primary:hover {

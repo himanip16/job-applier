@@ -73,13 +73,16 @@ export function QuestionnaireFlow({
   const [saved, setSaved] = useState<Set<string>>(new Set());
   const [remember, setRemember] = useState(true);
 
-  const q = questions[index];
+  // Parent removes answered/skipped questions, so the index must stay put and be clamped
+  const safeIndex = Math.min(index, Math.max(questions.length - 1, 0));
+  const q = questions[safeIndex];
   if (!q) return null;
 
   const total = totalCount || questions.length;
   const savedCount = answeredCount || saved.size;
-  const isFirst = index === 0;
-  const isLast = index === total - 1;
+  const isFirst = safeIndex === 0;
+  const isLast = safeIndex === questions.length - 1;
+  const pct = total ? (savedCount / total) * 100 : 0;
   const answer = answers[q.id];
   const canSave = !isEmpty(answer) || (q.type === 'consent' && !q.required);
   const apps = q.affectedApplications;
@@ -90,7 +93,14 @@ export function QuestionnaireFlow({
     set(cur.includes(opt) ? cur.filter((o) => o !== opt) : [...cur, opt]);
   };
 
-  const goNext = () => (isLast ? onFinish?.() : setIndex(index + 1));
+  const goNext = () => {
+    if (removesAnswered) {
+      // current question just left the list; the next one slid into this index
+      if (isLast) onFinish?.();
+      return;
+    }
+    isLast ? onFinish?.() : setIndex(safeIndex + 1);
+  };
 
   const save = () => {
     if (!canSave) return;
@@ -102,7 +112,7 @@ export function QuestionnaireFlow({
   };
 
   return (
-    <div className={s.page}>
+    <>
       <header className={s.header}>
         <h1 className={s.title}>
           <span className={s.dot} aria-hidden />
@@ -129,7 +139,7 @@ export function QuestionnaireFlow({
           aria-valuemin={0}
           aria-valuemax={total}
         >
-          <div className={s.barFill} style={{ width: `${(savedCount / total) * 100}%` }} />
+          <div className={s.barFill} style={{ width: `${Math.max(pct, 1.5)}%` }} />
         </div>
       </div>
 
@@ -139,7 +149,7 @@ export function QuestionnaireFlow({
             {q.category ? `${q.category} · ` : ''}
             {q.required ? 'Required' : 'Optional'}
           </p>
-          <h2 id="q-title" className={s.question}>
+          <h2 id="q-title" className={s.question} data-long={q.text.length > 90}>
             {q.text}
           </h2>
           {q.description && <p className={s.description}>{q.description}</p>}
@@ -245,7 +255,7 @@ export function QuestionnaireFlow({
               <button
                 className={s.textBtn}
                 disabled={isFirst}
-                onClick={() => setIndex(index - 1)}
+                onClick={() => setIndex(safeIndex - 1)}
               >
                 Back
               </button>
@@ -281,11 +291,12 @@ export function QuestionnaireFlow({
                   <span className={s.appTitle}>{app.title}</span>
                   <span className={s.appCompany}>{app.company}</span>
                 </span>
-                <div style={{ display: 'flex', gap: '4px' }}>
+                <div className={s.appActions}>
                   {onToggleStar && (
                     <button
                       className={`${s.star} ${app.starred ? s.starOn : ''}`}
                       aria-label={app.starred ? 'Remove priority' : 'Mark as priority'}
+                      title={app.starred ? 'Remove priority' : 'Mark as priority'}
                       aria-pressed={!!app.starred}
                       onClick={() => onToggleStar(q.id, app.id)}
                     >
@@ -295,7 +306,8 @@ export function QuestionnaireFlow({
                   {onCancelApplication && (
                     <button
                       className={s.cancel}
-                      aria-label="Cancel this application"
+                      aria-label={`Remove ${app.title} at ${app.company}`}
+                      title="Remove this application"
                       onClick={() => onCancelApplication(app.id)}
                     >
                       <Icon name="x" size={18} />
@@ -307,6 +319,6 @@ export function QuestionnaireFlow({
           </ul>
         </aside>
       </div>
-    </div>
+    </>
   );
 }

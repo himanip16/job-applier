@@ -28,7 +28,7 @@ function SignInForm() {
   
   // Validate next parameter to prevent open redirect attacks
   const nextParam = params.get('next');
-  let next = '/';
+  let next = '/discover';
   if (nextParam) {
     // Only allow relative paths starting with /
     if (nextParam.startsWith('/') && !nextParam.startsWith('//')) {

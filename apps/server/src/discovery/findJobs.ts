@@ -229,15 +229,21 @@ export async function findJobs(profileId: string, opts: FindJobsOptions = {}): P
   }
   activeSearchesByProfile.add(profileId);
 
+  const controller = new AbortController();
+  let timer: NodeJS.Timeout | undefined;
   try {
     // Wrap the entire search with an overall timeout
     return await Promise.race([
-      runSearch(profileId, opts),
-      new Promise<never>((_, reject) =>
-        setTimeout(() => reject(new Error(`Search timed out after ${OVERALL_SEARCH_TIMEOUT_MS / 60_000} minutes`)), OVERALL_SEARCH_TIMEOUT_MS)
-      ),
+      runSearch(profileId, opts, controller.signal),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          controller.abort();
+          reject(new Error(`Search timed out after ${OVERALL_SEARCH_TIMEOUT_MS / 60_000} minutes`));
+        }, OVERALL_SEARCH_TIMEOUT_MS);
+      }),
     ]);
   } finally {
+    clearTimeout(timer);
     activeSearchesByProfile.delete(profileId);
     const progress = progressByProfile.get(profileId);
     if (progress && progress.phase !== 'done') {
@@ -251,6 +257,7 @@ export async function findJobs(profileId: string, opts: FindJobsOptions = {}): P
 async function runSearch(
   profileId: string,
   opts: FindJobsOptions,
+  signal?: AbortSignal,
 ): Promise<JobSearchReport> {
   const deps: FindJobsDeps = { ...defaultDeps, ...opts.deps };
   const maxQueries = opts.maxQueries ?? 6;
@@ -469,7 +476,8 @@ async function runSearch(
         lastError = err as Error;
         const error = err as Error;
         // Check if this is a rate limit error (429)
-        if (error.message.includes('429') || error.message.includes('rate limit') || error.message.includes('too many requests')) {
+        const msg = error.message.toLowerCase();
+        if (msg.includes('429') || msg.includes('rate limit') || msg.includes('too many requests')) {
           const retryAfter = extractRetryAfter(error.message);
           const delay = retryAfter ?? (Math.pow(2, attempt) * 1000); // Exponential backoff
           log(`  ${company.company}: Rate limited, retry ${attempt}/${MAX_HOST_RETRIES} after ${delay}ms`);
@@ -493,7 +501,7 @@ async function runSearch(
   };
 
   const worker = async () => {
-    while (next < companies.length) {
+    while (next < companies.length && !signal?.aborted) {
       const company = companies[next++]!;
       const outcome: BoardOutcome = { ats: company.source, slug: company.handle, company: company.company, openings: 0, kept: 0, via: extraKeys.has(crawlKey(company.source, company.handle)) ? 'search' : 'list' };
       report.boards.push(outcome);
@@ -548,6 +556,7 @@ async function runSearch(
       searchPage = null;
     }
   }
+  if (signal?.aborted) return report;
   // Report in pay order, not in whichever order the sites happened to answer.
   const rank = new Map(companies.map((c, i) => [c.company, i]));
   report.boards.sort((a, b) => rank.get(a.company)! - rank.get(b.company)!);

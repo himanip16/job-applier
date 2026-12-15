@@ -111,10 +111,29 @@ export function countryFromText(text: string | null | undefined): Country | unde
 }
 
 /**
+ * Places postings name that are not on the searchable-country list but still
+ * rule a job out for a country search: "Remote - Colombia", "Bogotá",
+ * "Latin America". Without these, a remote qualifier naming an unlisted
+ * country slipped through the remote fallback.
+ */
+const OTHER_PLACE =
+  /\b(colombia|bogot[áa]|medell[ií]n|brazil|brasil|argentina|chile|santiago|peru|lima|mexico|méxico|guadalajara|monterrey|cancun|uruguay|paraguay|bolivia|ecuador|venezuela|costa rica|panama|dominican republic|guatemala|honduras|el salvador|nicaragua|jamaica|puerto rico|latin america|latam|emea|apac|anz|europe|africa|new zealand|auckland|wellington|ukraine|kyiv|lviv|romania|bucharest|cluj|hungary|budapest|czech|prague|brno|austria|vienna|belgium|brussels|antwerp|denmark|copenhagen|aarhus|finland|helsinki|espoo|norway|oslo|bergen|greece|athens|thessaloniki|turkey|istanbul|ankara|israel|tel aviv|haifa|jerusalem|egypt|cairo|alexandria|morocco|tunisia|algeria|nigeria|lagos|abuja|ghana|accra|kenya|nairobi|mombasa|ethiopia|south africa|cape town|johannesburg|pakistan|karachi|lahore|islamabad|bangladesh|dhaka|chittagong|sri lanka|colombo|nepal|kathmandu|malaysia|kuala lumpur|penang|cyberjaya|indonesia|jakarta|surabaya|bandung|philippines|manila|cebu|davao|south korea|seoul|busan|incheon|vietnam|ho chi minh|hanoi|da nang|thailand|bangkok|chiang mai|phuket|taiwan|taipei|kaohsiung|mongolia|ulaanbaatar|kazakhstan|almaty|uzbekistan|tashkent|georgia|tbilisi|armenia|yerevan|azerbaijan|baku|belarus|minsk|serbia|belgrade|croatia|zagreb|slovenia|ljubljana|slovakia|bratislava|lithuania|vilnius|latvia|riga|estonia|tallinn|iceland|reykjavik|luxembourg|malta|cyprus|nicosia|valletta)\b/i;
+
+/**
+ * Words that can follow "remote" without naming a place: the seat is open.
+ * Anything else after the word - a country, a city, a region - is where the
+ * remote job actually is.
+ */
+const REMOTE_OPEN =
+  /^(anywhere|any location|worldwide|global|globally|distributed|flexible|work from home|work from anywhere|location independent|remote|hybrid|tier\s*\d*\s*(cities|city)?|cities|all locations?)$/i;
+
+/**
  * Is a posting in this country, as far as its location line says?
  *
  * Remote postings and postings with no location are kept: neither can be
  * ruled out, and dropping a remote role you could take is the worse mistake.
+ * A remote job pinned to a place - "Remote - Colombia", "Colombia (Remote)" -
+ * is only open there, and "there" is not this country.
  */
 export function locatedIn(location: string | null | undefined, remote: boolean | 'remote' | 'hybrid' | 'onsite' | 'unknown', country: Country): boolean {
   const loc = (location ?? '').toLowerCase();
@@ -124,18 +143,30 @@ export function locatedIn(location: string | null | undefined, remote: boolean |
   // code is not - "USA - Remote, IN" is Indiana, not India.
   if ([country.name.toLowerCase(), ...country.aliases].some((w) => mentionsWord(loc, w))) return true;
 
-  // Any other country named, by name, alias or code, rules it out. Short
-  // aliases count here too: "Remote - USA" and "US-CA-Menlo Park" are both
-  // American jobs, and a substring test on long names alone waved them through.
-  const other = COUNTRIES.some(
-    (c) => c !== country && [c.name.toLowerCase(), c.code.toLowerCase(), ...c.aliases].some((w) => mentionsWord(loc, w)),
-  );
+  // Any other country named, by name, alias, code or unlisted place, rules it
+  // out. Short aliases count here too: "Remote - USA" and "US-CA-Menlo Park"
+  // are both American jobs, and a substring test on long names alone waved
+  // them through.
+  const other =
+    OTHER_PLACE.test(loc) ||
+    COUNTRIES.some(
+      (c) => c !== country && [c.name.toLowerCase(), c.code.toLowerCase(), ...c.aliases].some((w) => mentionsWord(loc, w)),
+    );
   if (other) return false;
 
   if (mentionsWord(loc, country.code.toLowerCase())) return true;
-  // "Remote" with no other country named is open to this one too.
+
   const isRemote = typeof remote === 'boolean' ? remote : remote === 'remote';
-  return isRemote || /\bremote\b|\banywhere\b/.test(loc);
+  if (!isRemote && !/\bremote\b|\banywhere\b/.test(loc)) return false;
+
+  // Whatever is left once the remote words are gone is the place the seat is
+  // in. Empty or openly-remote phrasing keeps it; a named place does not.
+  const pinned = loc
+    .replace(/\bremote\b|\banywhere\b|\bhybrid\b|\bonsite\b/gi, ' ')
+    .replace(/[(),;|\-–—:]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return !pinned || REMOTE_OPEN.test(pinned);
 }
 
 const mentionsWord = (text: string, word: string): boolean =>

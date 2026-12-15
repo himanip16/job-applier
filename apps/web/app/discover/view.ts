@@ -122,6 +122,10 @@ export function queryString(view: View, page: number): string {
     if (Array.isArray(v)) v.forEach((x) => params.append(key, x));
     else params.set(key, String(v));
   }
+  // Country is always written, even empty: an empty value is the explicit
+  // "Any country" choice, while an absent parameter means "not decided yet"
+  // and lets the page fall back to the country the last search used.
+  params.set('country', view.country);
   return params.toString();
 }
 

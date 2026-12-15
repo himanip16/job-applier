@@ -1,3 +1,5 @@
+import { countryFromText } from '@ja/shared';
+import { openToIndia } from '../../discovery/leadCleanup.js';
 import type { ValidationResult } from './types.js';
 
 /**
@@ -11,7 +13,7 @@ export async function validateLocation(
     preferredLocation?: string | null;
     willingToRelocate: boolean;
   },
-  job: { location?: string | null },
+  job: { location?: string | null; descriptionText?: string | null },
 ): Promise<ValidationResult> {
   // If job has no location specified, skip validation
   if (!job.location) {
@@ -36,6 +38,19 @@ export async function validateLocation(
 
   // Check if job is remote (candidate's preferred location doesn't matter)
   if (jobLocationLower.includes('remote')) {
+    // "Remote - Colombia" is remote, but the seat is pinned somewhere the
+    // candidate cannot work from. The word "remote" alone must not wave it
+    // through: apply the same rule intake uses for an India-based candidate.
+    // Skipped for profiles based elsewhere, where openToIndia does not apply.
+    const home = countryFromText(profile.country);
+    if ((!home || home.code === 'IN') && !openToIndia(job.location, 'unknown', job.descriptionText ?? '')) {
+      return {
+        passed: false,
+        category: 'LOCATION',
+        reason: `Remote role pinned outside India (${job.location}) with no sponsorship or relocation on offer`,
+        context: { jobLocation: job.location },
+      };
+    }
     return {
       passed: true,
       category: 'LOCATION',

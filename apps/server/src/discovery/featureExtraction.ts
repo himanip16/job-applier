@@ -77,6 +77,9 @@ const STOP_TERMS = new Set([
   // then lift everything else that says them.
   'dedicated', 'passionate', 'growth', 'grow', 'exciting', 'fast', 'paced', 'innovative',
   'driven', 'committed', 'mission', 'culture', 'opportunities', 'growing', 'dynamic',
+  // Boilerplate and filler that survived as "matched skills": "Powered by
+  // ...", "User experiences", the plural of a stop word.
+  'powered', 'user', 'users', 'experiences', 'platforms',
 ]);
 
 /**

@@ -61,6 +61,7 @@ const MOCK_AFFECTED_APPS: AffectedApplication[] = [
 
 type LoadState = 'loading' | 'success' | 'missing' | 'error';
 type SaveState = 'idle' | 'saving' | 'saved' | 'error';
+type Filter = 'all' | 'unanswered' | 'answered';
 
 export function CommonQuestions() {
   const [facts, setFacts] = useState<Fact[]>([]);
@@ -68,6 +69,8 @@ export function CommonQuestions() {
   const [draftValues, setDraftValues] = useState<Record<string, string>>({});
   const [saveStates, setSaveStates] = useState<Record<string, SaveState>>({});
   const [remember, setRemember] = useState<Record<string, boolean>>({});
+  const [filter, setFilter] = useState<Filter>('all');
+  const [openFills, setOpenFills] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoadState('loading');
@@ -121,9 +124,14 @@ export function CommonQuestions() {
   }
 
   const valueOf = (key: string) => facts?.find((f) => f.key === key)?.value ?? '';
-  const answered = QUESTIONS.filter((q) => valueOf(q.key)).length;
+  const isDone = (q: Question) => Boolean(valueOf(q.key));
+  const answered = QUESTIONS.filter(isDone).length;
+  const unanswered = QUESTIONS.length - answered;
+  const pct = Math.round((answered / QUESTIONS.length) * 100);
 
   const questionsByCategory = QUESTIONS.reduce((acc, q) => {
+    if (filter === 'unanswered' && isDone(q)) return acc;
+    if (filter === 'answered' && !isDone(q)) return acc;
     if (!acc[q.category]) acc[q.category] = [];
     acc[q.category].push(q);
     return acc;
@@ -132,17 +140,23 @@ export function CommonQuestions() {
   return (
     <section className={s.section}>
       <div className={s.sectionHead}>
-        <div className={s.sectionTitle}>
-          <span className={s.sectionIcon}><Icon name="checkCircle" size={18} /></span>
-          <div>
-            <h2>Common questions</h2>
-            <p>Asked on nearly every form. Answer once here and they are filled for you; leave one blank and you are asked the first time it comes up. Changes save automatically.</p>
-          </div>
-        </div>
+        <h2>Common questions</h2>
         {loadState === 'success' && (
-          <span className={s.counter}><strong>{answered}</strong> of {QUESTIONS.length} answered</span>
+          <div className={s.qProgress}>
+            <span className={s.counter}><strong>{answered}</strong> of {QUESTIONS.length} answered</span>
+            <span className={s.progressTrack} aria-hidden><span className={s.progressFill} style={{ width: `${pct}%` }} /></span>
+            {unanswered > 0 && <span className={s.qHint}>Finish these to unlock auto-apply.</span>}
+          </div>
         )}
       </div>
+
+      {loadState === 'success' && (
+        <div className="tabs" role="group" aria-label="Filter questions">
+          <button type="button" aria-selected={filter === 'all'} onClick={() => setFilter('all')}>All ({QUESTIONS.length})</button>
+          <button type="button" aria-selected={filter === 'unanswered'} onClick={() => setFilter('unanswered')}>Unanswered ({unanswered})</button>
+          <button type="button" aria-selected={filter === 'answered'} onClick={() => setFilter('answered')}>Answered ({answered})</button>
+        </div>
+      )}
 
       {loadState === 'missing' ? (
         <div className={s.locked}>
@@ -152,76 +166,78 @@ export function CommonQuestions() {
         <div className={s.locked}>Loading…</div>
       ) : loadState === 'error' ? (
         <div className={s.locked} style={{ color: 'var(--bad)' }}>
-          Failed to load profile. <button onClick={() => load()} style={{ background: 'none', border: 'none', color: 'var(--link)', cursor: 'pointer', textDecoration: 'underline' }}>Retry</button>
+          Failed to load profile. <button onClick={() => load()} style={{ background: 'none', border: 'none', color: 'var(--accent)', cursor: 'pointer', textDecoration: 'underline' }}>Retry</button>
         </div>
       ) : (
-        <div className={s.questionCards}>
+        <div className={s.qList}>
           {Object.entries(questionsByCategory).map(([category, questions]) => (
-            <div key={category} style={{ marginBottom: '2rem' }}>
-              <h3 style={{ fontSize: '1rem', fontWeight: 600, marginBottom: '1rem', color: 'var(--text-muted)' }}>{category}</h3>
+            <div key={category} className={s.qCategory}>
+              <h3 className={s.groupTitle}>{category}</h3>
               {questions.map((q) => {
                 const savedValue = valueOf(q.key);
                 const currentValue = draftValues[q.key] ?? savedValue;
                 const isRemembered = remember[q.key] ?? false;
+                const fillsOpen = openFills === q.key;
                 return (
-                  <div className={s.questionCard} key={q.key}>
-                    <div className={s.questionCardMain}>
-                      <label htmlFor={`fact-${q.key}`} className={s.questionLabel}>{q.label}</label>
-                      {renderInput(q, currentValue, savedValue, (v) => setDraftValues((prev) => ({ ...prev, [q.key]: v })), () => save(q.key, q.label, currentValue), () => clear(q.key, q.label))}
-                      {renderSaveStatus(saveStates[q.key], () => save(q.key, q.label, currentValue))}
-
-                      {/* Remember toggle */}
-                      <label className={s.rememberToggle}>
-                        <div className={s.toggleSwitch}>
-                          <input
-                            type="checkbox"
-                            checked={isRemembered}
-                            onChange={(e) => setRemember((prev) => ({ ...prev, [q.key]: e.target.checked }))}
-                            className={s.toggleInput}
-                          />
-                          <span className={s.toggleSlider} />
-                        </div>
-                        <span className={s.rememberText}>Remember for future applications</span>
-                      </label>
-
-                      <Link href="/answers" className={s.libraryLink}>
-                        Answer Library
-                      </Link>
-                    </div>
-
-                    {/* Right panel - Affected applications */}
-                    <aside className={s.questionCardSidebar}>
-                      <div className={s.sidebarHeader}>
-                        <h3 className={s.sidebarTitle}>THIS ANSWER FILLS</h3>
+                  <div className={s.qItem} key={q.key}>
+                    <div className={s.qMain}>
+                      <label htmlFor={`fact-${q.key}`} className={s.qLabel}>{q.label}</label>
+                      <div className={s.qMeta}>
+                        <button
+                          type="button"
+                          className={s.fillsBtn}
+                          aria-expanded={fillsOpen}
+                          onClick={() => setOpenFills(fillsOpen ? null : q.key)}
+                        >
+                          Fills {MOCK_AFFECTED_APPS.length} applications
+                          <Icon name="chevron" size={13} className={fillsOpen ? s.fillsChevronOpen : s.fillsChevron} />
+                        </button>
+                        <label className={s.rememberToggle}>
+                          <span className={s.toggleSwitch}>
+                            <input
+                              type="checkbox"
+                              checked={isRemembered}
+                              onChange={(e) => setRemember((prev) => ({ ...prev, [q.key]: e.target.checked }))}
+                              className={s.toggleInput}
+                            />
+                            <span className={s.toggleSlider} />
+                          </span>
+                          <span className={s.rememberText}>Remember</span>
+                        </label>
+                        {renderSaveStatus(saveStates[q.key], () => save(q.key, q.label, currentValue))}
                       </div>
-                      <div className={s.sidebarCount}>
-                        <span className={s.countNumber}>{MOCK_AFFECTED_APPS.length}</span>
-                        <span className={s.countText}>
-                          {MOCK_AFFECTED_APPS.length === 1 ? 'application' : 'applications'}.
-                        </span>
-                      </div>
-                      <div className={s.applicationList}>
-                        {MOCK_AFFECTED_APPS.map((app) => (
-                          <div key={app.id} className={s.applicationItem}>
-                            <div className={s.appIcon}>
-                              <span className={s.appIconLetter}>{app.company.charAt(0)}</span>
-                            </div>
-                            <div className={s.appInfo}>
-                              <div className={s.applicationTitle}>{app.title}</div>
-                              <div className={s.applicationCompany}>{app.company}</div>
-                            </div>
-                            <button className={`${s.starBtn} ${app.starred ? s.starred : ''}`}>
-                              <Icon name="star" size={16} />
-                            </button>
+                      {fillsOpen && (
+                        <div className={s.fillsPanel}>
+                          <div className={s.applicationList}>
+                            {MOCK_AFFECTED_APPS.map((app) => (
+                              <div key={app.id} className={s.applicationItem}>
+                                <div className={s.appIcon}>
+                                  <span className={s.appIconLetter}>{app.company.charAt(0)}</span>
+                                </div>
+                                <div className={s.appInfo}>
+                                  <div className={s.applicationTitle}>{app.title}</div>
+                                  <div className={s.applicationCompany}>{app.company}</div>
+                                </div>
+                                <button type="button" className={`${s.starBtn} ${app.starred ? s.starred : ''}`} aria-label="Star application">
+                                  <Icon name="star" size={14} />
+                                </button>
+                              </div>
+                            ))}
                           </div>
-                        ))}
-                      </div>
-                    </aside>
+                        </div>
+                      )}
+                    </div>
+                    <div className={s.qControl}>
+                      {renderInput(q, currentValue, savedValue, (v) => setDraftValues((prev) => ({ ...prev, [q.key]: v })), () => save(q.key, q.label, currentValue), () => clear(q.key, q.label))}
+                    </div>
                   </div>
                 );
               })}
             </div>
           ))}
+          {Object.keys(questionsByCategory).length === 0 && (
+            <div className={s.locked}>Nothing {filter === 'unanswered' ? 'left to answer' : 'answered yet'}.</div>
+          )}
         </div>
       )}
     </section>
@@ -242,60 +258,32 @@ function renderInput(
     return (
       <div className={s.answerOptions}>
         <button
+          type="button"
+          aria-pressed={value === 'yes'}
           className={`${s.answerButton} ${value === 'yes' ? s.selectedYes : ''}`}
           onClick={() => { onChange('yes'); onSave(); }}
         >
           Yes
         </button>
         <button
+          type="button"
+          aria-pressed={value === 'no'}
           className={`${s.answerButton} ${value === 'no' ? s.selectedNo : ''}`}
           onClick={() => { onChange('no'); onSave(); }}
         >
           No
         </button>
-        {value && <button onClick={onClear} className={s.clearBtn}>Clear</button>}
+        {value && <button type="button" onClick={onClear} className={s.clearBtn}>Clear</button>}
       </div>
     );
   }
 
-  if (inputType === 'number') {
-    return (
-      <div style={{ display: 'flex', gap: '1rem', alignItems: 'center' }}>
-        <input
-          id={`fact-${q.key}`}
-          type="number"
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          onBlur={() => value && value !== savedValue && onSave()}
-          placeholder="Not set — you'll be asked"
-          style={{ flex: 1 }}
-        />
-        {value && <button onClick={onClear} style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', fontSize: '0.875rem' }}>Clear</button>}
-      </div>
-    );
-  }
-
-  if (inputType === 'date') {
-    return (
-      <div style={{ display: 'flex', gap: '1rem', alignItems: 'center' }}>
-        <input
-          id={`fact-${q.key}`}
-          type="date"
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          onBlur={() => value && value !== savedValue && onSave()}
-          style={{ flex: 1 }}
-        />
-        {value && <button onClick={onClear} style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', fontSize: '0.875rem' }}>Clear</button>}
-      </div>
-    );
-  }
-
+  const type = inputType === 'number' ? 'number' : inputType === 'date' ? 'date' : 'text';
   return (
-    <div style={{ display: 'flex', gap: '1rem', alignItems: 'center' }}>
+    <div className={s.qInputRow}>
       <input
         id={`fact-${q.key}`}
-        type="text"
+        type={type}
         value={value}
         onChange={(e) => onChange(e.target.value)}
         onBlur={(e) => {
@@ -303,28 +291,32 @@ function renderInput(
           if (v && v !== savedValue) onSave();
         }}
         placeholder="Not set — you'll be asked"
-        style={{ flex: 1 }}
       />
-      {value && <button onClick={onClear} style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', fontSize: '0.875rem' }}>Clear</button>}
+      {value && <button type="button" onClick={onClear} className={s.clearBtn}>Clear</button>}
     </div>
   );
 }
 
 function renderSaveStatus(state: SaveState | undefined, onRetry?: () => void) {
   if (state === 'saving') {
-    return <span className="muted" style={{ fontSize: '0.875rem', color: 'var(--text-muted)' }}>Saving…</span>;
+    return <span className="muted" style={{ fontSize: '0.75rem', color: 'var(--muted)' }}>Saving…</span>;
   }
   if (state === 'saved') {
-    return <Icon name="check" size={16} className={s.tick} />;
+    return (
+      <span className={s.savedNote}>
+        <Icon name="check" size={13} /> Saved
+      </span>
+    );
   }
   if (state === 'error') {
     return (
-      <span style={{ fontSize: '0.875rem', color: 'var(--bad)' }}>
+      <span style={{ fontSize: '0.75rem', color: 'var(--bad)' }}>
         Failed to save
         {onRetry && (
           <button
+            type="button"
             onClick={onRetry}
-            style={{ background: 'none', border: 'none', color: 'var(--link)', cursor: 'pointer', textDecoration: 'underline', marginLeft: '0.5rem', fontSize: '0.875rem' }}
+            style={{ background: 'none', border: 'none', color: 'var(--accent)', cursor: 'pointer', textDecoration: 'underline', marginLeft: '0.5rem', fontSize: '0.75rem' }}
           >
             Retry
           </button>

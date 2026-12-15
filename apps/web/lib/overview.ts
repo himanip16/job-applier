@@ -6,10 +6,10 @@ import { api, ApiError } from './api';
 /**
  * One poller for /api/overview, however many components want it.
  *
- * The nav bar wants the badge counts and the home page wants the same numbers
- * larger, so both used to run their own interval against the same endpoint —
+ * The nav bar wants the badge counts and the needs-you bar wants the same
+ * numbers, so both used to run their own interval against the same endpoint —
  * two requests every few seconds, out of step with each other, for identical
- * data. Opening devtools on the home page showed a wall of `overview` calls.
+ * data. Opening devtools showed a wall of `overview` calls.
  *
  * This keeps a single timer and a single in-flight request at module scope and
  * fans the result out to subscribers. The timer only runs while something is

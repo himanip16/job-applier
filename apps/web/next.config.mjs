@@ -16,6 +16,12 @@ export default {
      */
     proxyTimeout: 10 * 60 * 1000,
   },
+  async redirects() {
+    return [
+      // The Home page was removed; land on Discover instead.
+      { source: '/', destination: '/discover', permanent: false },
+    ];
+  },
   async rewrites() {
     return [
       {

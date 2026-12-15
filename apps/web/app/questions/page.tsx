@@ -6,5 +6,10 @@ import { AllQuestions } from '../../components/AllQuestions';
 
 export default function QuestionsPage() {
   const router = useRouter();
-  return <AllQuestions onClose={() => router.push('/runs')} />;
+  return (
+    <AllQuestions
+      onClose={() => router.push('/runs')}
+      onNavigateToLibrary={() => router.push('/answers')}
+    />
+  );
 }

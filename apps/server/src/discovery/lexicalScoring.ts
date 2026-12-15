@@ -18,6 +18,13 @@ const FRONTEND_TITLE = /\b(front[- ]?end|ui engineer|ui developer|web ui)\b/i;
 const SPANS_BACKEND = /\b(full[- ]?stack|back[- ]?end)\b/i;
 
 /**
+ * A title that is only mobile. Same sideways step as frontend for a backend
+ * candidate: "Native Mobile" shares the vocabulary and is still a different
+ * job. Full-stack titles are left alone, as with frontend.
+ */
+const MOBILE_TITLE = /\b(mobile|ios|android|react native)\b/i;
+
+/**
  * The most a frontend role scores for a backend candidate. Engineering, and
  * a job they could do, but a step sideways: worth a look, never a top match.
  */
@@ -212,6 +219,8 @@ export function scoreLexically(job: ScorableJob, ctx: ScoringContext): LexicalSc
         ? { tag: 'not engineering', reason: 'The title does not name an engineering role.' }
         : ctx.backend && FRONTEND_TITLE.test(job.title) && !SPANS_BACKEND.test(job.title)
           ? { tag: 'frontend', reason: 'A frontend role; your resume is backend.', cap: FRONTEND_CAP }
+        : ctx.backend && MOBILE_TITLE.test(job.title) && !SPANS_BACKEND.test(job.title)
+          ? { tag: 'mobile', reason: 'A mobile role; your resume is backend.', cap: FRONTEND_CAP }
         : entryLevel
           ? { tag: 'entry level', reason: entryLevel.against! }
           : levelMismatch(job.title, years);

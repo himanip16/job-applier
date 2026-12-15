@@ -45,6 +45,23 @@ export function LeadCard({
 }) {
   const [open, setOpen] = useState(false);
   const element = useRef<HTMLElement>(null);
+  const menuRef = useRef<HTMLDetailsElement>(null);
+  // The ⋯ menu closes on outside click and Escape, like every other popover.
+  useEffect(() => {
+    const close = () => menuRef.current?.removeAttribute('open');
+    const onDown = (e: PointerEvent) => {
+      if (menuRef.current?.hasAttribute('open') && !menuRef.current.contains(e.target as Node)) close();
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') close();
+    };
+    document.addEventListener('pointerdown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('pointerdown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, []);
   useEffect(() => {
     const el = element.current;
     if (!el || lead.status !== 'NEW') return;
@@ -96,7 +113,10 @@ export function LeadCard({
           <div className="jc-meta">
             <span className="jc-company"><Icon name="building" size={13} />{lead.companyName}</span>
             {lead.location ? (
-              <span><Icon name="pin" size={13} />{lead.location}</span>
+              <span className="jc-loc" title={lead.location}>
+                <Icon name="pin" size={13} />
+                <span className="jc-loc-text">{lead.location}</span>
+              </span>
             ) : (
               !lead.remote && (
                 <span className="muted" title="The posting does not say where it is, so it may not be in the country you searched">
@@ -111,12 +131,22 @@ export function LeadCard({
                 {lead.experience.max != null ? `${lead.experience.min}–${lead.experience.max}` : `${lead.experience.min}+`} yrs
               </span>
             )}
-            {lead.postedAt && !Number.isNaN(new Date(lead.postedAt).getTime()) && (
-              <span className="jc-chip" title={`Posted ${new Date(lead.postedAt).toLocaleDateString()}`}>
-                <Icon name="calendar" size={12} />
-                {shortAgo(new Date(lead.postedAt))}
-              </span>
-            )}
+            {lead.postedAt && !Number.isNaN(new Date(lead.postedAt).getTime()) && (() => {
+              const posted = new Date(lead.postedAt);
+              const days = Math.floor((Date.now() - posted.getTime()) / 86_400_000);
+              // Past three weeks a posting is often already closed; say so
+              // rather than let a stale card read as a live opening.
+              const stale = days > 21;
+              return (
+                <span
+                  className={`jc-chip${stale ? ' jc-stale' : ''}`}
+                  title={`Posted ${posted.toLocaleDateString()}${stale ? ` — ${days} days ago, may be closed` : ''}`}
+                >
+                  <Icon name="calendar" size={12} />
+                  {shortAgo(posted)}{stale ? ' · may be closed' : ''}
+                </span>
+              );
+            })()}
             <LeetcodeSignals lead={lead} />
             {(() => {
               const postingHref = safeHref(lead.url);
@@ -164,31 +194,42 @@ export function LeadCard({
           {actionable && lead.status === 'NEW' && (
             <button type="button" disabled={busy} onClick={onShortlist} aria-label={`Save ${lead.title} at ${lead.companyName}`}><Icon name="bookmark" size={14} />Save</button>
           )}
-          {actionable && (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={onApplied}
-              title="You applied to this one yourself — record it and take it out of the queue"
-              aria-label={`Mark ${lead.title} at ${lead.companyName} as already applied`}
+          <details ref={menuRef} className="jc-menu">
+            <summary aria-label={`More actions for ${lead.title} at ${lead.companyName}`} title="More actions">
+              <Icon name="more" size={15} />
+            </summary>
+            <div
+              className="jc-menu-list"
+              onClick={(e) => {
+                if ((e.target as HTMLElement).closest('button')) menuRef.current?.removeAttribute('open');
+              }}
             >
-              <Icon name="checkCircle" size={14} />Already applied
-            </button>
-          )}
-          {actionable && (
-            <button type="button" className="jc-reject" disabled={busy} onClick={onReject} aria-label={`Skip ${lead.title} at ${lead.companyName}`}>
-              <Icon name="x" size={14} />Not for me
-            </button>
-          )}
-          <button
-            type="button"
-            aria-expanded={open}
-            aria-controls={`desc-${lead.id}`}
-            onClick={() => setOpen((o) => !o)}
-          >
-            <Icon name="text" size={14} />{open ? 'Hide description' : 'Description'}
-            <Icon name="chevron" size={13} className={open ? 'chev open' : 'chev'} />
-          </button>
+              {actionable && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={onApplied}
+                  title="You applied to this one yourself — record it and take it out of the queue"
+                >
+                  <Icon name="checkCircle" size={14} />Already applied
+                </button>
+              )}
+              {actionable && (
+                <button type="button" className="jc-reject" disabled={busy} onClick={onReject}>
+                  <Icon name="x" size={14} />Not for me
+                </button>
+              )}
+              <button
+                type="button"
+                aria-expanded={open}
+                aria-controls={`desc-${lead.id}`}
+                onClick={() => setOpen((o) => !o)}
+              >
+                <Icon name="text" size={14} />{open ? 'Hide description' : 'Description'}
+                <Icon name="chevron" size={13} className={open ? 'chev open' : 'chev'} />
+              </button>
+            </div>
+          </details>
         </div>
         <div className="jc-main">
           <a
@@ -250,6 +291,22 @@ function shortAgo(d: Date): string {
  * Missing skills are deliberately not shown - a struck-through tag reads as
  * a mistake, not information.
  */
+/**
+ * Words that can honestly be called a skill on a card. The scorer's shared
+ * terms are raw tokens - "users", "source", "enable" - so only terms on this
+ * list are shown; anything else stays in the score where it belongs.
+ */
+const SKILL_TAGS = new Set([
+  'java', 'python', 'typescript', 'javascript', 'kotlin', 'scala', 'rust', 'golang', 'go',
+  'react', 'vue', 'angular', 'node', 'spring', 'django', 'flask', 'rails',
+  'kafka', 'rabbitmq', 'graphql', 'grpc', 'rest',
+  'postgres', 'postgresql', 'mysql', 'mongodb', 'redis', 'elasticsearch', 'cassandra',
+  'aws', 'gcp', 'azure', 'docker', 'kubernetes', 'terraform', 'linux', 'bash',
+  'spark', 'tensorflow', 'pytorch', 'scikit', 'pandas', 'numpy',
+  'swift', 'dart', 'flutter', 'ios', 'android',
+  'git', 'jenkins', 'agile', 'scrum', 'microservices',
+]);
+
 function MatchTags({
   reasons,
 }: {
@@ -259,7 +316,7 @@ function MatchTags({
     capped?: string | { tag: string; reason: string };
   };
 }) {
-  const readable = (t: string) => t.length > 3 && !/['’]/.test(t);
+  const readable = (t: string) => t.length > 1 && SKILL_TAGS.has(t);
   const shared = [...new Set(reasons.sharedTerms ?? [])].filter(readable).slice(0, 3);
   const capped =
     typeof reasons.capped === 'string' ? { tag: 'entry level', reason: reasons.capped } : reasons.capped;

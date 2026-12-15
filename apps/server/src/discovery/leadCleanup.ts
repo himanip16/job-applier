@@ -58,7 +58,7 @@ const WRONG_DOMAIN: { rule: string; pattern: RegExp; unless?: RegExp }[] = [
   {
     rule: 'sales',
     pattern:
-      /\b(account (executive|manager|director|partner)|sales|seller|business development|bdr|sdr|quota|revenue (manager|lead)|gtm|go[- ]to[- ]market|pre[- ]?sales|solutions? (engineer|architect|consultant|specialist)|customer success|technical account|renewals?|channel (manager|partner)|partnerships?|commercial (manager|director|lead)|growth (manager|lead|marketer))\b/i,
+      /\b(account (executive|manager|director|partner)|sales|seller|business development|bdr|sdr|quota|revenue (manager|lead)|gtm|go[- ]to[- ]market|pre[- ]?sales|solutions? (engineer|architect|consultant|specialist)|customer success|technical account|renewals?|channel (manager|partner)|partnerships?|commercial|growth (manager|lead|marketer))\b/i,
   },
   {
     rule: 'marketing & comms',
@@ -113,6 +113,15 @@ const WRONG_DOMAIN: { rule: string; pattern: RegExp; unless?: RegExp }[] = [
     rule: 'hardware & non-software engineering',
     pattern:
       /\b(mechanical|electrical|electronics|hardware|firmware|embedded|asic|fpga|verilog|rtl design|silicon|semiconductor|photonic|optical|thermal|civil|structural|chemical|process engineer|manufacturing|industrial|packaging|robotics technician|technician|field service|maintenance|welding|cnc|hvac|automotive|aerospace|avionics|geotechnical|mining|drilling)\b/i,
+  },
+  {
+    rule: 'network & telecom',
+    // "Corporate Network Engineer", "Network Architect": real jobs, none of
+    // them software engineering. A "Network Software Engineer" still counts -
+    // the software word wins.
+    pattern:
+      /\b(network|telecom\w*|telecommunication\w*)\s+(engineer|engineering|architect|administrator|admin|specialist|operations)\b|\b(corporate|enterprise|campus)\s+network\b/i,
+    unless: /\b(software|developer|sde|swe|programmer)\b/i,
   },
   {
     rule: 'qa & test',
@@ -211,7 +220,7 @@ const OFFERS_RELOCATION =
  * foreign place does not pass, whatever else it says.
  */
 const FOREIGN_PLACE =
-  /\b(united states|u\.?s\.?a?\b|usa|canada|mexico|brazil|argentina|chile|colombia|united kingdom|u\.?k\.?\b|england|scotland|wales|ireland|france|germany|spain|portugal|italy|netherlands|belgium|luxembourg|switzerland|austria|poland|czech|slovak|hungary|romania|bulgaria|greece|turkey|sweden|norway|denmark|finland|iceland|estonia|latvia|lithuania|ukraine|israel|uae|dubai|abu dhabi|saudi|qatar|doha|bahrain|kuwait|egypt|nigeria|kenya|south africa|australia|new zealand|japan|tokyo|osaka|china|beijing|shanghai|shenzhen|hong kong|taiwan|taipei|singapore|malaysia|kuala lumpur|indonesia|jakarta|thailand|bangkok|vietnam|hanoi|philippines|manila|south korea|korea|seoul|pakistan|bangladesh|sri lanka|nepal|new york|san francisco|bay area|seattle|austin|boston|chicago|denver|atlanta|los angeles|san jose|palo alto|mountain view|menlo park|sunnyvale|santa clara|cupertino|redmond|washington,? d\.?c|dallas|houston|phoenix|portland|miami|philadelphia|pittsburgh|detroit|minneapolis|salt lake|san diego|toronto|vancouver|montreal|ottawa|london|manchester|edinburgh|dublin|cambridge|oxford|paris|berlin|munich|hamburg|frankfurt|stuttgart|amsterdam|rotterdam|brussels|zurich|geneva|vienna|madrid|barcelona|lisbon|milan|rome|warsaw|cracow|krakow|prague|budapest|bucharest|sofia|athens|stockholm|oslo|copenhagen|helsinki|tallinn|riga|vilnius|kyiv|tel aviv|istanbul|cairo|lagos|nairobi|cape town|johannesburg|sydney|melbourne|brisbane|perth|auckland|wellington|s[ãa]o paulo|rio de janeiro|buenos aires|santiago|bogot[áa]|lima|mexico city|guadalajara|monterrey|emea|apac|latam|anz)\b/i;
+  /\b(united states|u\.?s\.?a?\b|usa|canada|mexico|brazil|argentina|chile|colombia|united kingdom|u\.?k\.?\b|england|scotland|wales|ireland|france|germany|spain|portugal|italy|netherlands|belgium|luxembourg|switzerland|austria|poland|czech|slovak|hungary|romania|bulgaria|greece|turkey|sweden|norway|denmark|finland|iceland|estonia|latvia|lithuania|ukraine|israel|uae|dubai|abu dhabi|saudi|qatar|doha|bahrain|kuwait|egypt|nigeria|kenya|south africa|australia|new zealand|japan|tokyo|osaka|china|beijing|shanghai|shenzhen|hong kong|taiwan|taipei|singapore|malaysia|kuala lumpur|indonesia|jakarta|thailand|bangkok|vietnam|hanoi|philippines|manila|south korea|korea|seoul|pakistan|bangladesh|sri lanka|nepal|new york|san francisco|bay area|seattle|austin|boston|chicago|denver|atlanta|los angeles|san jose|palo alto|mountain view|menlo park|sunnyvale|santa clara|cupertino|redmond|washington,? d\.?c|dallas|houston|phoenix|portland|miami|philadelphia|pittsburgh|detroit|minneapolis|salt lake|san diego|toronto|vancouver|montreal|ottawa|london|manchester|edinburgh|dublin|cambridge|oxford|paris|berlin|munich|hamburg|frankfurt|stuttgart|amsterdam|rotterdam|brussels|zurich|geneva|vienna|madrid|barcelona|lisbon|milan|rome|warsaw|cracow|krakow|prague|budapest|bucharest|sofia|athens|stockholm|oslo|copenhagen|helsinki|tallinn|riga|vilnius|kyiv|tel aviv|istanbul|cairo|lagos|nairobi|cape town|johannesburg|sydney|melbourne|brisbane|perth|auckland|wellington|s[ãa]o paulo|rio de janeiro|buenos aires|santiago|bogot[áa]|lima|mexico city|guadalajara|monterrey|emea|apac|latam|anz|vietnam|ho chi minh|hanoi|thailand|bangkok|chiang mai|indonesia|jakarta|surabaya|philippines|manila|cebu|malaysia|kuala lumpur|penang|south korea|seoul|busan|incheon|pakistan|karachi|lahore|islamabad|bangladesh|dhaka|sri lanka|colombo|nepal|kathmandu|ukraine|kyiv|lviv|romania|bucharest|cluj|hungary|budapest|czech|prague|brno|austria|vienna|belgium|brussels|antwerp|denmark|copenhagen|finland|helsinki|norway|oslo|bergen|greece|athens|turkey|istanbul|ankara|israel|jerusalem|egypt|cairo|morocco|tunisia|ghana|accra|ethiopia|new zealand|auckland|wellington|serbia|belgrade|croatia|zagreb|slovakia|bratislava|slovenia|ljubljana|lithuania|vilnius|latvia|riga|estonia|tallinn|iceland|reykjavik|luxembourg|malta|cyprus|nicosia|valletta|latin america)\b/i;
 
 /** US state codes, only where a comma makes them a location. */
 const US_STATE =
@@ -309,8 +318,14 @@ export function openToIndia(location: string | null | undefined, remote: WorkMod
   const evidence = extractEvidence(body, '');
   if (FOREIGN_PLACE.test(where) || US_STATE.test(where)) {
     if (evidence.requiresExistingAuthorization.state === 'yes' || evidence.sponsorship.state === 'no') return false;
-    // Silence is unconfirmed, not a claim that the employer will sponsor.
-    return true;
+    // A foreign seat is only open to someone in India when the posting says
+    // so: visa sponsorship or relocation on offer. Silence is not a yes -
+    // "Tokyo" and "Remote - Colombia" used to walk straight through here.
+    return (
+      evidence.sponsorship.state === 'yes' ||
+      evidence.relocation.state === 'yes' ||
+      OFFERS_RELOCATION.test(body)
+    );
   }
   return true;
 

@@ -117,6 +117,17 @@ export default function DiscoverPage() {
       } catch {}
     }
     const fromUrl = viewFromQuery(search);
+    // The list should show the country the last search was pointed at, not
+    // every job ever found. An explicit country parameter - even an empty
+    // one, meaning "Any country" - always wins over that default.
+    if (!new URLSearchParams(search).has('country')) {
+      let saved = '';
+      try {
+        saved = window.localStorage.getItem('ja.searchCountry') ?? '';
+      } catch {}
+      const code = saved === WORLDWIDE ? '' : countryByCode(saved)?.code;
+      if (code) fromUrl.country = code;
+    }
     setView((v) => ({ ...v, ...fromUrl }));
     setTyped(fromUrl.q ?? '');
     setPage(pageFromQuery(search));
@@ -412,12 +423,20 @@ export default function DiscoverPage() {
             (unknown ? ` ${unknown} posting page${unknown === 1 ? '' : 's'} gave no clear answer, so ${unknown === 1 ? 'it was' : 'they were'} kept.` : ''),
         );
       }
-      // A refresh that fails after the action itself succeeded is not the
-      // action failing - say so instead of reporting the whole thing as lost.
-      await load().catch((e) => {
-        console.error('[discover] could not refresh the list after the action', e);
-        setError(`Finished, but the list could not refresh: ${(e as Error).message}`);
-      });
+      // The list should show what was just searched: point its country filter
+      // at the same place. change() refetches on its own; when the filter is
+      // already there, a plain reload is enough.
+      const listCountry = worldwide ? '' : c;
+      if (view.country !== listCountry) {
+        change({ country: listCountry });
+      } else {
+        // A refresh that fails after the action itself succeeded is not the
+        // action failing - say so instead of reporting the whole thing as lost.
+        await load().catch((e) => {
+          console.error('[discover] could not refresh the list after the action', e);
+          setError(`Finished, but the list could not refresh: ${(e as Error).message}`);
+        });
+      }
     } catch (e) {
       const err = e as Error;
       console.error(`[discover] "${action}" failed`, err);
@@ -802,7 +821,9 @@ export default function DiscoverPage() {
                   <span>Delete old low-scoring jobs<span className={styles.menuHint}>Delete jobs older and lower-scoring than you choose, after a preview</span></span>
                 </button>
                 <div className={styles.menuGroup}>Apply</div>
-                <div className={styles.prefs}>
+                {/* Clicks inside the preferences are not menu picks: without
+                    this the menu's own close-on-click shuts it on every toggle. */}
+                <div className={styles.prefs} onClick={(e) => e.stopPropagation()}>
                   <ApplyPreferences prefs={prefs} onChange={setPrefs} />
                 </div>
                 <div className={styles.menuDivider} />
@@ -952,15 +973,14 @@ export default function DiscoverPage() {
           </div>
         )}
 
-        <div className={`row ${styles.spaceBetween}`}>
-          <Pager page={page} pages={pageInfo.pages} total={pageInfo.total} limit={view.limit} shown={leads.length} onPage={setPage} />
-          <label className={`row small muted ${styles.gap04} ${styles.marginTop09}`}>
-            Per page
-            <select value={view.limit} onChange={(e) => change({ limit: Number(e.target.value) })}>
-              {[10, 25, 50, 100].map((n) => <option key={n} value={n}>{n}</option>)}
-            </select>
-          </label>
-        </div>
+        <Pager
+          page={page}
+          pages={pageInfo.pages}
+          total={pageInfo.total}
+          limit={view.limit}
+          onPage={setPage}
+          onLimit={(limit) => change({ limit })}
+        />
       </div>
 
       {cleaning && (

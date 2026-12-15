@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, useRef } from 'react';
+import { useEffect, useState, useRef, type ReactNode } from 'react';
 import { api } from '../lib/api';
 import { QuestionnaireFlow, Application, Question, QuestionType } from './QuestionnaireFlow';
 import s from './questionnaire.module.css';
@@ -88,8 +88,28 @@ function convertToQuestions(
     .filter(q => q.affectedApplications.length > 0);
 }
 
+function Notice({ kind, children, onDismiss }: {
+  kind: 'note' | 'error';
+  children: ReactNode;
+  onDismiss: () => void;
+}) {
+  return (
+    <div
+      className={`${s.toast} ${kind === 'error' ? s.toastError : s.toastNote}`}
+      role={kind === 'error' ? 'alert' : 'status'}
+    >
+      <span>{children}</span>
+      <button className={s.toastClose} onClick={onDismiss} aria-label="Dismiss">×</button>
+    </div>
+  );
+}
+
 /** One answer is confirmed once, then written to every compatible waiting form. */
-export function AllQuestions({ onClose, auto = false }: { onClose: () => void; auto?: boolean }) {
+export function AllQuestions({ onClose, onNavigateToLibrary, auto = false }: {
+  onClose: () => void;
+  onNavigateToLibrary?: () => void;
+  auto?: boolean;
+}) {
   const [queue, setQueue] = useState<QuestionQueue | null>(null);
   const [questions, setQuestions] = useState<Question[]>([]);
   const [busy, setBusy] = useState(false);
@@ -98,6 +118,8 @@ export function AllQuestions({ onClose, auto = false }: { onClose: () => void; a
   const [answered, setAnswered] = useState<Set<string>>(new Set());
   const [skipped, setSkipped] = useState<Set<string>>(new Set());
   const [cancelledApps, setCancelledApps] = useState<Set<string>>(new Set());
+  const processedRef = useRef(new Set<string>());
+  const cancelledRef = useRef(new Set<string>());
   const [priorityBusy, setPriorityBusy] = useState<string | null>(null);
   const loadVersion = useRef(0);
 
@@ -106,9 +128,7 @@ export function AllQuestions({ onClose, auto = false }: { onClose: () => void; a
     const next = await api<QuestionQueue>('/api/questions');
     if (version !== loadVersion.current) return next;
     setQueue(next);
-    const processed = new Set([...answered, ...skipped]);
-    const convertedQuestions = convertToQuestions(next.groups, processed, cancelledApps);
-    setQuestions(convertedQuestions);
+    setQuestions(convertToQuestions(next.groups, processedRef.current, cancelledRef.current));
     return next;
   }
 
@@ -132,6 +152,12 @@ export function AllQuestions({ onClose, auto = false }: { onClose: () => void; a
     return () => { mounted = false; loadVersion.current++; };
   }, []);
 
+  useEffect(() => {
+    if (!note) return;
+    const t = setTimeout(() => setNote(null), 4000);
+    return () => clearTimeout(t);
+  }, [note]);
+
   async function handleAnswer(questionId: string, answer: any, remember: boolean) {
     loadVersion.current++;
     setBusy(true); setError(null); setNote(null);
@@ -147,6 +173,7 @@ export function AllQuestions({ onClose, auto = false }: { onClose: () => void; a
       });
 
       if (result.results[0]?.ok) {
+        processedRef.current.add(questionId);
         setAnswered(prev => new Set(prev).add(questionId));
         setQuestions(prev => prev.filter(q => q.id !== questionId));
         setQueue(prev => prev && {
@@ -172,6 +199,7 @@ export function AllQuestions({ onClose, auto = false }: { onClose: () => void; a
 
   async function handleSkip(questionId: string) {
     // Skip removes the question without saving, but track it so it never reappears
+    processedRef.current.add(questionId);
     setSkipped(prev => new Set(prev).add(questionId));
     setQuestions(prev => prev.filter(q => q.id !== questionId));
     setQueue(prev => prev && {
@@ -208,6 +236,7 @@ export function AllQuestions({ onClose, auto = false }: { onClose: () => void; a
       // await api(`/api/applications/${appId}/cancel`, { method: 'POST' });
 
       // Track cancelled app so its questions never reappear
+      cancelledRef.current.add(appId);
       setCancelledApps(prev => new Set(prev).add(appId));
 
       const drop = (apps: { id: string }[]) => apps.filter(a => a.id !== appId);
@@ -267,27 +296,31 @@ export function AllQuestions({ onClose, auto = false }: { onClose: () => void; a
             </span>
           </div>
         </div>
-        {note && <p className={s.notice} style={{ color: 'var(--forest)', background: '#eaf3e3', padding: '12px 16px', borderRadius: '12px', margin: '20px 0' }}>{note}</p>}
-        {error && <p className={s.notice} style={{ color: '#8c1d12', background: '#f8d9d3', padding: '12px 16px', borderRadius: '12px', margin: '20px 0' }}>{error}</p>}
+        {note && <Notice kind="note" onDismiss={() => setNote(null)}>{note}</Notice>}
+        {error && <Notice kind="error" onDismiss={() => setError(null)}>{error}</Notice>}
       </div>
     );
   }
 
   return (
     <div className={s.page}>
-      {note && <p className={s.notice} style={{ color: 'var(--forest)', background: '#eaf3e3', padding: '12px 16px', borderRadius: '12px', margin: '20px 0' }}>{note}</p>}
-      {error && <p className={s.notice} style={{ color: '#8c1d12', background: '#f8d9d3', padding: '12px 16px', borderRadius: '12px', margin: '20px 0' }}>{error}</p>}
+      {note && <Notice kind="note" onDismiss={() => setNote(null)}>{note}</Notice>}
+      {error && <Notice kind="error" onDismiss={() => setError(null)}>{error}</Notice>}
       <QuestionnaireFlow
         title="Answer once"
         questions={questions}
         initialIndex={0}
         onAnswer={handleAnswer}
         onSkip={handleSkip}
-        onNavigateToLibrary={() => window.location.href = '/answers'}
+        onNavigateToLibrary={onNavigateToLibrary}
         onSaveAndClose={onClose}
         onFinish={handleFinish}
         onToggleStar={handleToggleStar}
-        onCancelApplication={handleCancelApplication}
+        onCancelApplication={(id) => {
+          if (window.confirm('Remove this application? Its questions will be dropped.')) {
+            void handleCancelApplication(id);
+          }
+        }}
         removesAnswered
         answeredCount={answered.size}
         totalCount={answered.size + skipped.size + questions.length}
