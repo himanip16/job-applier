@@ -47,6 +47,7 @@ export function ConfirmAutoApplyDialog({
       if (!items.length) return;
       const first = items[0];
       const last = items[items.length - 1];
+      if (!first || !last) return;
       const active = document.activeElement;
       if (!root.contains(active)) {
         e.preventDefault();

@@ -18,7 +18,6 @@ const PAGE_TITLES: Record<string, string> = {
   watchlist: 'Watchlist',
   runs: 'Applications',
   applications: 'Application',
-  outreach: 'Networking',
   tracker: 'Interviews',
   resume: 'Resume Studio',
   answers: 'Answer Library',

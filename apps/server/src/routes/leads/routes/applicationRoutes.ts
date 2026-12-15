@@ -84,7 +84,10 @@ export function registerApplicationRoutes(app: FastifyInstance, requireProfile: 
         for (let i = 0; i < uniqueIds.length; i += BATCH_SIZE) {
           const batch = uniqueIds.slice(i, i + BATCH_SIZE);
           const results = await Promise.allSettled(
-            batch.map(async (id) => {
+            batch.map(async (id): Promise<
+              | { id: string; success: true; applicationId: string; alreadyRunning?: boolean }
+              | { id: string; success: false; error: string; code?: string }
+            > => {
               try {
                 // Pass manual: false to enforce eligibility rules for bulk apply
                 const prepared = await prepareApplication(profile.id, id, { requiresReview, writeCoverLetter, manual: false, fastMode });

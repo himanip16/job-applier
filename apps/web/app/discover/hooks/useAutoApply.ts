@@ -231,11 +231,11 @@ export function useAutoApply({
     }
     setApplying(null);
     const failedIds = Object.keys(failed);
-    setLeadErrors(Object.fromEntries(failedIds.map((id) => [id, failed[id].error])));
+    setLeadErrors(Object.fromEntries(failedIds.map((id) => [id, failed[id]?.error ?? 'Could not queue it.'])));
     // Keep only genuinely retryable failures selected: the ones that need a
     // human, are already running, or were already submitted would just fail
     // the same way again.
-    const retryableIds = failedIds.filter((id) => !NON_RETRYABLE.has(failed[id].code ?? ''));
+    const retryableIds = failedIds.filter((id) => !NON_RETRYABLE.has(failed[id]?.code ?? ''));
     setPicked(retryableIds);
     const ok = ids.length - failedIds.length;
     // Build the message from actual counts

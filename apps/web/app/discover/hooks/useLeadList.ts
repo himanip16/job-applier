@@ -43,9 +43,11 @@ export function useLeadList(
     /** The server can clamp the page; hand the correction back. */
     onPage: (page: number) => void;
     onFetchError: (e: unknown) => void;
+    /** A fetch landed; lets the page clear the notice that fetch failure left. */
+    onFetchOk?: () => void;
   },
 ): LeadList {
-  const { enabled, onPage, onFetchError } = options;
+  const { enabled, onPage, onFetchError, onFetchOk } = options;
   const [leads, setLeads] = useState<Lead[]>([]);
   const [counts, setCounts] = useState<Record<string, number>>({});
   const [facets, setFacets] = useState(EMPTY_FACETS);
@@ -61,32 +63,41 @@ export function useLeadList(
   visibleListKey.current = listKey;
   const displayedListKey = useRef<string | null>(null);
 
+  const onPageRef = useRef(onPage);
+  onPageRef.current = onPage;
+  const onFetchErrorRef = useRef(onFetchError);
+  onFetchErrorRef.current = onFetchError;
+  const onFetchOkRef = useRef(onFetchOk);
+  onFetchOkRef.current = onFetchOk;
+
   const fetchList = useCallback(
     async (background = false) => {
       const key = queryString(view, page);
       // A mutation can finish after the user has switched tabs. Its old callback
       // must not fetch or replace the newly selected tab.
-      if (visibleListKey.current !== key) return;
+      if (visibleListKey.current !== key) {
+        setLoading(false);
+        return;
+      }
       const version = ++listVersion.current;
       listRequest.current?.abort();
       const controller = new AbortController();
       listRequest.current = controller;
-      const apply = (l: LeadPage) => {
-        displayedListKey.current = key;
-        setLeads(l.leads);
+      const apply = (l: LeadPage, isCached = false) => {
+        const keepCurrentRows = isCached && displayedListKey.current !== key;
+        if (!keepCurrentRows) displayedListKey.current = key;
+        if (!keepCurrentRows) setLeads(l.leads);
         setCounts(l.counts);
         setFacets(l.facets ?? EMPTY_FACETS);
         setPageInfo({ total: l.total, pages: l.pages, maxRescoreBatch: l.maxRescoreBatch });
         setLoadFailed(false);
-        if (l.page !== page) onPage(l.page);
+        onFetchOkRef.current?.();
+        if (!isCached && l.page !== page) onPageRef.current(l.page);
       };
       const cached = listCache.current.get(key);
-      if (cached && Date.now() - cached.at < CACHE_TTL_MS) {
-        apply(cached.data);
-        setLoading(false);
-      } else {
-        setLoading(!background && displayedListKey.current !== key);
-      }
+      const cacheHit = cached && Date.now() - cached.at < CACHE_TTL_MS;
+      if (cacheHit) apply(cached.data, true);
+      setLoading(cacheHit ? false : !background && displayedListKey.current !== key);
       try {
         const l = await api<LeadPage>(`/api/leads?${key}`, { signal: controller.signal });
         if (controller.signal.aborted || version !== listVersion.current || visibleListKey.current !== key) return;
@@ -96,7 +107,7 @@ export function useLeadList(
         apply(l);
       } catch (error) {
         if (!controller.signal.aborted && version === listVersion.current && visibleListKey.current === key) {
-          setLoadFailed(true);
+          if (displayedListKey.current !== key) setLoadFailed(true);
           throw error;
         }
       } finally {
@@ -119,14 +130,21 @@ export function useLeadList(
     listCache.current.clear();
     listRequest.current?.abort();
     listVersion.current++;
+    setLoading(false);
   }, []);
 
   const updateRows = useCallback((updater: (rows: Lead[]) => Lead[]) => {
-    setLeads(updater);
+    setLeads((rows) => {
+      const next = updater(rows);
+      for (const [key, cached] of listCache.current) {
+        listCache.current.set(key, {
+          ...cached,
+          data: { ...cached.data, leads: updater(cached.data.leads) },
+        });
+      }
+      return next;
+    });
   }, []);
-
-  const onFetchErrorRef = useRef(onFetchError);
-  onFetchErrorRef.current = onFetchError;
 
   useEffect(() => {
     if (!enabled) return;

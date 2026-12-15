@@ -1,6 +1,6 @@
 'use client';
 
-import { ErrorNotice } from './ErrorNotice';
+import { ErrorNotice } from '../../../components/ErrorNotice';
 import styles from '../discover.module.css';
 
 /**

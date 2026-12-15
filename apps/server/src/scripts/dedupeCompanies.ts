@@ -1,15 +1,21 @@
 /**
- * Merge duplicate companies that share the same normalized name.
+ * Merge duplicate companies that share the same normalized name AND source.
  *
  * The companies table is unique on (source, handle), but the same employer
- * ends up listed once per board slug variant or per source ("Abnormal AI" on
- * greenhouse twice, "Adobe" on careers-page and workday). Each duplicate row
- * is crawled separately and counts separately on the watch list.
+ * ends up listed once per board slug variant ("Abnormal AI" on greenhouse as
+ * both "abnormal" and "abnormalsecurity"). Each duplicate row is crawled
+ * separately and counts separately on the watch list.
  *
- * For every name group this picks one survivor - the row with the most catalog
- * postings, then the most recent successful crawl, then a verified row - and
- * deletes the rest. Deleting a company cascades its postings and snapshots;
- * job leads keep their rows with companyId/postingId set to null.
+ * Same-name rows on DIFFERENT sources are not merged automatically - they can
+ * be different employers that share a name, or the same company on two boards
+ * where only one slug is right. Those groups are printed under REVIEW for a
+ * human to decide.
+ *
+ * For every mergeable group this picks one survivor - verified first, then
+ * most postings, then most recent successful crawl - repoints the losers'
+ * job leads onto the survivor, and deletes the losers inside one transaction
+ * per group. Deleting a company cascades its postings, snapshots, limits and
+ * exposures; leads keep their rows.
  *
  *   tsx src/scripts/dedupeCompanies.ts          # print the plan only
  *   tsx src/scripts/dedupeCompanies.ts --apply  # delete the losers
@@ -20,28 +26,53 @@ const APPLY = process.argv.includes('--apply');
 
 const nameKey = (name: string) => name.trim().toLowerCase().replace(/\s+/g, ' ');
 
-function rank(c: {
+type Row = {
   id: string;
-  postings: number;
-  lastSuccessAt: Date | null;
+  name: string;
+  source: string;
+  handle: string;
   verifiedAt: Date | null;
+  lastSuccessAt: Date | null;
   lastCrawledAt: Date | null;
-}) {
+  postings: number;
+  leads: number;
+};
+
+// Verified boards first: an unverified row with more postings can still be
+// the wrong slug, while a verified one is known-good.
+function rank(c: Row): readonly number[] {
   return [
+    c.verifiedAt ? 1 : 0,
     c.postings,
     c.lastSuccessAt?.getTime() ?? 0,
-    c.verifiedAt ? 1 : 0,
     c.lastCrawledAt?.getTime() ?? 0,
-  ] as const;
+  ];
 }
 
-function better(a: ReturnType<typeof rank>, b: ReturnType<typeof rank>) {
-  for (let i = 0; i < a.length; i++) {
-    const av = a[i] ?? 0;
-    const bv = b[i] ?? 0;
+function better(a: Row, b: Row) {
+  const ra = rank(a);
+  const rb = rank(b);
+  for (let i = 0; i < ra.length; i++) {
+    const av = ra[i] ?? 0;
+    const bv = rb[i] ?? 0;
     if (av !== bv) return av > bv;
   }
-  return false;
+  return a.id < b.id;
+}
+
+async function mergeGroup(keep: Row, drop: Row[]) {
+  await prisma.$transaction(async (tx) => {
+    for (const loser of drop) {
+      // Leads survive the company delete but would lose their company link;
+      // repoint them at the survivor first so filters and "hide company"
+      // keep working.
+      await tx.jobLead.updateMany({
+        where: { companyId: loser.id },
+        data: { companyId: keep.id },
+      });
+      await tx.company.delete({ where: { id: loser.id } });
+    }
+  });
 }
 
 async function main() {
@@ -50,45 +81,77 @@ async function main() {
     orderBy: { name: 'asc' },
   });
 
-  const groups = new Map<string, typeof companies>();
+  const byName = new Map<string, Row[]>();
   for (const c of companies) {
+    const row: Row = {
+      id: c.id,
+      name: c.name,
+      source: c.source,
+      handle: c.handle,
+      verifiedAt: c.verifiedAt,
+      lastSuccessAt: c.lastSuccessAt,
+      lastCrawledAt: c.lastCrawledAt,
+      postings: c._count.postings,
+      leads: c._count.leads,
+    };
     const key = nameKey(c.name);
-    const group = groups.get(key) ?? [];
-    group.push(c);
-    groups.set(key, group);
+    const group = byName.get(key) ?? [];
+    group.push(row);
+    byName.set(key, group);
   }
 
-  const dupes = [...groups.entries()].filter(([, g]) => g.length > 1);
-  console.log(`${companies.length} companies, ${dupes.length} duplicate name groups\n`);
+  const mergeable: { name: string; keep: Row; drop: Row[] }[] = [];
+  const review: { name: string; rows: Row[] }[] = [];
 
+  for (const [key, group] of byName) {
+    if (group.length < 2) continue;
+    const sources = new Set(group.map((r) => r.source));
+    if (sources.size > 1) {
+      // Cross-source duplicates need a human: same name on two boards may be
+      // the same employer twice or two employers that happen to share one.
+      review.push({ name: key, rows: group });
+    }
+    const bySource = new Map<string, Row[]>();
+    for (const r of group) {
+      const g = bySource.get(r.source) ?? [];
+      g.push(r);
+      bySource.set(r.source, g);
+    }
+    for (const rows of bySource.values()) {
+      if (rows.length < 2) continue;
+      const sorted = [...rows].sort((a, b) => (better(a, b) ? -1 : better(b, a) ? 1 : 0));
+      const keep = sorted[0];
+      if (keep) mergeable.push({ name: key, keep, drop: sorted.slice(1) });
+    }
+  }
+
+  console.log(`${companies.length} companies`);
+  console.log(`\n== MERGE (same name + same source): ${mergeable.length} groups ==`);
   let removed = 0;
-  for (const [key, group] of dupes) {
-    const scored = group.map((c) => ({
-      c,
-      r: rank({
-        id: c.id,
-        postings: c._count.postings,
-        lastSuccessAt: c.lastSuccessAt,
-        verifiedAt: c.verifiedAt,
-        lastCrawledAt: c.lastCrawledAt,
-      }),
-    }));
-    scored.sort((a, b) => (better(a.r, b.r) ? -1 : better(b.r, a.r) ? 1 : a.c.id.localeCompare(b.c.id)));
-    const keep = scored[0];
-    const drop = scored.slice(1);
-    if (!keep) continue;
-
-    console.log(`"${key}" — keep ${keep.c.source}:${keep.c.handle} (${keep.c._count.postings} postings)`);
+  for (const { name, keep, drop } of mergeable) {
+    console.log(`"${name}" — keep ${keep.source}:${keep.handle}${keep.verifiedAt ? ' (verified)' : ''} (${keep.postings} postings)`);
     for (const d of drop) {
-      console.log(`    drop ${d.c.source}:${d.c.handle} (${d.c._count.postings} postings, ${d.c._count.leads} leads)`);
+      console.log(`    drop ${d.source}:${d.handle} (${d.postings} postings, ${d.leads} leads)`);
       if (APPLY) {
-        await prisma.company.delete({ where: { id: d.c.id } });
+        await mergeGroup(keep, [d]);
         removed++;
       }
     }
   }
 
-  console.log(APPLY ? `\nRemoved ${removed} duplicate rows.` : '\nDry run — pass --apply to delete the losers.');
+  console.log(`\n== REVIEW (same name, different sources): ${review.length} groups ==`);
+  for (const { name, rows } of review) {
+    console.log(`"${name}"`);
+    for (const r of rows) {
+      console.log(`    ${r.source}:${r.handle} (${r.postings} postings${r.verifiedAt ? ', verified' : ''})`);
+    }
+  }
+
+  console.log(
+    APPLY
+      ? `\nRemoved ${removed} duplicate rows.`
+      : '\nDry run — pass --apply to delete the losers.',
+  );
 }
 
 main()

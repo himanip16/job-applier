@@ -5,24 +5,32 @@ import Link from 'next/link';
 import { countryByCode, countryFromText } from '@ja/shared/countries';
 import { api, ApiError, needsProfile } from '../../lib/api';
 import { Icon, type IconName } from '../../components/Icon';
-import { ErrorNotice } from '../../components/ErrorNotice';
 import { ApplyPreferences, useApplyPrefs } from './components/ApplyPreferences';
 import { AttentionBanner } from './components/AttentionBanner';
 import { CleanupDialog } from './components/CleanupDialog';
+import { ConfirmAutoApplyDialog } from './components/ConfirmAutoApplyDialog';
 import { CountryDialog, WORLDWIDE, type CountryAction } from './components/CountryDialog';
 import { FilterBar } from './components/FilterBar';
 import { LeadCard, leadSkillTags } from './components/LeadCard';
+import { Notice, type NoticeData } from './components/Notice';
 import { Pager } from './components/Pager';
 import { RejectDialog } from './components/RejectDialog';
 import { SearchReportPanel } from './components/SearchReportPanel';
 import { SelectionBar } from './components/SelectionBar';
-import type { FindRun, Lead, LeadPage, RescoreResult, SearchReport } from './types';
+import { Welcome } from './components/Welcome';
+import { useAutoApply, AUTO_APPLY_MIN_MATCH, BULK_APPLY_CAP } from './hooks/useAutoApply';
+import { useLeadList } from './hooks/useLeadList';
+import { useSearchProgress } from './hooks/useSearchProgress';
+import type { FindRun, Lead, RescoreResult, SearchReport } from './types';
 import { missingSteps, useSetupStatus } from '../../lib/setup';
 import { DEFAULT_VIEW, FILTER_KEYS, isDefault, pageFromQuery, queryString, viewFromQuery, type View } from './view';
 import styles from './discover.module.css';
 
 /** Where the last view is kept, for the nav link's bare /discover. */
 const VIEW_KEY = 'discover.view';
+
+/** The title the list-fetch failure notice carries, so a later success can clear just it. */
+const LIST_ERROR_TITLE = "Couldn't load jobs";
 
 const TABS: { status: string; label: string; icon: IconName }[] = [
   { status: 'NEW', label: 'For you', icon: 'sparkles' },
@@ -33,39 +41,18 @@ const TABS: { status: string; label: string; icon: IconName }[] = [
   { status: 'ALL', label: 'All jobs', icon: 'list' },
 ];
 
-/** The match score, in percent, that "Auto-apply" treats as good enough. */
-const AUTO_APPLY_MIN_MATCH = 70;
-
-const EMPTY_FACETS: LeadPage['facets'] = { companies: [], cities: [], tiers: [] };
-
-interface SearchProgress {
-  phase: 'reading' | 'scoring' | 'done';
-  startedAt: string;
-  companiesTotal: number;
-  companiesDone: number;
-  newLeads: number;
-}
-
 export default function DiscoverPage() {
-  const [leads, setLeads] = useState<Lead[]>([]);
-  const [counts, setCounts] = useState<Record<string, number>>({});
-  const [facets, setFacets] = useState(EMPTY_FACETS);
   const [categories, setCategories] = useState<string[]>([]);
   const [report, setReport] = useState<SearchReport | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
-  const [flash, setFlash] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  // One slot for every page-level message: a success, a failure with a way
+  // out, or a neutral note. Per-card errors stay separate (leadErrors).
+  const [notice, setNotice] = useState<NoticeData | null>(null);
   // No profile yet is a first visit, not a failure: it gets a welcome.
   const [noProfile, setNoProfile] = useState(false);
-  const [loading, setLoading] = useState(true);
   const [rejecting, setRejecting] = useState<Lead | null>(null);
   // Keyed by lead. An error from a card has to appear on that card: the shared
   // banner at the top is often a screen away from the button that was pressed.
   const [leadErrors, setLeadErrors] = useState<Record<string, string>>({});
-  // A failed search stays attached to the button that caused it: what failed,
-  // what it means for the list on screen, and a way to try again - never a
-  // bare status code floating between the cards and the tabs.
-  const [searchError, setSearchError] = useState<{ title: string; detail: string; raw: string } | null>(null);
   const lastRun = useRef<{ action: CountryAction; country: string; companyName: string; fullRefresh: boolean } | null>(null);
   const [prefs, setPrefs] = useApplyPrefs();
   // The same /api/overview poll the nav already runs: setup checklist for the
@@ -90,7 +77,6 @@ export default function DiscoverPage() {
   const [view, setView] = useState<View>(DEFAULT_VIEW);
   const [page, setPage] = useState(1);
   const [ready, setReady] = useState(false);
-  const [pageInfo, setPageInfo] = useState({ total: 0, pages: 1, maxRescoreBatch: 25 });
 
   // Typed straight into the box; `view.q` lags it by a beat so a search does
   // not fire a request per keystroke.
@@ -101,9 +87,14 @@ export default function DiscoverPage() {
   const [picked, setPicked] = useState<string[]>([]);
   // Memoized Set for efficient lookups
   const pickedSet = useMemo(() => new Set(picked), [picked]);
-  const [applying, setApplying] = useState<string | null>(null);
-  const [confirmAuto, setConfirmAuto] = useState<{ ids: string[]; which: string; leads?: Lead[] } | null>(null);
   const [cleaning, setCleaning] = useState(false);
+
+  // Busy is two things, kept apart: an action name ('find', 'rescore', …)
+  // that blocks the page's buttons, and the id of the one card being worked
+  // on, which blocks only that card. Applying to a single job must not stop
+  // a search, and vice versa.
+  const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [busyLeadId, setBusyLeadId] = useState<string | null>(null);
 
   // The address bar wins; a bare /discover (the nav link) falls back to the
   // last view, so opening a job or another page and coming back keeps the
@@ -149,65 +140,46 @@ export default function DiscoverPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [typed, view.q]);
 
-  const listCache = useRef(new Map<string, { data: LeadPage; at: number }>());
-  const listRequest = useRef<AbortController | null>(null);
-  const listVersion = useRef(0);
-  const listKey = queryString(view, page);
-  const visibleListKey = useRef(listKey);
-  visibleListKey.current = listKey;
-  const displayedListKey = useRef<string | null>(null);
-
-  const fetchList = useCallback(async (background = false) => {
-    const key = queryString(view, page);
-    // A mutation can finish after the user has switched tabs. Its old callback
-    // must not fetch or replace the newly selected tab.
-    if (visibleListKey.current !== key) return;
-    const version = ++listVersion.current;
-    listRequest.current?.abort();
-    const controller = new AbortController();
-    listRequest.current = controller;
-    const apply = (l: LeadPage) => {
-      displayedListKey.current = key;
-      setLeads(l.leads);
-      setCounts(l.counts);
-      setFacets(l.facets ?? EMPTY_FACETS);
-      setPageInfo({ total: l.total, pages: l.pages, maxRescoreBatch: l.maxRescoreBatch });
-      if (l.page !== page) setPage(l.page);
-    };
-    const cached = listCache.current.get(key);
-    if (cached && Date.now() - cached.at < 30_000) {
-      apply(cached.data);
-      setLoading(false);
+  const handleFetchError = useCallback((e: unknown) => {
+    if (needsProfile(e)) {
+      setNoProfile(true);
     } else {
-      setLoading(!background && displayedListKey.current !== key);
+      setNotice({ type: 'bad', title: LIST_ERROR_TITLE, text: (e as Error).message });
     }
-    try {
-      const l = await api<LeadPage>(`/api/leads?${key}`, { signal: controller.signal });
-      if (controller.signal.aborted || version !== listVersion.current || visibleListKey.current !== key) return;
-      listCache.current.delete(key);
-      listCache.current.set(key, { data: l, at: Date.now() });
-      if (listCache.current.size > 12) listCache.current.delete(listCache.current.keys().next().value!);
-      apply(l);
-      setError(null);
-    } catch (error) {
-      if (!controller.signal.aborted && version === listVersion.current && visibleListKey.current === key) throw error;
-    } finally {
-      if (version === listVersion.current && visibleListKey.current === key) setLoading(false);
-    }
-  }, [view, page]);
+  }, []);
 
-  // Mutation reloads invalidate other cached tabs but keep the current list
-  // visible. Tab navigation can reuse a recent result while revalidating it.
-  const load = useCallback(async () => {
-    listCache.current.clear();
-    await fetchList();
-  }, [fetchList]);
-  const refresh = useCallback(() => fetchList(true), [fetchList]);
+  const handleFetchOk = useCallback(() => {
+    setNotice((n) => (n?.type === 'bad' && n.title === LIST_ERROR_TITLE ? null : n));
+  }, []);
 
-  // Refs to track search start time and refresh function for progress effect
+  const {
+    leads,
+    counts,
+    facets,
+    pageInfo,
+    loading,
+    loadFailed,
+    load,
+    refresh,
+    invalidate,
+    updateRows,
+  } = useLeadList(view, page, {
+    enabled: ready,
+    onPage: setPage,
+    onFetchError: handleFetchError,
+    onFetchOk: handleFetchOk,
+  });
+
+  // Refs to track search start time for the progress poll
   const searchSince = useRef(0);
-  const refreshRef = useRef(refresh);
-  refreshRef.current = refresh;
+
+  // While a find or company search runs, poll its progress and pull in new
+  // jobs as they land.
+  const progress = useSearchProgress(
+    busyAction === 'find' ? 'find' : busyAction === 'company' ? 'company' : null,
+    searchSince,
+    refresh,
+  );
 
   // Ref for the More menu to close it on item click
   const menuRef = useRef<HTMLDetailsElement>(null);
@@ -229,59 +201,6 @@ export default function DiscoverPage() {
     };
   }, []);
 
-  // Ref for the confirm modal cancel button
-  const cancelAutoRef = useRef<HTMLButtonElement>(null);
-
-  // Handle Escape key for confirm modal
-  useEffect(() => {
-    if (!confirmAuto) return;
-    const handleEscape = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setConfirmAuto(null);
-      }
-    };
-    window.addEventListener('keydown', handleEscape);
-    // Focus the cancel button when modal opens
-    cancelAutoRef.current?.focus();
-    return () => window.removeEventListener('keydown', handleEscape);
-  }, [confirmAuto]);
-
-  // A search saves each company's jobs as soon as that company answers. While
-  // one runs, ask how far it has got and pull in new jobs as they land, rather
-  // than showing nothing until every company has been read.
-  const [progress, setProgress] = useState<SearchProgress | null>(null);
-  useEffect(() => {
-    if (busy !== 'find' && busy !== 'company') {
-      setProgress(null);
-      return;
-    }
-    let shown = 0;
-    let stopped = false;
-    const tick = async () => {
-      try {
-        // A find run reports through its persisted row so progress survives a
-        // reload; a single-company read still uses the in-memory endpoint.
-        const p = busy === 'find'
-          ? ((await api<{ run: FindRun | null }>('/api/discovery/find/status')).run?.progress ?? null)
-          : (await api<{ progress: SearchProgress | null }>('/api/discovery/progress')).progress;
-        if (stopped || !p || new Date(p.startedAt).getTime() < searchSince.current) return;
-        setProgress(p);
-        if (p.newLeads > shown) {
-          shown = p.newLeads;
-          await refreshRef.current();
-        }
-      } catch {
-        // A missed tick is caught up by the next one, and the search's own result follows.
-      }
-    };
-    void tick();
-    const timer = setInterval(tick, 2500);
-    return () => {
-      stopped = true;
-      clearInterval(timer);
-    };
-  }, [busy]);
-
   /** Any change to what is being shown starts again at page one. */
   function change(patch: Partial<View>) {
     if (patch.q !== undefined) setTyped(patch.q);
@@ -294,12 +213,6 @@ export default function DiscoverPage() {
     // clears them.
     setPicked([]);
   }
-
-  useEffect(() => {
-    if (!ready) return;
-    fetchList().catch((e) => (needsProfile(e) ? setNoProfile(true) : setError(e.message)));
-    return () => { listRequest.current?.abort(); };
-  }, [fetchList, ready]);
 
   // Clear lead errors when switching tabs (status changes)
   useEffect(() => {
@@ -354,7 +267,7 @@ export default function DiscoverPage() {
     snapshot?: { country: string; companyName: string; fullRefresh: boolean },
   ) {
     if ((action === 'find' || action === 'company' || action === 'crawl') && findBlock) {
-      setError(findBlock);
+      setNotice({ type: 'bad', text: findBlock });
       return;
     }
     setAsking(null);
@@ -369,10 +282,8 @@ export default function DiscoverPage() {
     // No country: the server searches everywhere and keeps jobs open to India.
     const target = worldwide ? undefined : c;
     searchSince.current = Date.now() - 5000;
-    setBusy(action);
-    setError(null);
-    setSearchError(null);
-    setFlash(null);
+    setBusyAction(action);
+    setNotice(null);
     if (action === 'find' || action === 'company') setReport(null);
     try {
       if (action === 'company') {
@@ -386,7 +297,7 @@ export default function DiscoverPage() {
           ? `Found ${r.company.company} (${r.company.source}) but could not read its openings: ${board.error}`
           : `Read ${board?.openings ?? 0} opening${board?.openings === 1 ? '' : 's'} at ${r.company.company} (${r.company.source}${r.company.via === 'linkedin' ? ', via LinkedIn' : ''}): ` +
             `${r.report.jobsSeen} relevant to your roles${worldwide ? '' : ` in ${name}`}, ${r.report.newLeads} new. Showing every job from ${r.company.company} below.`;
-        setFlash(found);
+        setNotice({ type: 'good', text: found });
         // Everything at that company, including ones already found, saved or applied to.
         change({ company: r.company.company, status: 'ALL' });
         return;
@@ -406,29 +317,39 @@ export default function DiscoverPage() {
           '/api/discovery/crawl',
           { method: 'POST', body: JSON.stringify({ country: target }) },
         );
-        setFlash(
-          `Searched ${r.companiesCrawled} watch-list companies${worldwide ? '' : ` for ${name}`}: ${r.newLeads} new job${r.newLeads === 1 ? '' : 's'}. ` +
+        setNotice({
+          type: 'good',
+          text:
+            `Searched ${r.companiesCrawled} watch-list companies${worldwide ? '' : ` for ${name}`}: ` +
+            `${r.newLeads} new job${r.newLeads === 1 ? '' : 's'}.`,
+          details:
             `Skipped ${r.skippedOtherCountry ?? 0} ${worldwide ? 'not open to India' : `outside ${name}`} and ` +
             `${r.skippedTooOld ?? 0} older than 3 months.` +
             (r.errors.length ? ` ${r.errors.length} board(s) failed.` : ''),
-        );
+        });
       } else {
         const { report: r } = await api<{
           report: { checked: number; removed: number; removedBy: Record<string, number>; unreachable: string[]; unknown?: number; maxPerCompany?: number };
         }>('/api/discovery/recheck-leads', { method: 'POST', body: JSON.stringify({ country: target }) });
         const b = r.removedBy;
         const unknown = r.unknown ?? 0;
-        setFlash(
-          (r.removed === 0
-            ? `Checked ${r.checked} jobs — none were closed, too old, off-target ${worldwide ? 'or not open to India' : `for ${name}`} or over the per-company limit.`
-            : `Checked ${r.checked} jobs and removed ${r.removed}: ${b.wrongDomain} not engineering roles, ` +
+        setNotice({
+          type: 'good',
+          text:
+            r.removed === 0
+              ? `Checked ${r.checked} jobs — none were closed, too old, off-target ${worldwide ? 'or not open to India' : `for ${name}`} or over the per-company limit.`
+              : `Checked ${r.checked} jobs and removed ${r.removed}.`,
+          details:
+            (r.removed > 0
+              ? `${b.wrongDomain} not engineering roles, ` +
                 `${b.otherCountry} ${worldwide ? 'not open to India' : `outside ${name}`}, ` +
                 `${b.closed} closed, ${b.tooOld} older than 3 months, ${b.tooSenior} too senior` +
                 (b.tooJunior ? `, ${b.tooJunior} internship or new-grad` : '') +
                 (b.overCap ? `, ${b.overCap} beyond the best ${r.maxPerCompany ?? 3} per company` : '') +
-                '.') +
+                '.'
+              : '') +
             (unknown ? ` ${unknown} posting page${unknown === 1 ? '' : 's'} gave no clear answer, so ${unknown === 1 ? 'it was' : 'they were'} kept.` : ''),
-        );
+        });
       }
       // The list should show what was just searched: point its country filter
       // at the same place. change() refetches on its own; when the filter is
@@ -441,13 +362,14 @@ export default function DiscoverPage() {
         // action failing - say so instead of reporting the whole thing as lost.
         await load().catch((e) => {
           console.error('[discover] could not refresh the list after the action', e);
-          setError(`Finished, but the list could not refresh: ${(e as Error).message}`);
+          setNotice({ type: 'bad', title: 'Finished, but the list could not refresh', text: (e as Error).message });
         });
       }
     } catch (e) {
       const err = e as Error;
       console.error(`[discover] "${action}" failed`, err);
-      setSearchError({
+      setNotice({
+        type: 'bad',
         title:
           action === 'find'
             ? "Couldn't refresh new jobs."
@@ -456,13 +378,14 @@ export default function DiscoverPage() {
               : action === 'crawl'
                 ? "Couldn't search your watch list."
                 : "Couldn't clean up old jobs.",
-        detail: 'Showing results from your last update.',
+        text: 'Showing results from your last update.',
         raw: err instanceof ApiError
           ? `[${err.kind}${err.status ? ` · ${err.status}` : ''}] ${err.message}`
           : err.message,
+        onRetry: retryLastRun,
       });
     } finally {
-      setBusy(null);
+      setBusyAction(null);
     }
   }
 
@@ -490,19 +413,20 @@ export default function DiscoverPage() {
     void api<{ run: FindRun | null }>('/api/discovery/find/status')
       .then(async ({ run }) => {
         if (stopped || run?.status !== 'running') return;
-        setBusy('find');
+        setBusyAction('find');
         setReport(null);
         try {
           setReport(await watchFindRun(run.id));
           await load().catch(() => {});
         } catch (e) {
-          setSearchError({
+          setNotice({
+            type: 'bad',
             title: "Couldn't refresh new jobs.",
-            detail: 'Showing results from your last update.',
+            text: 'Showing results from your last update.',
             raw: (e as Error).message,
           });
         } finally {
-          setBusy(null);
+          setBusyAction(null);
         }
       })
       .catch(() => {});
@@ -521,10 +445,10 @@ export default function DiscoverPage() {
   // ---- per-job actions ---------------------------------------------------------
   async function decide(lead: Lead, action: 'apply' | 'shortlist' | 'applied') {
     if (action === 'apply' && applyBlock) {
-      setError(applyBlock);
+      setNotice({ type: 'bad', text: applyBlock });
       return;
     }
-    setBusy(lead.id);
+    setBusyLeadId(lead.id);
     setLeadErrors(({ [lead.id]: _, ...rest }) => rest);
     // Open the tab now, inside the click, so the popup blocker allows it;
     // it is pointed at the application once the server has made one.
@@ -544,27 +468,26 @@ export default function DiscoverPage() {
         return;
       }
       await api(`/api/leads/${lead.id}/${action === 'applied' ? 'applied' : 'shortlist'}`, { method: 'POST' });
-      if (action === 'applied') setFlash(`Marked "${lead.title}" as applied. It is in the tracker now, and out of the queue.`);
+      if (action === 'applied') setNotice({ type: 'good', text: `Marked "${lead.title}" as applied. It is in the tracker now, and out of the queue.` });
       await load();
     } catch (e) {
       if (!applied) tab?.close();
       setLeadErrors((prev) => ({ ...prev, [lead.id]: (e as Error).message }));
     } finally {
-      setBusy(null);
+      setBusyLeadId(null);
     }
   }
 
   /** Read the ticked postings properly - exactly those, not the whole queue. */
   async function rescorePicked() {
     if (modelBlock) {
-      setError(modelBlock);
+      setNotice({ type: 'bad', text: modelBlock });
       return;
     }
     const batch = picked.slice(0, pageInfo.maxRescoreBatch);
     if (!batch.length) return;
-    setBusy('rescore');
-    setError(null);
-    setFlash(null);
+    setBusyAction('rescore');
+    setNotice(null);
     setLeadErrors({});
     try {
       const r = await api<{ results: RescoreResult[]; rescored: number }>('/api/leads/rescore', {
@@ -576,226 +499,56 @@ export default function DiscoverPage() {
       const rest = picked.slice(batch.length);
       setPicked([...failed.map((x) => x.id), ...rest]);
       const restMsg = rest.length > 0 ? ` ${rest.length} more still ticked.` : '';
-      setFlash(
-        `Read ${r.rescored} posting${r.rescored === 1 ? '' : 's'} in full and re-scored ${r.rescored === 1 ? 'it' : 'them'}.` +
+      setNotice({
+        type: 'good',
+        text:
+          `Read ${r.rescored} posting${r.rescored === 1 ? '' : 's'} in full and re-scored ${r.rescored === 1 ? 'it' : 'them'}.` +
           (failed.length ? ` ${failed.length} could not be read — see the rows below.` : '') +
           restMsg,
-      );
+      });
       await load();
     } catch (e) {
-      setError((e as Error).message);
+      setNotice({ type: 'bad', text: (e as Error).message });
     } finally {
-      setBusy(null);
+      setBusyAction(null);
     }
   }
 
   /** Read the top of the For you queue in full, in batches rather than one model call per job. */
   async function rescoreAll() {
     if (modelBlock) {
-      setError(modelBlock);
+      setNotice({ type: 'bad', text: modelBlock });
       return;
     }
-    setBusy('rescore-all');
-    setError(null);
-    setFlash(null);
+    setBusyAction('rescore-all');
+    setNotice(null);
     setLeadErrors({});
     try {
       const r = await api<{ message: string }>('/api/leads/rescore-all', {
         method: 'POST',
         body: JSON.stringify({ status: 'NEW', limit: 50 }),
       });
-      setFlash(r.message);
+      setNotice({ type: 'good', text: r.message });
       await load();
     } catch (e) {
-      setError((e as Error).message);
+      setNotice({ type: 'bad', text: (e as Error).message });
     } finally {
-      setBusy(null);
+      setBusyAction(null);
     }
   }
 
-  /**
-   * Autopilot: apply to every ticked job and submit each without asking.
-   *
-   * The server queues the lot in one request and works through them a few at
-   * a time (five by default), so nothing here has to stay open once it returns.
-   */
-  function autoApplyPicked() {
-    if (applyBlock) {
-      setError(applyBlock);
-      return;
-    }
-    setBusy('collect');
-    setError(null);
-    setFlash(null);
-    // Fetch all picked leads from the server (not just current page)
-    api<{ leads: Lead[] }>('/api/leads/by-ids', {
-      method: 'POST',
-      body: JSON.stringify({ ids: picked }),
-    })
-      .then((r) => {
-        const allPickedLeads = r.leads;
-        const allPickedIds = allPickedLeads.map((l) => l.id);
-        void autoApply(allPickedIds, (n) => `${n} ticked job${n === 1 ? '' : 's'}`, allPickedLeads);
-      })
-      .catch((e) => {
-        setError((e as Error).message);
-      })
-      .finally(() => {
-        setBusy(null);
-      });
-  }
-
-  /**
-   * Autopilot over the whole list: every job you have not acted on (For you
-   * and Saved) whose match is at least AUTO_APPLY_MIN_MATCH, across all pages.
-   *
-   * The same eligibility rules shown in the list are applied.
-   */
-  async function autoApplyGoodMatches() {
-    if (applyBlock) {
-      setError(applyBlock);
-      return;
-    }
-    setBusy('collect');
-    setError(null);
-    let leadsToApply: Lead[] = [];
-    const MAX_BULK_SIZE = 500; // Cap to prevent runaway batches
-    // The server's count of everything matching, so the cap message can say
-    // "of N" rather than "of 500" when the slice hides the real total.
-    let matchTotal = 0;
-    const counted = new Set<string>();
-    try {
-      for (const status of ['NEW', 'SHORTLISTED']) {
-        for (let p = 1; ; p++) {
-          // Apply the same filters as the list: excludeSenior, country, etc.
-          const filterParams = queryString(
-            { ...view, status, sort: 'score', minScore: String(AUTO_APPLY_MIN_MATCH), limit: 100 },
-            p,
-          );
-          const r = await api<{ leads: Lead[]; pages: number; total: number }>(`/api/leads?${filterParams}`);
-          if (p === 1) {
-            matchTotal += r.total;
-            counted.add(status);
-          }
-          leadsToApply.push(...r.leads);
-          if (p >= r.pages) break;
-          if (leadsToApply.length >= MAX_BULK_SIZE) break;
-        }
-        if (leadsToApply.length >= MAX_BULK_SIZE) break;
-      }
-      // A cap can stop the scan before a status reports its total; ask each
-      // missing one for its count with a one-row page.
-      for (const status of ['NEW', 'SHORTLISTED']) {
-        if (counted.has(status)) continue;
-        const r = await api<{ total: number }>(
-          `/api/leads?${queryString({ ...view, status, sort: 'score', minScore: String(AUTO_APPLY_MIN_MATCH), limit: 1 }, 1)}`,
-        );
-        matchTotal += r.total;
-      }
-      // Deduplicate by id to handle pagination over changing scores
-      const uniqueLeads = new Map<string, Lead>();
-      for (const lead of leadsToApply) {
-        uniqueLeads.set(lead.id, lead);
-      }
-      leadsToApply = Array.from(uniqueLeads.values()).slice(0, MAX_BULK_SIZE);
-    } catch (e) {
-      setError((e as Error).message);
-      return;
-    } finally {
-      setBusy(null);
-    }
-    if (!leadsToApply.length) {
-      setFlash(`No jobs at ${AUTO_APPLY_MIN_MATCH}%+ match waiting to be applied to.`);
-      return;
-    }
-    const ids = leadsToApply.map((l) => l.id);
-    if (matchTotal > leadsToApply.length) {
-      setFlash(
-        `Showing the first ${leadsToApply.length} of ${matchTotal} jobs at ` +
-          `${AUTO_APPLY_MIN_MATCH}%+ match. Narrow your filters or search country to see more.`,
-      );
-    }
-    await autoApply(ids, (n) => `${n} job${n === 1 ? '' : 's'} at ${AUTO_APPLY_MIN_MATCH}%+ match`, leadsToApply);
-  }
-
-  /**
-   * Ask first, in the page. window.confirm is not used: embedded browsers and
-   * "block dialogs from this page" make it return false without showing
-   * anything, and the button then silently does nothing.
-   */
-  async function autoApply(ids: string[], describe: (n: number) => string, leads?: Lead[]) {
-    if (ids.length) {
-      // Leads should always be provided by the caller
-      setConfirmAuto({ ids, which: describe(ids.length), leads: leads ?? [] });
-    }
-  }
-
-  async function runAutoApply(ids: string[]) {
-    setConfirmAuto(null);
-    setError(null);
-    setFlash(null);
-    setLeadErrors({});
-    const options = {
-      requiresReview: false,
-      writeCoverLetter: prefs.writeCoverLetter,
-      autoTailorResume: prefs.tailorResume,
-    };
-    let failed: Record<string, string> = {};
-    let atOnce: number | null = null;
-    let alreadyInProgress = 0;
-    setApplying(`Queuing ${ids.length} job${ids.length === 1 ? '' : 's'}…`);
-    try {
-      const r = await api<{ failed: Array<{ id: string; error: string }>; concurrency: number; waiting: number }>(
-        '/api/leads/apply-bulk',
-        { method: 'POST', body: JSON.stringify({ ...options, ids }) },
-      );
-      failed = Object.fromEntries(r.failed.map((f) => [f.id, f.error]));
-      atOnce = r.concurrency;
-      alreadyInProgress = r.waiting;
-    } catch (e) {
-      setApplying(null);
-      if (e instanceof ApiError && e.status === 404) {
-        setError('Bulk apply endpoint not available. Please update the server.');
-      } else {
-        setError((e as Error).message);
-      }
-      return;
-    }
-    setApplying(null);
-    const failedIds = Object.keys(failed);
-    setLeadErrors(failed);
-    // Keep only genuinely retryable failures selected
-    // Filter out NEEDS_HUMAN and other states that shouldn't be retried blindly
-    const retryableIds = failedIds.filter((id) => {
-      const error = failed[id];
-      // Don't auto-reselect items that need human attention
-      if (error?.includes('Needs your attention') || error?.includes('may already have been pressed')) {
-        return false;
-      }
-      // Don't auto-reselect items that are already in progress
-      if (error?.includes('Already in progress') || error?.includes('Already applied')) {
-        return false;
-      }
-      return true;
-    });
-    setPicked(retryableIds);
-    const ok = ids.length - failedIds.length;
-    // Build the message from actual counts
-    const parts: string[] = [];
-    if (ok > 0) {
-      parts.push(`Queued ${ok} job${ok === 1 ? '' : 's'} for auto-apply.`);
-      if (atOnce) parts.push(`${atOnce} run at a time.`);
-      parts.push('You can leave this page. Follow along on Runs.');
-    }
-    if (alreadyInProgress > 0) {
-      parts.push(`${alreadyInProgress} already in progress.`);
-    }
-    if (failedIds.length > 0) {
-      parts.push(`${failedIds.length} could not be queued — see the rows below.`);
-    }
-    setFlash(parts.join(' '));
-    await load().catch((e) => setError(`Auto-apply succeeded, but could not refresh the list: ${e.message}`));
-  }
+  // Collect, confirm and queue unattended applications. Capped at
+  // BULK_APPLY_CAP per batch so one click cannot queue hundreds of submits.
+  const autoApply = useAutoApply({
+    prefs,
+    applyBlock,
+    view,
+    setNotice,
+    setLeadErrors,
+    setPicked,
+    reload: load,
+    setBusyAction,
+  });
 
   const pageIds = leads.map((l) => l.id);
   const allPicked = pageIds.length > 0 && pageIds.every((id) => pickedSet.has(id));
@@ -830,17 +583,17 @@ export default function DiscoverPage() {
             <button
               type="button"
               className="primary"
-              disabled={busy !== null || !!findBlock}
+              disabled={busyAction !== null || !!findBlock}
               onClick={() => setAsking(findScope)}
               title={
                 findBlock ??
                 'Search every top-paying company in a country, or just one company you name.'
               }
             >
-              <Icon name="sparkles" className={busy === 'find' || busy === 'company' ? 'spin' : undefined} />
-              {busy === 'company'
+              <Icon name="sparkles" className={busyAction === 'find' || busyAction === 'company' ? 'spin' : undefined} />
+              {busyAction === 'company'
                 ? `Searching ${companyName.trim()}…`
-                : busy === 'find'
+                : busyAction === 'find'
                   ? progress?.phase === 'reading'
                     ? `Searching… ${progress.companiesDone}/${progress.companiesTotal}`
                     : progress?.phase === 'scoring'
@@ -859,8 +612,8 @@ export default function DiscoverPage() {
                 }}
               >
                 <div className={styles.menuGroup}>Find</div>
-                <button type="button" disabled={busy !== null || !!findBlock} onClick={() => setAsking('crawl')} title={findBlock ?? 'Re-read every company on your watch list for new jobs'}>
-                  <Icon name="refresh" className={busy === 'crawl' ? 'spin' : undefined} />
+                <button type="button" disabled={busyAction !== null || !!findBlock} onClick={() => setAsking('crawl')} title={findBlock ?? 'Re-read every company on your watch list for new jobs'}>
+                  <Icon name="refresh" className={busyAction === 'crawl' ? 'spin' : undefined} />
                   <span>Search my watch list<span className={styles.menuHint}>Re-read every company on your watch list for new jobs</span></span>
                 </button>
                 <Link href="/watchlist" className={styles.menuLink}>
@@ -868,52 +621,44 @@ export default function DiscoverPage() {
                   <span>Edit watch list<span className={styles.menuHint}>See, add or remove the companies it checks</span></span>
                 </Link>
                 <div className={styles.menuGroup}>Improve</div>
-                <button type="button" disabled={busy !== null || !!modelBlock} onClick={rescoreAll} title={modelBlock ?? 'Read the top 50 in For you in full and re-rank them'}>
-                  <Icon name="sparkles" className={busy === 'rescore-all' ? 'spin' : undefined} />
-                  <span>{busy === 'rescore-all' ? 'Rescoring…' : 'Rescore all new jobs'}<span className={styles.menuHint}>Read the top 50 in For you in full and re-rank them</span></span>
+                <button type="button" disabled={busyAction !== null || !!modelBlock} onClick={rescoreAll} title={modelBlock ?? 'Read the top 50 in For you in full and re-rank them'}>
+                  <Icon name="sparkles" className={busyAction === 'rescore-all' ? 'spin' : undefined} />
+                  <span>{busyAction === 'rescore-all' ? 'Rescoring…' : 'Rescore all new jobs'}<span className={styles.menuHint}>Read the top 50 in For you in full and re-rank them</span></span>
                 </button>
-                <button type="button" disabled={busy !== null} onClick={() => setAsking('recheck')} title="Re-check every job in For you and Saved: remove the ones no longer available, too old, too senior or junior, or in the wrong country, and keep only the best few per company. Never adds jobs.">
-                  <Icon name="checkCircle" className={busy === 'recheck' ? 'spin' : undefined} />
-                  <span>{busy === 'recheck' ? 'Cleaning up…' : 'Remove closed or off-target jobs'}<span className={styles.menuHint}>Drop jobs that closed, aged out, or are not for you</span></span>
-                </button>
-                <button type="button" disabled={busy !== null} onClick={() => setCleaning(true)}>
-                  <Icon name="archive" />
-                  <span>Delete old low-scoring jobs<span className={styles.menuHint}>Delete jobs older and lower-scoring than you choose, after a preview</span></span>
-                </button>
-                <div className={styles.menuGroup}>Apply</div>
-                {/* Clicks inside the preferences are not menu picks: without
-                    this the menu's own close-on-click shuts it on every toggle. */}
-                <div className={styles.prefs} onClick={(e) => e.stopPropagation()}>
-                  <ApplyPreferences prefs={prefs} onChange={setPrefs} />
-                </div>
+                <details className={styles.menuSub}>
+                  <summary>
+                    <Icon name="archive" size={16} />
+                    <span>Clean up</span>
+                    <Icon name="chevron" size={12} className={styles.menuSubCaret} />
+                  </summary>
+                  <div className={styles.menuSubBody}>
+                    <button type="button" disabled={busyAction !== null} onClick={() => setAsking('recheck')} title="Re-check every job in For you and Saved: remove the ones no longer available, too old, too senior or junior, or in the wrong country, and keep only the best few per company. Never adds jobs.">
+                      <Icon name="checkCircle" className={busyAction === 'recheck' ? 'spin' : undefined} />
+                      <span>{busyAction === 'recheck' ? 'Cleaning up…' : 'Remove closed or off-target jobs'}<span className={styles.menuHint}>Drop jobs that closed, aged out, or are not for you</span></span>
+                    </button>
+                    <button type="button" disabled={busyAction !== null} onClick={() => setCleaning(true)}>
+                      <Icon name="archive" />
+                      <span>Delete old low-scoring jobs<span className={styles.menuHint}>Delete jobs older and lower-scoring than you choose, after a preview</span></span>
+                    </button>
+                  </div>
+                </details>
                 <div className={styles.menuDivider} />
                 <button
                   type="button"
                   className={styles.menuDanger}
-                  disabled={busy !== null || applying !== null || !!applyBlock}
-                  onClick={autoApplyGoodMatches}
+                  disabled={busyAction !== null || autoApply.applying !== null || !!applyBlock}
+                  onClick={() => void autoApply.askGoodMatches()}
                   title={applyBlock ?? `Apply to every job at ${AUTO_APPLY_MIN_MATCH}%+ match and submit each without asking. You confirm the count first.`}
                 >
-                  <Icon name="send" className={busy === 'collect' ? 'spin' : undefined} />
-                  <span>{applying ?? (busy === 'collect' ? 'Finding matches…' : `Apply to all ${AUTO_APPLY_MIN_MATCH}%+ matches`)}<span className={styles.menuHint}>Auto-apply to filtered jobs with strong match scores</span></span>
+                  <Icon name="send" className={busyAction === 'collect' ? 'spin' : undefined} />
+                  <span>{autoApply.applying ?? (busyAction === 'collect' ? 'Finding matches…' : `Apply to all ${AUTO_APPLY_MIN_MATCH}%+ matches (up to ${BULK_APPLY_CAP})`)}<span className={styles.menuHint}>Auto-apply to filtered jobs with strong match scores</span></span>
                 </button>
               </div>
             </details>
           </div>
         </div>
 
-        {searchError && (
-          <ErrorNotice
-            className={styles.marginTop09}
-            title={searchError.title}
-            detail={searchError.detail}
-            raw={searchError.raw}
-            onRetry={retryLastRun}
-            onDismiss={() => setSearchError(null)}
-          />
-        )}
-
-        {busy === 'company' && (
+        {busyAction === 'company' && (
           <div className={`notice ${styles.marginTop09}`} role="status" aria-live="polite">
             {!progress
               ? `Finding where ${companyName.trim()} posts its jobs…`
@@ -922,30 +667,21 @@ export default function DiscoverPage() {
                 : `${progress.newLeads} new job${progress.newLeads === 1 ? '' : 's'} added · ranking the best matches`}
           </div>
         )}
-        {flash && <div className={`notice good ${styles.marginTop09}`} role="status">{flash}</div>}
-        {error && (
-          <ErrorNotice
-            className={styles.marginTop09}
-            title="Something went wrong"
-            detail={error}
-            onDismiss={() => setError(null)}
-          />
-        )}
+        {notice && <Notice notice={notice} className={styles.marginTop09} onDismiss={() => setNotice(null)} />}
         {report && <SearchReportPanel report={report} onClose={() => setReport(null)} />}
       </div>
 
       <AttentionBanner setup={setupStatus} />
 
       <div className={styles.tabsRow}>
-        <div className="tabs" role="tablist" aria-label="Job status">
+        <div className="tabs" role="group" aria-label="Job status">
           {TABS.filter((t) => t.status === 'NEW' || t.status === view.status || (counts[t.status] ?? 0) > 0)
             .map((t) => (
             <button
               type="button"
               key={t.status}
-              role="tab"
               className={view.status === t.status ? 'active' : ''}
-              aria-selected={view.status === t.status}
+              aria-pressed={view.status === t.status}
               onClick={() => change({ status: t.status })}
             >
               <Icon name={t.icon} size={15} />
@@ -966,17 +702,18 @@ export default function DiscoverPage() {
           max={pageInfo.maxRescoreBatch}
           allPicked={allPicked}
           pageCount={pageIds.length}
-          busy={busy === 'rescore'}
+          busy={busyAction === 'rescore'}
           onToggleAll={() => {
             setPicked((p) => (allPicked ? p.filter((id) => !pageIds.includes(id)) : [...new Set([...p, ...pageIds])]));
           }}
           onClear={() => setPicked([])}
           onRescore={rescorePicked}
           rescoreDisabledReason={modelBlock}
-          applying={applying}
-          onAutoApply={autoApplyPicked}
+          applying={autoApply.applying}
+          onAutoApply={() => autoApply.askPicked(picked)}
           autoApplyDisabledReason={applyBlock}
           currentStatus={view.status}
+          applyPreferences={<ApplyPreferences prefs={prefs} onChange={setPrefs} />}
         />
 
         {loading ? (
@@ -984,9 +721,9 @@ export default function DiscoverPage() {
         ) : leads.length === 0 ? (
           <div className="discover-empty" role="status">
             <span className="discover-empty-icon" aria-hidden="true">⌕</span>
-            <h2>{error ? 'Jobs couldn’t load' : filtered ? 'Nothing matches these filters' : 'Make room for your next move'}</h2>
+            <h2>{loadFailed ? 'Jobs couldn’t load' : filtered ? 'Nothing matches these filters' : 'Make room for your next move'}</h2>
             <p className="muted small">
-              {error
+              {loadFailed
                 ? 'Your job list is unavailable. Try again in a moment.'
                 : filtered
                   ? 'Remove a filter above to see more.'
@@ -996,8 +733,11 @@ export default function DiscoverPage() {
                       ? 'Jobs you hit Apply on wait here until they are submitted.'
                     : 'No jobs here yet. Use Find new jobs to get started.'}
             </p>
-            {error ? (
-              <button type="button" onClick={() => { setError(null); load().catch((e) => setError(e.message)); }}>Try again</button>
+            {loadFailed ? (
+              <button type="button" onClick={() => {
+                setNotice(null);
+                void load().catch((e) => setNotice({ type: 'bad', text: (e as Error).message }));
+              }}>Try again</button>
             ) : (
               filtered && <button type="button" onClick={() => change(Object.fromEntries(FILTER_KEYS.map((k) => [k, DEFAULT_VIEW[k]])))}>Clear all filters</button>
             )}
@@ -1009,7 +749,7 @@ export default function DiscoverPage() {
                 key={lead.id}
                 index={i}
                 lead={lead}
-                busy={busy === lead.id || busy === 'rescore'}
+                busy={busyLeadId === lead.id || busyAction === 'rescore'}
                 error={leadErrors[lead.id]}
                 picked={pickedSet.has(lead.id)}
                 onPick={() => {
@@ -1042,8 +782,10 @@ export default function DiscoverPage() {
           onClose={() => setCleaning(false)}
           onDone={async (message) => {
             setCleaning(false);
-            setFlash(message);
-            await load().catch((e) => setError(`Cleanup succeeded, but could not refresh the list: ${e.message}`));
+            setNotice({ type: 'good', text: message });
+            await load().catch((e) =>
+              setNotice({ type: 'bad', title: 'Cleanup finished, but the list could not refresh', text: (e as Error).message }),
+            );
           }}
         />
       )}
@@ -1061,50 +803,13 @@ export default function DiscoverPage() {
           onConfirm={() => run(asking)}
         />
       )}
-      {confirmAuto && (
-        <div className="modal-backdrop" onClick={() => setConfirmAuto(null)}>
-          <div className="modal" role="dialog" aria-modal="true" aria-labelledby="auto-apply-title" onClick={(e) => e.stopPropagation()}>
-            <h2 id="auto-apply-title" style={{ margin: '0 0 .2rem' }}>
-              Auto-apply to {confirmAuto.which}?
-            </h2>
-            <p className="sub">
-              Each one is filled in and submitted without asking you first. These are submitted unattended and cannot be recalled. Anything that needs you — a
-              question it cannot answer from your profile, a captcha, a sign-in — is set aside and the rest
-              carry on.
-            </p>
-            {confirmAuto.leads && confirmAuto.leads.length > 0 && (
-              <div className={styles.modalList}>
-                <p className="muted" style={{ margin: '0 0 0.5rem' }}>
-                  {confirmAuto.leads.length} job{confirmAuto.leads.length === 1 ? '' : 's'} will be submitted a few at a time.
-                </p>
-                <ul style={{ margin: 0, paddingLeft: '1.2rem' }}>
-                  {confirmAuto.leads.slice(0, 20).map((lead) => {
-                    const leadCode = countryFromText(lead.location)?.code;
-                    const outside = !!profileCode && !!leadCode && profileCode !== leadCode;
-                    return (
-                      <li key={lead.id} className={styles.modalListItem}>
-                        <strong>{lead.companyName}</strong> · {lead.title}
-                        {lead.location && ` · ${lead.location}`}
-                        {outside && (
-                          <span className={styles.countryWarning}>⚠️ Outside your country</span>
-                        )}
-                      </li>
-                    );
-                  })}
-                  {confirmAuto.leads.length > 20 && (
-                    <li className="muted">… and {confirmAuto.leads.length - 20} more</li>
-                  )}
-                </ul>
-              </div>
-            )}
-            <div className="row">
-              <button type="button" className="primary" onClick={() => void runAutoApply(confirmAuto.ids)}>
-                Apply and submit
-              </button>
-              <button type="button" ref={cancelAutoRef} onClick={() => setConfirmAuto(null)}>Cancel</button>
-            </div>
-          </div>
-        </div>
+      {autoApply.confirmAuto && (
+        <ConfirmAutoApplyDialog
+          confirm={autoApply.confirmAuto}
+          profileCode={profileCode}
+          onConfirm={autoApply.confirm}
+          onCancel={autoApply.cancel}
+        />
       )}
 
       {rejecting && (
@@ -1114,47 +819,19 @@ export default function DiscoverPage() {
           onClose={() => setRejecting(null)}
           onDone={(msg) => {
             const rejectedId = rejecting.id;
-            listCache.current.clear();
-            listRequest.current?.abort();
-            listVersion.current++;
+            invalidate();
             setRejecting(null);
-            setFlash(msg);
+            setNotice({ type: 'good', text: msg });
             setPicked((ids) => ids.filter((id) => id !== rejectedId));
-            setLeads(rows => view.status === 'ALL' || view.status === 'REJECTED'
-              ? rows.map(row => row.id === rejectedId ? { ...row, status: 'REJECTED' } : row)
-              : rows.filter(row => row.id !== rejectedId));
-            void refresh().catch(e => setError(`Dismissed the job, but could not refresh the list: ${e.message}`));
+            updateRows((rows) => view.status === 'ALL' || view.status === 'REJECTED'
+              ? rows.map((row) => (row.id === rejectedId ? { ...row, status: 'REJECTED' } : row))
+              : rows.filter((row) => row.id !== rejectedId));
+            void refresh().catch((e) =>
+              setNotice({ type: 'bad', title: 'Dismissed the job, but could not refresh the list', text: (e as Error).message }),
+            );
           }}
         />
       )}
-    </div>
-  );
-}
-
-function Welcome() {
-  return (
-    <div className="discover-page">
-      <div className="discover-heading">
-        <h1>Find work</h1>
-      </div>
-      <section className="discover-welcome">
-        <span className="discover-welcome-icon" aria-hidden="true">
-          <Icon name="sparkles" size={26} />
-        </span>
-        <h2>Set up your profile to see jobs picked for you</h2>
-        <p>
-          Upload your resume and the app reads your experience, then finds openings that match it and explains why
-          each one fits. It takes about a minute.
-        </p>
-        <ol className="discover-welcome-steps">
-          <li><Icon name="text" size={16} /> Upload your resume</li>
-          <li><Icon name="checkCircle" size={16} /> Check the details it read</li>
-          <li><Icon name="target" size={16} /> Come back here for your matches</li>
-        </ol>
-        <Link href="/profile" className="btn primary discover-welcome-cta">
-          Set up my profile <Icon name="arrowRight" size={16} />
-        </Link>
-      </section>
     </div>
   );
 }

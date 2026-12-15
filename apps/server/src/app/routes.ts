@@ -13,7 +13,6 @@ import { registerFactsRoutes } from '../routes/facts.js';
 import { registerInterviewPrepRoutes } from '../routes/interviewPrep.js';
 import { registerJobDetailRoutes } from '../routes/jobDetail.js';
 import { registerLeadRoutes } from '../routes/leads.js';
-import { registerOutreachRoutes } from '../routes/outreach.js';
 import { registerOverviewRoutes } from '../routes/overview.js';
 import { registerPreferenceRoutes } from '../routes/preferences.js';
 import { registerProfileRoutes } from '../routes/profile.js';
@@ -37,7 +36,6 @@ export function registerRoutes(app: FastifyInstance) {
   registerTrackerRoutes(app, requireProfile);
   registerSettingsRoutes(app);
   registerJobDetailRoutes(app, requireProfile);
-  registerOutreachRoutes(app, requireProfile);
   registerProfileRoutes(app, requireProfile);
   registerConnectionRoutes(app, requireProfile);
   registerFactsRoutes(app, requireProfile);

@@ -15,7 +15,7 @@
 import path from 'node:path';
 import { rm } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
-import { prisma, type Prisma } from '../lib/db.js';
+import { prisma } from '../lib/db.js';
 import { config, artifactsDir } from '../lib/config.js';
 
 /** Application statuses a worker may still be driving. Everything else is terminal. */
@@ -29,8 +29,6 @@ const ACTIVE_APPLICATION_STATUSES = [
   'REVIEW',
 ] as const;
 
-const TERMINAL_APPLICATION_STATUSES = ['SUBMITTED', 'FAILED', 'CANCELLED'] as const;
-
 export interface DeleteAccountResult {
   deleted: boolean;
   reason?: string;
@@ -43,23 +41,26 @@ export interface DeleteAccountResult {
  * onDelete cascade - user.delete() would leave them behind. Deleted
  * explicitly, children before parents where the FK demands it.
  */
-async function deleteUnlinkedProfileRows(tx: Prisma.TransactionClient, profileId: string) {
+/** The delegate surface shared by the client and a $transaction callback. */
+type DbClient = Omit<typeof prisma, '$connect' | '$disconnect' | '$on' | '$transaction' | '$use' | '$extends'>;
+
+async function deleteUnlinkedProfileRows(db: DbClient, profileId: string) {
   // outreach_messages cascades from contacts too, but deleting by profileId
   // first keeps the count honest and covers any row whose contact is gone.
-  await tx.outreachMessage.deleteMany({ where: { profileId } });
-  await tx.outreachItem.deleteMany({ where: { profileId } });
+  await db.outreachMessage.deleteMany({ where: { profileId } });
+  await db.outreachItem.deleteMany({ where: { profileId } });
   // Deleting contacts cascades their conversations, messages and any
   // outreach rows still pointing at them.
-  await tx.contact.deleteMany({ where: { profileId } });
-  await tx.jobLead.deleteMany({ where: { profileId } });
-  await tx.digestItem.deleteMany({ where: { profileId } });
-  await tx.preferenceSignal.deleteMany({ where: { profileId } });
-  await tx.tailoredResume.deleteMany({ where: { profileId } });
-  await tx.lLMUsage.deleteMany({ where: { profileId } });
+  await db.contact.deleteMany({ where: { profileId } });
+  await db.jobLead.deleteMany({ where: { profileId } });
+  await db.digestItem.deleteMany({ where: { profileId } });
+  await db.preferenceSignal.deleteMany({ where: { profileId } });
+  await db.tailoredResume.deleteMany({ where: { profileId } });
+  await db.lLMUsage.deleteMany({ where: { profileId } });
   // Saved site accounts and other per-profile secrets are Setting rows with
   // keys like `profile:<id>:JOB_SITE_PASSWORD`. The table has no profile
   // relation, so they survive the cascade unless deleted here.
-  await tx.setting.deleteMany({ where: { key: { startsWith: `profile:${profileId}:` } } });
+  await db.setting.deleteMany({ where: { key: { startsWith: `profile:${profileId}:` } } });
 }
 
 /** Count everything that will be removed, for the dry-run summary. */

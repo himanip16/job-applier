@@ -32,8 +32,6 @@ const MAIN_ITEMS: NavItem[] = [
     icon: <Icon><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z" /><circle cx="12" cy="12" r="3" /></Icon> },
   { href: '/runs', label: 'Applications', hint: 'Applications being filled in, live', badgeKey: 'runs',
     icon: <Icon><path d="M13 3 5 13.5h6L11 21l8-10.5h-6z" /></Icon> },
-  { href: '/outreach', label: 'Networking', hint: 'LinkedIn messages, requests and follow-ups',
-    icon: <Icon><path d="M16 8a6 6 0 0 1 6 6v7h-4v-7a2 2 0 0 0-2-2 2 2 0 0 0-2 2v7h-4v-7a6 6 0 0 1 6-6z" /><rect width="4" height="12" x="2" y="9" /><circle cx="4" cy="4" r="2" /></Icon> },
   { href: '/tracker', label: 'Interviews', hint: 'Outcomes, rounds and questions asked',
     icon: <Icon><path d="m4 6 2 2 4-4" /><path d="M4 14l2 2 4-4" /><path d="M12 6h8M12 16h8" /></Icon> },
 ];

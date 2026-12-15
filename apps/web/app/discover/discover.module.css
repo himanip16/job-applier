@@ -707,3 +707,35 @@
 .gap04 {
   gap: 0.4rem;
 }
+
+/* A good/info notice stays one line; the breakdown folds into a popover like
+   the shared error bar's raw detail. */
+.noticeDetails {
+  position: relative;
+  flex: none;
+}
+
+.noticeDetails summary {
+  cursor: pointer;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+
+.noticeDetails > span {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 30;
+  display: block;
+  width: max-content;
+  max-width: min(32rem, calc(100vw - 4rem));
+  padding: 10px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--panel);
+  box-shadow: var(--shadow-md);
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
