@@ -525,13 +525,6 @@
   min-width: 0;
 }
 
-.attentionActions {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  flex: none;
-}
-
 /* ---- setup checklist (dialog) ---------------------------------------------- */
 
 .setupList {

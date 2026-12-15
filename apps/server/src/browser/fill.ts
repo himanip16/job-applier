@@ -31,12 +31,10 @@ export async function fillField(page: Page, field: FormField, value: string | st
   const state = await inspectControl(page, field);
   
   // If field is locked and already holds the right value, skip filling
-  if (state.locked && state.exists) {
+  if (state.locked) {
     const wanted = Array.isArray(value) ? value.join(', ') : value;
-    if (alreadyHolds(state.current, wanted)) {
-      return; // Field is already correctly filled and locked
-    }
-    // Field is locked but has wrong value - this will be caught by verification
+    if (alreadyHolds(state.current, wanted)) return;
+    if (state.exists) return;
   }
   
   // If field doesn't exist in DOM, we can't fill it
@@ -137,7 +135,7 @@ export function alreadyHolds(current: string, wanted: string | string[]): boolea
     const tail = normalizeLabel(masked[2] ?? '');
     // Both ends have to agree, and there has to be something to agree on -
     // otherwise "****" matches everything.
-    if ((head || tail) && b.startsWith(head) && b.endsWith(tail)) return true;
+    if (head.length + tail.length >= 2 && b.startsWith(head) && b.endsWith(tail) && b.length >= head.length + tail.length) return true;
   }
   return false;
 }
@@ -153,17 +151,8 @@ async function fillNative(page: Page, field: FormField, value: string | string[]
   // A checkbox's value is fixed by the site, ticked or not: Eightfold's
   // privacy box (Millennium) is value="Yes", which read as already answered
   // "yes", so it was never clicked. CHECKBOX checks its tick itself below.
-  if (wants.length && field.kind !== 'CHECKBOX') {
-    const current = normalizeLabel((await el.inputValue().catch(() => '')) ?? '');
-    // A phone number counts as there only when the digits are the same.
-    // Workday's resume parse leaves "+91-7029294010" in Phone Number beside
-    // its own Country Phone Code; that holds "7029294010", so it was kept, and
-    // Broadridge refused the step twice: "The number isn't recognized".
-    const phone = field.kind === 'PHONE' || wants.every((w) => /^[\d\s()+.-]{6,}$/.test(w));
-    const digits = (v: string) => v.replace(/\D/g, '');
-    const holds = (want: string) => (phone ? digits(current) === digits(want) : current.includes(want));
-    if (current && wants.every(holds)) return;
-  }
+  const isText = field.kind !== 'CHECKBOX' && field.kind !== 'SELECT' && field.kind !== 'MULTISELECT';
+  if (isText && wants.length && wants.length === 1 && current === wants[0]) return;
 
   switch (field.kind) {
     case 'SELECT': {
@@ -202,6 +191,17 @@ async function fillNative(page: Page, field: FormField, value: string | string[]
     }
     default: {
       const text = asOne(value, field);
+      if (isText) {
+        // A phone number counts as there only when the digits are the same.
+        // Workday's resume parse leaves "+91-7029294010" in Phone Number beside
+        // its own Country Phone Code; that holds "7029294010", so it was kept, and
+        // Broadridge refused the step twice: "The number isn't recognized".
+        const phone = field.kind === 'PHONE' || wants.every((w) => /^[\d\s()+.-]{6,}$/.test(w));
+        const current = normalizeLabel((await el.inputValue().catch(() => '')) ?? '');
+        const digits = (v: string) => v.replace(/\D/g, '');
+        const holds = (want: string) => phone ? digits(current) === digits(want) : current === want;
+        if (current && wants.every(holds)) return;
+      }
       await el.scrollIntoViewIfNeeded().catch(() => {});
       // A native date picker takes keystrokes per segment in the browser's
       // locale order; typing "1998-08-15" into Juspay's DD/MM/YYYY box left it
@@ -216,7 +216,7 @@ async function fillNative(page: Page, field: FormField, value: string | string[]
       await el.fill('');
       // type() rather than fill() so React's onChange fires per keystroke;
       // some forms only validate on keyup and stay in an error state otherwise.
-      await el.type(text, { delay: 12 });
+      await el.pressSequentially(text, { delay: 12 });
       // Press Tab to trigger proper blur behavior instead of synthetic events
       await el.press('Tab').catch(() => {});
     }

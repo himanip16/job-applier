@@ -1,7 +1,7 @@
 import type { Locator, Page } from 'playwright';
 import { normalizeLabel, type FormField } from '@ja/shared';
 import { FIELD_TIMEOUT_MS, FillError, OPTION_TIMEOUT_MS } from './common.js';
-import { bestOption, waitForOption } from './options.js';
+import { bestOptionForField, waitForOption } from './options.js';
 import { verifyFilled } from './readback.js';
 
 /**

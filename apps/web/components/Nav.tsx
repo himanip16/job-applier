@@ -10,7 +10,7 @@ import s from './nav.module.css';
 // Route of the "Answer once" screen (see questions/page.tsx).
 const QUESTIONS_HREF = '/questions';
 
-type BadgeKey = 'runs' | 'discover';
+type BadgeKey = 'runs';
 
 type NavItem = {
   href: string;
@@ -29,7 +29,7 @@ const Icon = ({ children }: { children: ReactNode }) => (
 );
 
 const MAIN_ITEMS: NavItem[] = [
-  { href: '/discover', label: 'Discover', hint: 'Find openings that match you, then sort them', badgeKey: 'discover',
+  { href: '/discover', label: 'Discover', hint: 'Find openings that match you, then sort them',
     icon: <Icon><circle cx="11" cy="11" r="7" /><path d="m21 21-4.3-4.3" /></Icon> },
   { href: '/watchlist', label: 'Watchlist', hint: 'Companies we keep checking for new jobs',
     icon: <Icon><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z" /><circle cx="12" cy="12" r="3" /></Icon> },
@@ -60,16 +60,15 @@ export function Nav() {
   // Same shared poller as before. Only runs when signed in with a profile.
   const { data } = useOverview(auth.authenticated && !!auth.profile);
 
-  // Applications that are stuck on a question. This drives the "Answer now" pill.
+  // Applications that are stuck on a question. This drives the "to answer" badge.
   const waiting = data?.needsYou?.needsInput ?? 0;
   const badges: Record<BadgeKey, number> = {
-    // The Applications badge keeps the wider count (needs input, in review, needs a human).
+    // The Applications badge counts runs needing attention - a real alert,
+    // unlike the Discover count, which the For you tab already shows.
     runs: data?.needsYou?.total ?? 0,
-    discover: data?.counts?.leadsNew ?? 0,
   };
   const badgeText: Record<BadgeKey, (n: number) => string> = {
     runs: (n) => `${plural(n, 'application needs', 'applications need')} your attention`,
-    discover: (n) => `${n} new`,
   };
 
   // Every link bounces to sign-in when signed out, so show nothing there.
@@ -105,13 +104,10 @@ export function Nav() {
   return (
     <nav className={s.nav} aria-label="Main">
       {waiting > 0 && !pathname.startsWith(QUESTIONS_HREF) && (
-        <Link href={QUESTIONS_HREF} className={s.cta}>
-          <span className={s.ctaCount} aria-hidden>{waiting}</span>
-          <span>
-            Answer now
-            <span className={s.srOnly}>
-              , {plural(waiting, 'application is', 'applications are')} waiting for your answers
-            </span>
+        <Link href={QUESTIONS_HREF} className={s.answerBadge}>
+          <span aria-hidden>{waiting} to answer</span>
+          <span className={s.srOnly}>
+            {plural(waiting, 'application is', 'applications are')} waiting for your answers
           </span>
         </Link>
       )}

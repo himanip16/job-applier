@@ -32,8 +32,8 @@
 .icon { flex-shrink: 0; opacity: .75; }
 .label { white-space: nowrap; }
 
-/* The current route is solid forest; the lime "Answer now" CTA keeps lime for
-   itself, so the two never read as the same kind of selected thing. */
+/* The current route is solid forest; the small "to answer" badge stays a
+   badge, so the two never read as the same kind of selected thing. */
 .active, .active:hover { background: var(--forest); color: #fff; box-shadow: none; }
 .active .icon { color: var(--lime); opacity: 1; }
 .active .badge { background: var(--lime); color: var(--forest); }
@@ -43,18 +43,15 @@
   border-radius: 999px; background: var(--forest); color: var(--lime); font-size: 12px; font-weight: 700;
 }
 
-/* The one place that asks the user to act */
-.cta {
-  display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 16px 0 6px; flex-shrink: 0;
-  border-radius: 999px; background: var(--lime); color: var(--forest); text-decoration: none;
-  font-size: 15px; font-weight: 700; white-space: nowrap; margin-right: 6px;
+/* Runs waiting on answers: a small badge, not a second highlighted pill. */
+.answerBadge {
+  display: inline-flex; align-items: center; flex-shrink: 0;
+  height: 26px; padding: 0 10px; margin-right: 6px;
+  border-radius: 999px; background: var(--forest); color: var(--lime);
+  font-size: 12px; font-weight: 700; white-space: nowrap; text-decoration: none;
 }
-.cta:hover { background: #cfe56a; }
-.cta:focus-visible { outline: 3px solid var(--forest); outline-offset: 2px; }
-.ctaCount {
-  min-width: 28px; height: 28px; padding: 0 8px; display: inline-grid; place-items: center;
-  border-radius: 999px; background: var(--forest); color: var(--lime); font-size: 14px;
-}
+.answerBadge:hover { background: #2c4a3c; }
+.answerBadge:focus-visible { outline: 3px solid var(--lime); outline-offset: 2px; }
 
 .srOnly { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 

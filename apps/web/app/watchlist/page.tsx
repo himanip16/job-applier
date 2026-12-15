@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { api } from '../../lib/api';
 import { Icon } from '../../components/Icon';
@@ -215,6 +215,26 @@ export default function WatchlistPage() {
   const [sourceFilter, setSourceFilter] = useState('all');
   const [sortBy, setSortBy] = useState<'name' | 'lastChecked' | 'status'>('name');
 
+  // Ref for the More menu to close it on item click
+  const moreRef = useRef<HTMLDetailsElement>(null);
+
+  // The menu closes on outside click and Escape, like the Find work menu.
+  useEffect(() => {
+    const close = () => moreRef.current?.removeAttribute('open');
+    const onDown = (e: PointerEvent) => {
+      if (moreRef.current?.hasAttribute('open') && !moreRef.current.contains(e.target as Node)) close();
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') close();
+    };
+    document.addEventListener('pointerdown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('pointerdown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, []);
+
   const load = useCallback(async () => {
     try {
       const c = await api<{ companies: Company[] }>('/api/companies');
@@ -332,56 +352,17 @@ export default function WatchlistPage() {
   const never = companies.filter((c) => getStatus(c) === 'never').length;
   const other = total - working - never;
 
-  const workingPercent = total > 0 ? (working / total) * 100 : 0;
-  const neverPercent = total > 0 ? (never / total) * 100 : 0;
-  const otherPercent = total > 0 ? (other / total) * 100 : 0;
+  const sourceOptions = [...new Set(companies.map((c) => c.source))].sort();
 
   return (
     <div className={s.container}>
       {/* Header */}
       <div className={s.header}>
         <h1 className={s.title}>Watchlist</h1>
-        <p className={s.subtitle}>
-          We check {total} companies for new jobs.
-        </p>
       </div>
 
       {/* Action Buttons */}
       <div className={s.actionButtons}>
-        <button
-          className={s.actionButton}
-          onClick={runRefresh}
-          disabled={refreshBusy}
-        >
-          {refreshBusy ? (
-            <>
-              <Icon name="refresh" size={16} className={s.spin} />
-              Refreshing…
-            </>
-          ) : (
-            <>
-              <Icon name="refresh" size={16} />
-              Refresh boards
-            </>
-          )}
-        </button>
-        <button
-          className={s.actionButton}
-          onClick={runDiscover}
-          disabled={discoverBusy}
-        >
-          {discoverBusy ? (
-            <>
-              <Icon name="sparkles" size={16} className={s.spin} />
-              Discovering…
-            </>
-          ) : (
-            <>
-              <Icon name="sparkles" size={16} />
-              Discover employers
-            </>
-          )}
-        </button>
         <button
           className={`${s.actionButton} ${s.primary}`}
           onClick={() => setShowAddModal(true)}
@@ -389,50 +370,56 @@ export default function WatchlistPage() {
           <Icon name="plus" size={16} />
           Add company
         </button>
-      </div>
-
-      {/* Progress Card */}
-      <div className={s.progressCard}>
-        <div className={s.progressBar}>
+        <details ref={moreRef} className={s.menu}>
+          <summary>
+            More <Icon name="chevron" size={14} />
+          </summary>
           <div
-            className={s.progressSegment}
-            style={{ width: `${workingPercent}%`, backgroundColor: '#1a9a58' }}
-          />
-          <div
-            className={s.progressSegment}
-            style={{ width: `${neverPercent}%`, backgroundColor: '#d33b3e' }}
-          />
-          <div
-            className={s.progressSegment}
-            style={{ width: `${otherPercent}%`, backgroundColor: '#1a9a5866' }}
-          />
-        </div>
-        <div className={s.progressStats}>
-          <div className={s.stat}>
-            <span className={s.statValue}>{working}</span>
-            <span className={s.statLabel}>working</span>
-          </div>
-          <div className={s.stat}>
-            <span className={s.statValue}>{never}</span>
-            <span className={s.statLabel}>never checked</span>
-          </div>
-          <div className={s.stat}>
-            <span className={s.statValue}>{other}</span>
-            <span className={s.statLabel}>other</span>
-          </div>
-        </div>
-        {never > 0 && (
-          <div className={s.progressAction}>
-            <p className={s.progressMessage}>
-              {never} companies have no career page yet, so we can't find their jobs.
-            </p>
-            <button
-              className={`${s.actionButton} ${s.primary}`}
-              onClick={() => setShowAddModal(true)}
-            >
-              Add their pages
+            className={s.menuBody}
+            onClick={(e) => {
+              if ((e.target as HTMLElement).closest('button')) {
+                moreRef.current?.removeAttribute('open');
+              }
+            }}
+          >
+            <button type="button" disabled={refreshBusy} onClick={runRefresh}>
+              <Icon name="refresh" size={16} className={refreshBusy ? s.spin : undefined} />
+              <span>
+                {refreshBusy ? 'Refreshing…' : 'Refresh boards'}
+                <span className={s.menuHint}>Re-read every company on your watch list for new jobs</span>
+              </span>
+            </button>
+            <button type="button" disabled={discoverBusy} onClick={runDiscover}>
+              <Icon name="sparkles" size={16} className={discoverBusy ? s.spin : undefined} />
+              <span>
+                {discoverBusy ? 'Discovering…' : 'Discover employers'}
+                <span className={s.menuHint}>Find and verify new companies to add to the watch list</span>
+              </span>
             </button>
           </div>
+        </details>
+      </div>
+
+      {/* Coverage Summary */}
+      <div className={s.summaryBar}>
+        <span className={s.summaryItem}>
+          <span className={`${s.summaryCount} ${s.toneWorking}`}>{working}</span> working
+        </span>
+        <span className={s.summarySep} aria-hidden>·</span>
+        <span className={s.summaryItem}>
+          <span className={`${s.summaryCount} ${s.toneNever}`}>{never}</span> never checked
+        </span>
+        <span className={s.summarySep} aria-hidden>·</span>
+        <span className={s.summaryItem}>
+          <span className={`${s.summaryCount} ${s.toneOther}`}>{other}</span> partial or failed
+        </span>
+        {never > 0 && (
+          <button
+            className={`${s.actionButton} ${s.summaryAction}`}
+            onClick={() => setStatusFilter('never')}
+          >
+            Show them
+          </button>
         )}
       </div>
 
@@ -452,36 +439,39 @@ export default function WatchlistPage() {
           />
         </div>
         <div className={s.filterButtons}>
-          <button
-            className={`${s.filterButton} ${statusFilter === 'all' ? s.active : ''}`}
-            onClick={() => setStatusFilter('all')}
+          <select
+            className={s.filterSelect}
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value as typeof statusFilter)}
+            aria-label="Filter by status"
           >
-            All
-          </button>
-          <button
-            className={`${s.filterButton} ${statusFilter === 'working' ? s.active : ''}`}
-            onClick={() => setStatusFilter('working')}
+            <option value="all">All statuses</option>
+            <option value="working">Working</option>
+            <option value="partial">Partial</option>
+            <option value="failed">Failed</option>
+            <option value="never">Never checked</option>
+          </select>
+          <select
+            className={s.filterSelect}
+            value={sourceFilter}
+            onChange={(e) => setSourceFilter(e.target.value)}
+            aria-label="Filter by source"
           >
-            Working
-          </button>
-          <button
-            className={`${s.filterButton} ${statusFilter === 'never' ? s.active : ''}`}
-            onClick={() => setStatusFilter('never')}
+            <option value="all">All sources</option>
+            {sourceOptions.map((src) => (
+              <option key={src} value={src}>{src}</option>
+            ))}
+          </select>
+          <select
+            className={s.filterSelect}
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
+            aria-label="Sort companies"
           >
-            Needs a page
-          </button>
-          <button
-            className={`${s.filterButton} ${sourceFilter === 'all' ? s.active : ''}`}
-            onClick={() => setSourceFilter('all')}
-          >
-            All sources
-          </button>
-          <button
-            className={`${s.filterButton} ${sortBy === 'name' ? s.active : ''}`}
-            onClick={() => setSortBy('name')}
-          >
-            Name A to Z
-          </button>
+            <option value="name">Name A to Z</option>
+            <option value="lastChecked">Recently checked</option>
+            <option value="status">Status</option>
+          </select>
         </div>
       </div>
 
@@ -519,9 +509,7 @@ export default function WatchlistPage() {
             <thead>
               <tr>
                 <th className={s.columnHeader}>COMPANY</th>
-                <th className={s.columnHeader}>SOURCE</th>
                 <th className={s.columnHeader}>STATUS</th>
-                <th className={s.columnHeader}>JOBS</th>
                 <th className={s.columnHeader}>CHECKED</th>
               </tr>
             </thead>
@@ -538,16 +526,16 @@ export default function WatchlistPage() {
                         >
                           {getInitials(c.name)}
                         </div>
-                        <Link
-                          href={`/discover?company=${encodeURIComponent(c.name)}`}
-                          className={s.companyName}
-                        >
-                          {c.name}
-                        </Link>
+                        <div className={s.companyText}>
+                          <Link
+                            href={`/discover?company=${encodeURIComponent(c.name)}`}
+                            className={s.companyName}
+                          >
+                            {c.name}
+                          </Link>
+                          <span className={s.companySource}>{c.source}</span>
+                        </div>
                       </div>
-                    </td>
-                    <td className={s.tableCell}>
-                      <span className={s.sourceTag}>{c.source}</span>
                     </td>
                     <td className={s.tableCell}>
                       <div className={s.statusCell}>
@@ -566,9 +554,6 @@ export default function WatchlistPage() {
                            'Failed'}
                         </span>
                       </div>
-                    </td>
-                    <td className={s.tableCell}>
-                      <span className={s.jobsCount}>None yet</span>
                     </td>
                     <td className={s.tableCell}>
                       <span className={s.checkedTime}>{formatRelativeTime(c.lastCrawledAt)}</span>

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import { Icon } from '../../../components/Icon';
 import type { Lead } from '../types';
 import { markSeen } from './seen';
@@ -43,7 +43,6 @@ export function LeadCard({
   /** Why Apply is off (setup not finished), shown as the tooltip; undefined when it works. */
   applyDisabledReason?: string;
 }) {
-  const [open, setOpen] = useState(false);
   const element = useRef<HTMLElement>(null);
   const menuRef = useRef<HTMLDetailsElement>(null);
   // The ⋯ menu closes on outside click and Escape, like every other popover.
@@ -91,6 +90,14 @@ export function LeadCard({
       ref={element}
       className={`jc${picked ? ' is-selected' : ''}`}
       style={{ '--i': Math.min(index, 12) } as React.CSSProperties}
+      onClick={(e) => {
+        // The card itself is the way to the full posting; anything interactive
+        // inside it (links, buttons, the checkbox, the ⋯ menu) keeps its own job.
+        if ((e.target as HTMLElement).closest('a,button,input,summary,.jc-menu')) return;
+        // A click that ends a text selection is not a request to open the job.
+        if (window.getSelection()?.toString()) return;
+        window.open(`/jobs/${lead.id}`, '_blank', 'noopener');
+      }}
     >
       <header className="jc-head">
         <input
@@ -104,7 +111,7 @@ export function LeadCard({
         />
         <div className={`jc-score jc-score-${tone}`} title={lead.deepScored ? 'Read in full' : 'Ranked on keywords only, not read in full'}>
           <strong>{score}</strong>
-          <span>{lead.deepScored ? 'match' : 'quick'}</span>
+          {lead.deepScored && <span>match</span>}
         </div>
         <div className="jc-titles">
           <a href={`/jobs/${lead.id}`} target="_blank" rel="noopener" className="jc-title">
@@ -180,10 +187,6 @@ export function LeadCard({
       ) : null}
       {error && <div className="notice bad jc-note" role="alert">{error}</div>}
 
-      {open && (
-        <pre id={`desc-${lead.id}`} className="jc-description">{lead.descriptionText ?? 'No description captured.'}</pre>
-      )}
-
       {/*
         Apply is the one action this card exists to offer; everything else
         is here for the exceptions, so it reads as quiet text on the left
@@ -192,7 +195,7 @@ export function LeadCard({
       <footer className="jc-foot">
         <div className="jc-quiet">
           {actionable && lead.status === 'NEW' && (
-            <button type="button" disabled={busy} onClick={onShortlist} aria-label={`Save ${lead.title} at ${lead.companyName}`}><Icon name="bookmark" size={14} />Save</button>
+            <button type="button" disabled={busy} onClick={onShortlist} aria-label={`Save ${lead.title} at ${lead.companyName}`} title="Save for later"><Icon name="bookmark" size={15} /></button>
           )}
           <details ref={menuRef} className="jc-menu">
             <summary aria-label={`More actions for ${lead.title} at ${lead.companyName}`} title="More actions">
@@ -219,29 +222,10 @@ export function LeadCard({
                   <Icon name="x" size={14} />Not for me
                 </button>
               )}
-              <button
-                type="button"
-                aria-expanded={open}
-                aria-controls={`desc-${lead.id}`}
-                onClick={() => setOpen((o) => !o)}
-              >
-                <Icon name="text" size={14} />{open ? 'Hide description' : 'Description'}
-                <Icon name="chevron" size={13} className={open ? 'chev open' : 'chev'} />
-              </button>
             </div>
           </details>
         </div>
         <div className="jc-main">
-          <a
-            href={`/jobs/${lead.id}`}
-            target="_blank"
-            rel="noopener"
-            className="btn jc-btn"
-            title="Everything about this job on one page"
-            aria-label={`Details for ${lead.title} at ${lead.companyName}`}
-          >
-            <Icon name="eye" size={15} />View details
-          </a>
           {actionable ? (
             <button
               type="button"
@@ -319,6 +303,12 @@ const SKILL_BIGRAMS = new Set([
   'back end', 'front end', 'data science', 'product design',
 ]);
 
+/** Each half of a known skill bigram points back at the whole phrase. */
+const SKILL_BIGRAM_BY_TERM = new Map<string, string>();
+for (const bigram of SKILL_BIGRAMS) {
+  for (const word of bigram.split(' ')) SKILL_BIGRAM_BY_TERM.set(word, bigram);
+}
+
 /** Chips shown before the rest collapse into "+N". */
 const MAX_SKILL_CHIPS = 4;
 
@@ -332,17 +322,23 @@ function MatchTags({
   };
 }) {
   const readable = (t: string) => t.length > 1 && SKILL_TAGS.has(t);
-  // Adjacent shared terms that are really one skill ("full" + "stack") merge
-  // into a single chip; the scorer only ever sees single words.
+  // "full" and "stack" are each uninteresting alone but together name a
+  // skill; the scorer sees single words and sorts them by weight, not by
+  // where they sat in the posting, so pair known bigrams by membership.
   const terms = [...new Set(reasons.sharedTerms ?? [])];
+  const termSet = new Set(terms);
+  const used = new Set<string>();
   const shared: string[] = [];
-  for (let i = 0; i < terms.length; i++) {
-    const pair = terms[i + 1] ? `${terms[i]} ${terms[i + 1]}` : '';
-    if (SKILL_BIGRAMS.has(pair)) {
-      shared.push(pair);
-      i++;
-    } else if (readable(terms[i]!)) {
-      shared.push(terms[i]!);
+  for (const t of terms) {
+    if (used.has(t)) continue;
+    const bigram = SKILL_BIGRAM_BY_TERM.get(t);
+    const partner = bigram?.split(' ').find((w) => w !== t);
+    if (bigram && partner && termSet.has(partner) && !used.has(partner)) {
+      shared.push(bigram);
+      used.add(t);
+      used.add(partner);
+    } else if (readable(t)) {
+      shared.push(t);
     }
   }
   const capped =

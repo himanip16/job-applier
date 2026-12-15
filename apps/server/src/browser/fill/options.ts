@@ -54,9 +54,18 @@ function showsDialCodeFor(want: string, shown: string): boolean {
  * Tiers, most specific first, so "India" can never be satisfied by
  * "British Indian Ocean Territory" while an exact option exists.
  */
+export function bestOptionForField(
+  field: Pick<FormField, 'label' | 'kind' | 'canonicalKey' | 'options'>,
+  want: string,
+): { label: string; value: string } | null {
+  const location = /location|city|state|country|region|address/i.test(`${field.label} ${field.canonicalKey ?? ''}`);
+  return bestOption(field.options, want, location);
+}
+
 export function bestOption(
   options: { label: string; value?: string }[] | undefined,
   want: string,
+  allowLocationNarrowing = false,
 ): { label: string; value: string } | null {
   if (!options?.length) return null;
   const target = normalizeLabel(want);
@@ -99,9 +108,9 @@ export function bestOption(
    * "Bengaluru" is matched as a whole word, never as a fragment.
    */
   const parts = want.split(',').map((p) => p.trim()).filter(Boolean);
-  for (let keep = parts.length - 1; keep >= 1; keep--) {
+  for (let keep = parts.length - 1; allowLocationNarrowing && keep >= 1; keep--) {
     const shorter = parts.slice(0, keep).join(', ');
-    const hit = bestOption(options, shorter);
+    const hit = bestOption(options, shorter, true);
     if (hit) return hit;
   }
   return null;

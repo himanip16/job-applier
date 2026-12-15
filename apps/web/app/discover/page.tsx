@@ -26,7 +26,7 @@ const VIEW_KEY = 'discover.view';
 const TABS: { status: string; label: string; icon: IconName }[] = [
   { status: 'NEW', label: 'For you', icon: 'sparkles' },
   { status: 'SHORTLISTED', label: 'Saved', icon: 'bookmark' },
-  { status: 'PROCESSING', label: 'Processing', icon: 'clock' },
+  { status: 'PROCESSING', label: 'In progress', icon: 'clock' },
   { status: 'APPLIED', label: 'Applied', icon: 'send' },
   { status: 'REJECTED', label: 'Dismissed', icon: 'archive' },
   { status: 'ALL', label: 'All jobs', icon: 'list' },
