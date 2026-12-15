@@ -275,6 +275,8 @@ function ActiveFilters({
   const reset = (keys: readonly (typeof FILTER_KEYS)[number][]) =>
     onChange(Object.fromEntries(keys.map((k) => [k, DEFAULT_VIEW[k]])) as Partial<View>);
 
+  if (active.length === 0) return null;
+
   return (
     <div className={styles.summary}>
       <span className={styles.count}>

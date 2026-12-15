@@ -14,7 +14,7 @@ import { verifyFilled } from './readback.js';
  * The jQuery route is only the fallback for a list that would not open.
  */
 export async function fillSelect2(page: Page, field: FormField, want: string): Promise<void> {
-  const option = bestOption(field.options, want);
+  const option = bestOptionForField(field, want);
   if (!option) throw new FillError(`No option "${want}" on ${field.label}`, field);
 
   const select = page.locator(field.selector).first();

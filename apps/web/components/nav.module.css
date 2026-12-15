@@ -20,7 +20,6 @@
 .nav::-webkit-scrollbar { display: none; }
 
 .group { list-style: none; margin: 0; padding: 0; display: flex; align-items: center; gap: 2px; }
-.divider { width: 1px; height: 22px; margin: 0 8px; background: rgba(20, 38, 29, .2); flex-shrink: 0; }
 
 .link {
   display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 14px;
@@ -32,8 +31,8 @@
 .icon { flex-shrink: 0; opacity: .75; }
 .label { white-space: nowrap; }
 
-/* The current route is solid forest; the small "to answer" badge stays a
-   badge, so the two never read as the same kind of selected thing. */
+/* The current route is solid forest; count badges stay badges, so the two
+   never read as the same kind of selected thing. */
 .active, .active:hover { background: var(--forest); color: #fff; box-shadow: none; }
 .active .icon { color: var(--lime); opacity: 1; }
 .active .badge { background: var(--lime); color: var(--forest); }
@@ -43,20 +42,40 @@
   border-radius: 999px; background: var(--forest); color: var(--lime); font-size: 12px; font-weight: 700;
 }
 
-/* Runs waiting on answers: a small badge, not a second highlighted pill. */
-.answerBadge {
-  display: inline-flex; align-items: center; flex-shrink: 0;
-  height: 26px; padding: 0 10px; margin-right: 6px;
-  border-radius: 999px; background: var(--forest); color: var(--lime);
-  font-size: 12px; font-weight: 700; white-space: nowrap; text-decoration: none;
+/* The four tool links live behind one pill so the primary nav always fits. */
+.tools {
+  --ink: #14261d;
+  --forest: #1b3328;
+  --lime: #d9ef7a;
+  position: relative;
+  flex: none;
 }
-.answerBadge:hover { background: #2c4a3c; }
-.answerBadge:focus-visible { outline: 3px solid var(--lime); outline-offset: 2px; }
+.toolsButton {
+  display: inline-flex; align-items: center; gap: 8px; height: 40px; padding: 0 14px;
+  border: 0; border-radius: 999px; background: transparent; color: var(--ink);
+  font-size: 15px; font-weight: 500; white-space: nowrap; cursor: pointer;
+  transition: background .15s, color .15s;
+}
+.toolsButton:hover { background: rgba(20, 38, 29, .07); }
+.toolsButton:focus-visible { outline: 3px solid var(--lime); outline-offset: 2px; }
+.toolsButton svg:last-child { transition: transform .15s; }
+.toolsButton[aria-expanded='true'] svg:last-child { transform: rotate(180deg); }
+.toolsButton.active, .toolsButton.active:hover { background: var(--forest); color: #fff; }
+.toolsButton.active svg { color: var(--lime); opacity: 1; }
+
+.toolsMenu {
+  position: absolute; right: 0; top: calc(100% + 8px); z-index: 50;
+  min-width: 12rem; padding: 6px; border: 1px solid var(--border);
+  border-radius: 14px; background: var(--panel); box-shadow: var(--shadow-md);
+}
+.toolsList { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.toolsList .link { height: 36px; padding: 0 10px; font-size: 14px; border-radius: 9px; }
 
 .srOnly { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
 @media (max-width: 860px) {
-  .link { padding: 0 12px; }
+  .link, .toolsButton { padding: 0 12px; }
   .label { font-size: 14px; }
+  .toolsButton { font-size: 14px; }
 }
 @media (prefers-reduced-motion: reduce) { .link { transition: none; } }

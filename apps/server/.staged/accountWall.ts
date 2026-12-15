@@ -32,11 +32,12 @@ const EMAIL_INPUT = [
   'input[autocomplete="username"]',
   'input[name*="email" i]',
   'input[id*="email" i]',
-  'input[name*="user" i]',
-  'input[id*="user" i]',
 ]
   .map((s) => `${s}:visible`)
   .join(', ');
+// Loose "user" ids last: they also match user_phone and friends, so they are
+// only a fallback when no email-specific box is on the page.
+const EMAIL_INPUT_USER = 'input[name*="user" i]:visible, input[id*="user" i]:visible';
 
 /** Workday ids first: its buttons sit under a click_filter overlay. */
 const CREATE_BUTTON =
@@ -55,6 +56,8 @@ const EMAIL_SIGN_IN_BUTTON = '[data-automation-id="SignInWithEmailButton"]';
 const ALREADY_EXISTS = /already (exists|registered|in use|have an account)|account with this email/i;
 const REJECTED =
   /(invalid|incorrect|wrong) (email|password|credentials|username)|password (is )?(incorrect|invalid)|does not meet|must contain|locked/i;
+/** Where the flow hands off to a person: a code, a CAPTCHA, a second factor. */
+const HUMAN_STEP = /verify (your )?e-?mail|verification code|captcha|two[- ]factor|\b2fa\b|security code/i;
 
 const IDENTITY_HOST =
   /(^|\.)(accounts\.google\.com|login\.microsoftonline\.com|login\.live\.com|signin\.aws\.amazon\.com|okta\.com|oktapreview\.com|auth0\.com|onelogin\.com|pingidentity\.com)$/i;
@@ -121,13 +124,17 @@ export async function signInOrRegister(page: Page, account: SiteAccount): Promis
     if (!switched) return { ok: false, detail: 'An account already exists, but there was no Sign In link to switch to.' };
     // Workday blanks the form while it swaps screens; a fixed pause read that
     // gap as "no email box". Wait for the one-password Sign In form instead.
-    await page
+    const onePassword = await page
       .waitForFunction(
         (sel) => Array.from(document.querySelectorAll(sel)).filter((el) => (el as HTMLElement).checkVisibility()).length === 1,
         'input[type="password"]',
         { timeout: 15_000, polling: 250 },
       )
-      .catch(() => {});
+      .then(() => true)
+      .catch(() => false);
+    if (!onePassword) {
+      return { ok: false, detail: 'Switched to Sign In, but the one-password sign-in form never appeared.' };
+    }
     const signedIn = await submitSignIn(page, account, emailEntered);
     return signedIn.ok
       ? signedIn
@@ -138,8 +145,8 @@ export async function signInOrRegister(page: Page, account: SiteAccount): Promis
 
 /** An email box with a Continue/Next button and no password box anywhere on the page. */
 async function isEmailFirst(page: Page): Promise<boolean> {
-  if (!(await page.locator(EMAIL_INPUT).first().isVisible().catch(() => false))) return false;
-  if (await page.locator('input[type="password"]').count().catch(() => 0)) return false;
+  if (!(await (await emailBox(page)).isVisible().catch(() => false))) return false;
+  if (await visibleCount(page, VISIBLE_PASSWORD)) return false;
   for (const role of ['button', 'link'] as const) {
     if (await page.getByRole(role, { name: /^(continue|next)$/i }).first().isVisible().catch(() => false)) {
       return true;
@@ -157,12 +164,11 @@ async function submitCreate(page: Page, account: SiteAccount, emailEntered = fal
   for (let i = 0; i < n; i++) await passwords.nth(i).fill(account.password);
 
   // The consent tick ("I agree", "By creating an account…") is required to
-  // submit; anything else checkable on this screen is the same kind of box.
-  // Not only `:visible`: Workday's createAccountCheckbox is a transparent
-  // input under a drawn box, which can measure as nothing.
-  const boxes = page.locator(`${CONSENT_BOX}, form input[type="checkbox"]:visible`);
-  for (let i = 0; i < (await boxes.count()); i++) {
-    if (!(await tick(page, boxes.nth(i)))) {
+  // submit. Marketing opt-ins on the same screen ("Email me about jobs") are
+  // not, and are left as the site set them. Not only `:visible`: Workday's
+  // createAccountCheckbox is a transparent input under a drawn box.
+  for (const box of await consentBoxes(page)) {
+    if (!(await tick(page, box))) {
       return { ok: false, detail: 'Filled the Create Account form but could not tick its terms checkbox.' };
     }
   }
@@ -176,7 +182,7 @@ async function submitCreate(page: Page, account: SiteAccount, emailEntered = fal
 
 async function submitSignIn(page: Page, account: SiteAccount, emailEntered = false): Promise<AccountAttempt> {
   // The password box can draw before the email box above it.
-  if (!emailEntered) await page.locator(EMAIL_INPUT).first().waitFor({ timeout: 10_000 }).catch(() => {});
+  if (!emailEntered) await (await emailBox(page)).waitFor({ timeout: 10_000 }).catch(() => {});
   if (!(await fillEmail(page, account.email)) && !emailEntered) {
     return { ok: false, detail: 'Found the sign-in form but not its email box.' };
   }
@@ -197,18 +203,36 @@ async function submitSignIn(page: Page, account: SiteAccount, emailEntered = fal
   return awaitOutcome(page, 'Signed in');
 }
 
-/** Signed in once the password boxes are gone; refused if the site says so. */
+/**
+ * Signed in once the password boxes have been gone for two polls in a row
+ * (about 1.5s): Workday blanks the form between screens, and an email
+ * verification, CAPTCHA or 2FA screen has no password box either - that one
+ * is a person's job, not a success.
+ *
+ * Refusals are read from the site's alert elements only. Create Account
+ * forms carry permanent hints ("Password must contain 8 characters") that
+ * would match REJECTED on the first poll, before the site has answered.
+ */
 async function awaitOutcome(page: Page, success: string): Promise<AccountAttempt> {
   const deadline = Date.now() + 20_000;
+  let gonePolls = 0;
   while (Date.now() < deadline) {
     await page.waitForTimeout(750);
-    if (!(await visibleCount(page, VISIBLE_PASSWORD))) {
+    if (await visibleCount(page, VISIBLE_PASSWORD)) {
+      gonePolls = 0;
+    } else if (++gonePolls >= 2) {
+      const text = await bodyText(page);
+      if (HUMAN_STEP.test(text)) {
+        return { ok: false, detail: 'The site asked for email verification, a code or a CAPTCHA; a person needs to finish it.' };
+      }
       return { ok: true, detail: `${success} with your saved email.` };
     }
-    const text = await bodyText(page);
-    if (ALREADY_EXISTS.test(text)) return { ok: false, detail: 'An account with this email already exists.' };
-    const refused = text.match(REJECTED);
+    const said = await siteError(page);
+    const refused = said?.match(REJECTED);
     if (refused) return { ok: false, detail: `The site refused it: "${refused[0]}".` };
+    if (ALREADY_EXISTS.test(said ?? (await bodyText(page)))) {
+      return { ok: false, detail: 'An account with this email already exists.' };
+    }
   }
   const said = await siteError(page);
   return {
@@ -247,8 +271,43 @@ async function siteError(page: Page): Promise<string | null> {
   return said.length ? said.join(' ').slice(0, 300) : null;
 }
 
-async function fillEmail(page: Page, email: string): Promise<boolean> {
+/** The email box: the email-specific selectors first, the loose "user" ones only if those find nothing. */
+async function emailBox(page: Page): Promise<Locator> {
   const box = page.locator(EMAIL_INPUT).first();
+  if (await box.isVisible().catch(() => false)) return box;
+  return page.locator(EMAIL_INPUT_USER).first();
+}
+
+/**
+ * The consent checkbox and nothing else. Workday's id counts outright; any
+ * other box has to say agree/terms/privacy/consent on its label, or it is a
+ * marketing opt-in that is not ours to tick.
+ */
+async function consentBoxes(page: Page): Promise<Locator[]> {
+  const candidates = page.locator(`${CONSENT_BOX}, form input[type="checkbox"]`);
+  const boxes: Locator[] = [];
+  for (let i = 0; i < (await candidates.count()); i++) {
+    const box = candidates.nth(i);
+    const automationId = await box.getAttribute('data-automation-id').catch(() => null);
+    if (automationId === 'createAccountCheckbox' || /agree|terms|privacy|consent/i.test(await labelText(page, box))) {
+      boxes.push(box);
+    }
+  }
+  return boxes;
+}
+
+async function labelText(page: Page, box: Locator): Promise<string> {
+  const parts: string[] = [];
+  const aria = await box.getAttribute('aria-label').catch(() => null);
+  if (aria) parts.push(aria);
+  const id = await box.getAttribute('id').catch(() => null);
+  if (id) parts.push(await page.locator(`label[for="${id}"]`).first().innerText().catch(() => ''));
+  parts.push(await box.locator('xpath=ancestor::label[1]').first().innerText().catch(() => ''));
+  return parts.join(' ');
+}
+
+async function fillEmail(page: Page, email: string): Promise<boolean> {
+  const box = await emailBox(page);
   if (!(await box.isVisible().catch(() => false))) return false;
   // After an email-first step the address is often shown back read-only.
   if (!(await box.isEditable().catch(() => false))) return Boolean(await box.inputValue().catch(() => ''));
@@ -271,11 +330,16 @@ async function clickByName(page: Page, name: RegExp): Promise<boolean> {
 }
 
 async function click(el: Locator): Promise<boolean> {
-  return el
-    .click({ timeout: 5000 })
-    .catch(() => el.click({ force: true, timeout: 5000 }))
-    .then(() => true)
-    .catch(() => false);
+  const clicked = await el.click({ timeout: 5000 }).then(() => true).catch(() => false);
+  if (clicked) return true;
+  const forced = await el.click({ force: true, timeout: 5000 }).then(() => true).catch(() => false);
+  if (forced) {
+    // A forced click can land on an overlay and still resolve; leave a trail
+    // so a later "nothing opened" can be traced back to this element.
+    const what = await el.evaluate((n) => `${n.tagName.toLowerCase()}${n.id ? `#${n.id}` : ''}`).catch(() => 'element');
+    console.warn(`[accountWall] force-clicked ${what}: the normal click was blocked, so an overlay may have eaten it.`);
+  }
+  return forced;
 }
 
 async function visibleCount(page: Page, selector: string): Promise<number> {

@@ -1,14 +1,11 @@
 'use client';
 
-import type { ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useOverview } from '../lib/overview';
 import { useAuth } from '../lib/auth';
 import s from './nav.module.css';
-
-// Route of the "Answer once" screen (see questions/page.tsx).
-const QUESTIONS_HREF = '/questions';
 
 type BadgeKey = 'runs';
 
@@ -60,8 +57,6 @@ export function Nav() {
   // Same shared poller as before. Only runs when signed in with a profile.
   const { data } = useOverview(auth.authenticated && !!auth.profile);
 
-  // Applications that are stuck on a question. This drives the "to answer" badge.
-  const waiting = data?.needsYou?.needsInput ?? 0;
   const badges: Record<BadgeKey, number> = {
     // The Applications badge counts runs needing attention - a real alert,
     // unlike the Discover count, which the For you tab already shows.
@@ -77,14 +72,15 @@ export function Nav() {
   // "/answers" must not match "/answers-old", so compare whole segments.
   const isActive = (href: string) => pathname === href || pathname.startsWith(`${href}/`);
 
-  const renderItem = (item: NavItem) => {
+  const renderItem = (item: NavItem, role?: 'menuitem') => {
     const active = isActive(item.href);
     const count = item.badgeKey ? badges[item.badgeKey] : 0;
     return (
-      <li key={item.href}>
+      <li key={item.href} role={role ? 'none' : undefined}>
         <Link
           href={item.href}
           title={item.hint}
+          role={role}
           aria-current={active ? 'page' : undefined}
           className={`${s.link} ${active ? s.active : ''}`}
         >
@@ -101,20 +97,74 @@ export function Nav() {
     );
   };
 
-  return (
-    <nav className={s.nav} aria-label="Main">
-      {waiting > 0 && !pathname.startsWith(QUESTIONS_HREF) && (
-        <Link href={QUESTIONS_HREF} className={s.answerBadge}>
-          <span aria-hidden>{waiting} to answer</span>
-          <span className={s.srOnly}>
-            {plural(waiting, 'application is', 'applications are')} waiting for your answers
-          </span>
-        </Link>
-      )}
+  const toolsActive = TOOLS_ITEMS.some((item) => isActive(item.href));
 
-      <ul className={s.group}>{MAIN_ITEMS.map(renderItem)}</ul>
-      <span className={s.divider} role="separator" aria-hidden />
-      <ul className={s.group} aria-label="Tools">{TOOLS_ITEMS.map(renderItem)}</ul>
-    </nav>
+  return (
+    <>
+      <nav className={s.nav} aria-label="Main">
+        <ul className={s.group}>{MAIN_ITEMS.map((item) => renderItem(item))}</ul>
+      </nav>
+      <ToolsMenu active={toolsActive} items={TOOLS_ITEMS} renderItem={(item) => renderItem(item, 'menuitem')} />
+    </>
+  );
+}
+
+function ToolsMenu({
+  active,
+  items,
+  renderItem,
+}: {
+  active: boolean;
+  items: NavItem[];
+  renderItem: (item: NavItem) => ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const pathname = usePathname() ?? '';
+  const box = useRef<HTMLDivElement>(null);
+
+  useEffect(() => setOpen(false), [pathname]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: PointerEvent) => {
+      if (!box.current?.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('pointerdown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('pointerdown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+
+  return (
+    <div className={s.tools} ref={box}>
+      <button
+        type="button"
+        className={`${s.toolsButton} ${active ? s.active : ''}`}
+        onClick={() => setOpen((v) => !v)}
+        aria-haspopup="menu"
+        aria-expanded={open}
+      >
+        <Icon>
+          <rect x="3" y="3" width="7" height="7" rx="1.5" />
+          <rect x="14" y="3" width="7" height="7" rx="1.5" />
+          <rect x="3" y="14" width="7" height="7" rx="1.5" />
+          <rect x="14" y="14" width="7" height="7" rx="1.5" />
+        </Icon>
+        Tools
+        <Icon>
+          <path d="m6 9 6 6 6-6" />
+        </Icon>
+      </button>
+      {open && (
+        <div className={s.toolsMenu} role="menu" aria-label="Tools">
+          <ul className={s.toolsList}>{items.map(renderItem)}</ul>
+        </div>
+      )}
+    </div>
   );
 }

@@ -1,26 +1,32 @@
 'use client';
 
 import { useEffect, type ReactNode } from 'react';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { useAuth } from '../lib/auth';
 import { Loading } from './Loading';
+
+/** Routes reachable without a session. Add new public pages here. */
+const PUBLIC_PATHS = ['/signin', '/reset-request', '/reset-complete'];
 
 /** The API enforces authorization; this gate avoids a signed-out dashboard. */
 export function AuthGate({ children }: { children: ReactNode }) {
   const pathname = usePathname();
+  const router = useRouter();
   const auth = useAuth();
-  const isPublic = pathname === '/signin' || pathname?.startsWith('/signin/') ||
-    pathname === '/reset-request' || pathname === '/reset-complete';
+  const isPublic = PUBLIC_PATHS.some(
+    (p) => pathname === p || pathname?.startsWith(`${p}/`),
+  );
 
   useEffect(() => {
-    if (isPublic || auth.loading || auth.authenticated || auth.error) return;
+    if (isPublic || auth.status === 'loading' || auth.status === 'authenticated' || auth.status === 'error') return;
     const here = window.location.pathname + window.location.search;
-    window.location.href = `/signin?next=${encodeURIComponent(here)}`;
-  }, [pathname, isPublic, auth.loading, auth.authenticated, auth.error]);
+    router.replace(`/signin?next=${encodeURIComponent(here)}`);
+  }, [pathname, isPublic, auth.status, router]);
 
   if (isPublic) return <>{children}</>;
-  if (auth.loading) return <Loading />;
-  // Let pages report network/server errors instead of treating them as logout.
-  if (!auth.authenticated && !auth.error) return null;
+  // 'error' means the auth check itself failed (network, 5xx): let the page
+  // report it rather than treating it as a logout. 'unauthenticated' is
+  // heading to sign-in, so hold a spinner instead of a blank screen.
+  if (auth.status !== 'authenticated' && auth.status !== 'error') return <Loading />;
   return <>{children}</>;
 }

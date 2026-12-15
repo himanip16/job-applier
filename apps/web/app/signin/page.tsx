@@ -26,16 +26,14 @@ function SignInForm() {
   const params = useSearchParams();
   const auth = useAuth();
   
-  // Validate next parameter to prevent open redirect attacks
+  // Validate next parameter to prevent open redirect attacks. Only a
+  // same-site path is allowed: one leading slash, no '//' or '\' (browsers
+  // treat a backslash as a slash, so '/\evil.com' would escape the origin).
   const nextParam = params.get('next');
-  let next = '/discover';
-  if (nextParam) {
-    // Only allow relative paths starting with /
-    if (nextParam.startsWith('/') && !nextParam.startsWith('//')) {
-      next = nextParam;
-    }
-    // Reject absolute URLs and malformed paths
-  }
+  const next =
+    nextParam && /^\/(?!\/)/.test(nextParam) && !nextParam.includes('\\')
+      ? nextParam
+      : '/discover';
 
   const [mode, setMode] = useState<'signin' | 'register'>('signin');
   const [decided, setDecided] = useState(false);

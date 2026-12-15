@@ -53,31 +53,28 @@ export async function fillButtonGroup(page: Page, field: FormField, want: string
   throw new FillError(`No option "${want}" under ${field.label}`, field);
 }
 
-export async function fillCheckboxGroup(page: Page, field: FormField, wants: string[]): Promise<void> {
+export async function fillCheckboxGroup(
+  page: Page,
+  field: FormField,
+  wants: string[],
+  { uncheckOthers = false }: { uncheckOthers?: boolean } = {},
+): Promise<void> {
   const scope = page.locator(field.optionContainerSelector ?? field.selector);
   const boxes = scope.locator('input[type="checkbox"]');
   const count = await boxes.count();
   const targets = new Set(wants.map(normalizeLabel));
-  const foundLabels = new Set<string>();
-  
+  const rows: { box: Locator; label: string; disabled: boolean; wanted: boolean }[] = [];
   for (let i = 0; i < count; i++) {
     const box = boxes.nth(i);
     const label = normalizeLabel(await labelTextFor(page, box));
-    if (targets.has(label)) {
-      await box.check({ force: true });
-      foundLabels.add(label);
-    } else {
-      // Uncheck boxes that aren't in the requested set to ensure exact state
-      await box.uncheck({ force: true }).catch(() => {});
-    }
+    rows.push({ box, label, disabled: await box.isDisabled(), wanted: targets.has(label) });
   }
-  
-  if (foundLabels.size !== targets.size) {
-    const missing = [...targets].filter(t => !foundLabels.has(t));
-    throw new FillError(
-      `Missing options for ${field.label}: ${missing.join(', ')}`,
-      field,
-    );
+  const missing = [...targets].filter((target) => !rows.some((row) => !row.disabled && row.wanted && row.label === target));
+  if (missing.length) throw new FillError(`Missing options for ${field.label}: ${missing.join(', ')}`, field);
+  for (const row of rows) {
+    if (row.disabled) continue;
+    if (row.wanted) await row.box.check({ force: true });
+    else if (uncheckOthers && await row.box.isChecked().catch(() => false)) await row.box.uncheck({ force: true }).catch(() => {});
   }
 }
 

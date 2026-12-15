@@ -3,7 +3,7 @@ import { normalizeLabel, type FormField } from '@ja/shared';
 import { FIELD_TIMEOUT_MS, FillError, asOne } from './fill/common.js';
 import { fillReactSelect, fillSelect2 } from './fill/dropdowns.js';
 import { fillButtonGroup, fillCheckboxGroup, fillRadioGroup, setCheckedCovered } from './fill/groups.js';
-import { bestOption } from './fill/options.js';
+import { bestOptionForField } from './fill/options.js';
 import { fillWorkdayDropdown, fillWorkdayPrompt, fillWorkdayPromptMany } from './fill/workday.js';
 
 // The drivers live in ./fill/: options (matching and finding list items),
@@ -11,7 +11,7 @@ import { fillWorkdayDropdown, fillWorkdayPrompt, fillWorkdayPromptMany } from '.
 // readback (verifyFilled / readShown). This file routes a field to its driver.
 export { FillError } from './fill/common.js';
 export { openUi5ValueHelp } from './fill/dropdowns.js';
-export { bestOption, controlledListId, optionText, slottedOptionRoot } from './fill/options.js';
+export { bestOptionForField, bestOption, controlledListId, optionText, slottedOptionRoot } from './fill/options.js';
 export { readShown, verifyFilled } from './fill/readback.js';
 export { attachFile, fileBoxShowsFile } from './fill/upload.js';
 export { workdayPlain } from './fill/workday.js';
@@ -50,7 +50,7 @@ export async function fillField(page: Page, field: FormField, value: string | st
       await fillRadioGroup(page, field, asOne(value, field));
       break;
     case 'checkbox-group':
-      await fillCheckboxGroup(page, field, Array.isArray(value) ? value : [value]);
+      await fillCheckboxGroup(page, field, Array.isArray(value) ? value : [value], { uncheckOthers: field.widget === 'checkbox-group' });
       break;
     case 'button-group':
       await fillButtonGroup(page, field, asOne(value, field));
@@ -152,7 +152,10 @@ async function fillNative(page: Page, field: FormField, value: string | string[]
   // privacy box (Millennium) is value="Yes", which read as already answered
   // "yes", so it was never clicked. CHECKBOX checks its tick itself below.
   const isText = field.kind !== 'CHECKBOX' && field.kind !== 'SELECT' && field.kind !== 'MULTISELECT';
-  if (isText && wants.length && wants.length === 1 && current === wants[0]) return;
+  if (isText && wants.length && wants.length === 1) {
+    const current = normalizeLabel((await el.inputValue().catch(() => '')) ?? '');
+    if (current === wants[0]) return;
+  }
 
   switch (field.kind) {
     case 'SELECT': {
@@ -167,7 +170,7 @@ async function fillNative(page: Page, field: FormField, value: string | string[]
       try {
         await el.selectOption({ label: want }, { timeout: 3_000 });
       } catch {
-        const option = bestOption(field.options, want);
+        const option = bestOptionForField(field, want);
         if (!option) throw new FillError(`No option "${want}" on ${field.label}`, field);
         await el.selectOption(option.value);
       }
@@ -177,7 +180,7 @@ async function fillNative(page: Page, field: FormField, value: string | string[]
       const wants = Array.isArray(value) ? value : [value];
       const valuesToSelect: string[] = [];
       for (const want of wants) {
-        const option = bestOption(field.options, want);
+        const option = bestOptionForField(field, want);
         if (!option) throw new FillError(`No option "${want}" on ${field.label}`, field);
         valuesToSelect.push(option.value);
       }

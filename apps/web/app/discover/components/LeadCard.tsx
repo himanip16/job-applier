@@ -84,6 +84,8 @@ export function LeadCard({
   // Applied: has a submitted application
   const applied = lead.status === 'APPLIED' && !!lead.applicationId;
   const actionable = !processing && !applied && (lead.status === 'NEW' || lead.status === 'SHORTLISTED');
+  const postingHref = safeHref(lead.url);
+  const locationSaysRemote = /\bremote\b/i.test(lead.location ?? '');
 
   return (
     <article
@@ -131,7 +133,7 @@ export function LeadCard({
                 </span>
               )
             )}
-            {lead.remote && <span className="jc-chip"><Icon name="globe" size={12} />Remote</span>}
+            {lead.remote && !locationSaysRemote && <span className="jc-chip"><Icon name="globe" size={12} />Remote</span>}
             {lead.experience && (
               <span className="jc-chip" title={`From the description: “${lead.experience.quote}”`}>
                 <Icon name="clock" size={12} />
@@ -155,77 +157,47 @@ export function LeadCard({
               );
             })()}
             <LeetcodeSignals lead={lead} />
-            {(() => {
-              const postingHref = safeHref(lead.url);
-              const PostingTag = postingHref ? 'a' : 'span';
-              return (
-                <PostingTag
-                  href={postingHref}
-                  {...(postingHref ? { target: '_blank', rel: 'noreferrer' } : {})}
-                  className="jc-posting"
-                  title="Open the original posting"
-                >
-                  <Icon name="external" size={12} />Posting
-                </PostingTag>
-              );
-            })()}
           </div>
           {!lead.deepScored && <MatchTags reasons={r} />}
         </div>
-      </header>
-
-      {r.dealbreaker && <div className="notice bad jc-note"><Icon name="alert" size={14} /> Blocker: {r.dealbreaker}</div>}
-      {r.forIt?.length || r.againstIt?.length ? (
-        <ul className="jc-verdict" aria-label="Why it matches">
-          {r.forIt?.slice(0, 2).map((t, i) => (
-            <li key={`+${i}`} className="jc-verdict-for"><Icon name="checkCircle" size={15} />{t}</li>
-          ))}
-          {r.againstIt?.slice(0, 2).map((t, i) => (
-            <li key={`-${i}`} className="jc-verdict-against"><Icon name="alert" size={15} />{t}</li>
-          ))}
-        </ul>
-      ) : null}
-      {error && <div className="notice bad jc-note" role="alert">{error}</div>}
-
-      {/*
-        Apply is the one action this card exists to offer; everything else
-        is here for the exceptions, so it reads as quiet text on the left
-        rather than four more buttons competing with it.
-      */}
-      <footer className="jc-foot">
-        <div className="jc-quiet">
+        <div className="jc-actions">
           {actionable && lead.status === 'NEW' && (
-            <button type="button" disabled={busy} onClick={onShortlist} aria-label={`Save ${lead.title} at ${lead.companyName}`} title="Save for later"><Icon name="bookmark" size={15} /></button>
+            <button type="button" className="jc-save" disabled={busy} onClick={onShortlist} aria-label={`Save ${lead.title} at ${lead.companyName}`} title="Save for later"><Icon name="bookmark" size={15} /></button>
           )}
-          <details ref={menuRef} className="jc-menu">
-            <summary aria-label={`More actions for ${lead.title} at ${lead.companyName}`} title="More actions">
-              <Icon name="more" size={15} />
-            </summary>
-            <div
-              className="jc-menu-list"
-              onClick={(e) => {
-                if ((e.target as HTMLElement).closest('button')) menuRef.current?.removeAttribute('open');
-              }}
-            >
-              {actionable && (
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={onApplied}
-                  title="You applied to this one yourself — record it and take it out of the queue"
-                >
-                  <Icon name="checkCircle" size={14} />Already applied
-                </button>
-              )}
-              {actionable && (
-                <button type="button" className="jc-reject" disabled={busy} onClick={onReject}>
-                  <Icon name="x" size={14} />Not for me
-                </button>
-              )}
-            </div>
-          </details>
-        </div>
-        <div className="jc-main">
+          {(actionable || postingHref) && (
+            <details ref={menuRef} className="jc-menu">
+              <summary aria-label={`More actions for ${lead.title} at ${lead.companyName}`} title="More actions">
+                <Icon name="more" size={15} />
+              </summary>
+              <div
+                className="jc-menu-list"
+                onClick={(e) => {
+                  if ((e.target as HTMLElement).closest('button,a')) menuRef.current?.removeAttribute('open');
+                }}
+              >
+                {postingHref && (
+                  <a href={postingHref} target="_blank" rel="noreferrer">
+                    <Icon name="external" size={14} />Open original posting
+                  </a>
+                )}
+                {actionable && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={onApplied}
+                    title="You applied to this one yourself — record it and take it out of the queue"
+                  >
+                    <Icon name="checkCircle" size={14} />Already applied
+                  </button>
+                )}
+                {actionable && (
+                  <button type="button" className="jc-reject" disabled={busy} onClick={onReject}>
+                    <Icon name="x" size={14} />Not for me
+                  </button>
+                )}
+              </div>
+            </details>
+          )}
           {actionable ? (
             <button
               type="button"
@@ -250,7 +222,21 @@ export function LeadCard({
             <span className={`pill ${lead.status}`}>{lead.status}</span>
           )}
         </div>
-      </footer>
+      </header>
+
+      {r.dealbreaker && <div className="notice bad jc-note"><Icon name="alert" size={14} /> Blocker: {r.dealbreaker}</div>}
+      {r.forIt?.length || r.againstIt?.length ? (
+        <ul className="jc-verdict" aria-label="Why it matches">
+          {r.forIt?.slice(0, 2).map((t, i) => (
+            <li key={`+${i}`} className="jc-verdict-for"><Icon name="checkCircle" size={15} />{t}</li>
+          ))}
+          {r.againstIt?.slice(0, 2).map((t, i) => (
+            <li key={`-${i}`} className="jc-verdict-against"><Icon name="alert" size={15} />{t}</li>
+          ))}
+        </ul>
+      ) : null}
+      {error && <div className="notice bad jc-note" role="alert">{error}</div>}
+
     </article>
   );
 }

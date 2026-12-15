@@ -45,7 +45,7 @@ export function SelectionBar({
 }) {
   const over = picked.length > max;
   const eligibleStatus = currentStatus === 'NEW' || currentStatus === 'SHORTLISTED';
-  if (pageCount === 0 && picked.length === 0) return null;
+  if (picked.length === 0) return null;
   return (
     <div
       className="row discover-selection"

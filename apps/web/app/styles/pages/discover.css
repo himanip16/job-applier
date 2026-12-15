@@ -45,23 +45,23 @@
 
 /* ---- job cards ---- */
 .discover-job-list { display: grid; gap: .9rem; }
-.jc { padding: 1.25rem 1.35rem 1rem; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); box-shadow: var(--lift); cursor: pointer; transition: box-shadow var(--fast) var(--ease), transform var(--fast) var(--ease), border-color var(--fast) var(--ease); }
+.jc { position: relative; padding: 1.25rem 1.35rem 1rem; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); box-shadow: var(--lift); cursor: pointer; transition: box-shadow var(--fast) var(--ease), transform var(--fast) var(--ease), border-color var(--fast) var(--ease); }
 .jc:hover { border-color: var(--border-strong); box-shadow: var(--shadow-md); transform: translateY(-1px); }
 .jc.is-selected { border-color: var(--accent-border); background: color-mix(in srgb, var(--accent) 5%, var(--panel)); }
 /* Selected or keyboard-focused cards get the accent ring, not a heavy outline. */
 .jc.is-selected, .jc:focus-within { box-shadow: 0 0 0 3px var(--accent-soft); }
-.jc-head { display: flex; align-items: flex-start; gap: .8rem; }
-/* The pick checkbox only appears on hover or focus - or once the card is
-   ticked - so a page of them is not a wall of checkboxes. It keeps its
-   layout space either way, so titles never shift. */
-.jc-pick { margin-top: .35rem; flex: none; opacity: 0; transition: opacity var(--fast) var(--ease); }
-.jc:hover .jc-pick, .jc:focus-within .jc-pick, .jc.is-selected .jc-pick { opacity: 1; }
+.jc-head { display: flex; align-items: flex-start; flex-wrap: wrap; gap: .8rem; }
+/* The pick checkbox floats in the card's left padding on hover, focus or once
+   ticked - it no longer reserves a column beside the score. */
+.jc-pick { position: absolute; left: .35rem; top: 1.35rem; z-index: 2; margin: 0; opacity: 0; pointer-events: none; transition: opacity var(--fast) var(--ease); }
+.jc:hover .jc-pick, .jc:focus-within .jc-pick, .jc.is-selected .jc-pick { opacity: 1; pointer-events: auto; }
+@media (hover: none) { .jc-pick { opacity: 1; pointer-events: auto; } }
 .jc-titles { flex: 1; min-width: 0; }
 .jc-title { display: block; color: var(--text); font-size: 1.08rem; font-weight: 700; letter-spacing: -.01em; line-height: 1.35; text-decoration: none; }
 .jc-title:hover { color: var(--accent); }
 .jc-meta { display: flex; flex-wrap: wrap; align-items: center; gap: .15rem .55rem; margin-top: .3rem; color: var(--muted); font-size: var(--fs-sm); }
 .jc-meta > * + *::before { content: '·'; margin-right: .55rem; color: var(--border-strong); }
-.jc-meta > .jc-chip::before, .jc-meta > .jc-posting::before, .jc-meta > .jc-loc::before { content: none; }
+.jc-meta > .jc-chip::before, .jc-meta > .jc-loc::before { content: none; }
 /* Location lines are often full sentences ("Remote-Friendly (Travel
    Required) | San Francisco, CA"): one line, cut with an ellipsis, full
    text on hover. */
@@ -70,8 +70,6 @@
 .jc-stale { color: var(--muted); opacity: .75; }
 .jc-company { color: var(--text-dim); font-weight: 600; }
 .jc-chip { padding: .1rem .5rem; border-radius: 8px; background: var(--panel-2); color: var(--text-dim); font-size: var(--fs-xs); font-weight: 600; }
-.jc-posting { color: var(--muted); font-size: var(--fs-xs); text-decoration: none; }
-.jc-posting:hover { color: var(--accent); }
 /* The score is the hero: a big number on the left, tinted by tier. */
 .jc-score { flex: none; display: grid; justify-items: center; align-self: flex-start; min-width: 3.4rem; padding: .5rem .4rem; border-radius: 12px; line-height: 1.05; }
 .jc-score strong { font-size: 1.55rem; font-weight: 800; font-variant-numeric: tabular-nums; letter-spacing: -.03em; }
@@ -84,26 +82,29 @@
 .jc-for { background: var(--good-soft); color: var(--good); }
 .jc-against { background: var(--warn-soft); color: var(--warn); }
 .jc-capped { background: var(--warn-soft); color: var(--warn); }
-.jc-note { margin: .7rem 0 0 5.6rem; }
-.jc-foot { display: flex; align-items: center; justify-content: space-between; gap: .8rem; flex-wrap: wrap; margin-top: .8rem; }
-/* Aligns under the title: checkbox + score column + the head's gaps. */
-.jc-quiet { display: flex; flex-wrap: wrap; gap: .1rem; margin-left: 5.6rem; align-items: center; }
-.jc-quiet button { padding: .35rem .6rem; border: 0; border-radius: 8px; background: transparent; color: var(--muted); font-size: var(--fs-sm); font-weight: 500; }
-.jc-quiet button:hover:not(:disabled) { background: var(--panel-2); color: var(--text); }
-.jc-quiet .jc-reject:hover:not(:disabled) { background: var(--bad-soft); color: var(--bad); }
-/* The ⋯ menu: the rare actions (already applied, not for me, description)
-   folded into one popover so the card footer stays two controls wide. */
+.jc-note { margin: .7rem 0 0 4.4rem; }
+.jc-actions { display: flex; align-items: center; gap: .35rem; flex: none; margin-left: auto; }
+.jc-save { display: inline-flex; align-items: center; justify-content: center; width: 1.9rem; height: 1.9rem; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--muted); }
+.jc-save:hover:not(:disabled) { background: var(--panel-2); color: var(--text); }
+/* The ⋯ menu keeps the secondary actions (posting, already applied, not for
+   me) out of the title row without adding a footer. */
 .jc-menu { position: relative; }
 .jc-menu > summary { list-style: none; display: inline-flex; align-items: center; justify-content: center; width: 1.9rem; height: 1.9rem; border-radius: 8px; color: var(--muted); cursor: pointer; }
 .jc-menu > summary::-webkit-details-marker { display: none; }
 .jc-menu > summary:hover, .jc-menu[open] > summary { background: var(--panel-2); color: var(--text); }
-.jc-menu-list { position: absolute; left: 0; top: calc(100% + .35rem); z-index: 30; display: grid; min-width: 13rem; padding: .3rem; border: 1px solid var(--border); border-radius: 10px; background: var(--panel); box-shadow: var(--shadow-md); }
-.jc-menu-list button { display: flex; align-items: center; justify-content: flex-start; gap: .5rem; width: 100%; padding: .45rem .6rem; border: 0; border-radius: 7px; background: transparent; color: var(--text-dim); font-size: var(--fs-sm); font-weight: 500; text-align: left; }
-.jc-menu-list button:hover:not(:disabled) { background: var(--panel-2); color: var(--text); }
+.jc-menu-list { position: absolute; right: 0; top: calc(100% + .35rem); z-index: 30; display: grid; min-width: 13rem; padding: .3rem; border: 1px solid var(--border); border-radius: 10px; background: var(--panel); box-shadow: var(--shadow-md); }
+.jc-menu-list button, .jc-menu-list a { display: flex; align-items: center; justify-content: flex-start; gap: .5rem; width: 100%; padding: .45rem .6rem; border: 0; border-radius: 7px; background: transparent; color: var(--text-dim); font-size: var(--fs-sm); font-weight: 500; text-align: left; text-decoration: none; }
+.jc-menu-list button:hover:not(:disabled), .jc-menu-list a:hover { background: var(--panel-2); color: var(--text); }
 .jc-menu-list .jc-reject:hover:not(:disabled) { background: var(--bad-soft); color: var(--bad); }
-.jc-main { display: flex; gap: .45rem; align-items: center; margin-left: auto; }
-.jc-btn { border-radius: 8px !important; display: inline-flex; align-items: center; gap: .4rem; padding: .5rem 1.1rem !important; font-weight: 600; }
-.jc-main .primary.jc-btn { padding: .5rem 1.5rem !important; }
+.jc-btn { border-radius: 8px !important; display: inline-flex; align-items: center; gap: .4rem; padding: .45rem .85rem !important; font-weight: 600; }
+.jc-actions .jc-apply { padding: .45rem .95rem !important; }
+.jc-actions .jc-apply:not(:disabled) { border: 1px solid var(--accent-border); background: var(--accent); color: var(--accent-contrast); box-shadow: none; }
+.jc-actions .jc-apply:hover:not(:disabled) { border-color: var(--accent-hover); background: var(--accent-hover); box-shadow: none; }
+@media (prefers-color-scheme: light) {
+  .jc-actions .jc-apply:not(:disabled) { border-color: transparent; background: var(--lime); color: var(--ink); }
+  .jc-actions .jc-apply:hover:not(:disabled) { border-color: transparent; background: #e4f78e; }
+  .jc-actions .jc-apply:active:not(:disabled) { border-color: transparent; background: var(--lime); box-shadow: none; transform: none; }
+}
 
 /* One quiet row: status on the left, numbered pages in the middle, per-page on the right. */
 .pager { display: flex; align-items: center; justify-content: space-between; gap: .8rem; flex-wrap: wrap; margin-top: .9rem; padding-top: .8rem; border-top: 1px solid var(--border); }
@@ -137,13 +138,12 @@
   .discover-heading > .spread { flex-direction: column; align-items: flex-start; gap: 1rem; }
   .discover-results > .panel-head { align-items: flex-start; }
   .jc { padding: 1rem; border-radius: 12px; }
+  .jc-pick { left: .05rem; top: 1.15rem; }
   .jc-score { min-width: 2.7rem; padding: .4rem .3rem; }
   .jc-score strong { font-size: 1.25rem; }
   .jc-reasons { margin-left: 0; }
-  .jc-note, .jc-description, .jc-verdict { margin-left: 4.4rem; }
-  .jc-quiet { margin-left: 4.4rem; }
-  .jc-main { width: 100%; }
-  .jc-main .jc-btn { flex: 1; text-align: center; justify-content: center; }
+  .jc-note, .jc-verdict { margin-left: 3.6rem; }
+  .jc-actions { width: 100%; justify-content: flex-end; }
 }
 
 
@@ -355,7 +355,7 @@
 }
 
 /* Full-sentence reasons from a deep read: a list, not chips. */
-.jc-verdict { display: grid; gap: .45rem; margin: .85rem 0 0 5.6rem; padding: 0; list-style: none; font-size: var(--fs-sm); line-height: 1.5; color: var(--text-dim); }
+.jc-verdict { display: grid; gap: .45rem; margin: .85rem 0 0 4.4rem; padding: 0; list-style: none; font-size: var(--fs-sm); line-height: 1.5; color: var(--text-dim); }
 .jc-verdict li { display: grid; grid-template-columns: 16px 1fr; gap: .55rem; align-items: start; }
 .jc-verdict svg { margin-top: .2rem; }
 .jc-verdict-for svg { color: var(--good); }
@@ -363,8 +363,7 @@
 
 /* Icons inline with text */
 .discover-page svg { flex: none; vertical-align: -2px; }
-.jc-meta > span, .jc-posting, .jc-chip { display: inline-flex; align-items: center; gap: .3rem; }
-.jc-quiet button { display: inline-flex; align-items: center; gap: .35rem; }
+.jc-meta > span, .jc-chip { display: inline-flex; align-items: center; gap: .3rem; }
 .discover-heading .primary, .discover-results .tabs button { display: inline-flex; align-items: center; gap: .45rem; }
 
 /* ---- motion: quiet, and off for anyone who asked for less ---- */
@@ -375,12 +374,12 @@
 .jc-arrow { width: 0; opacity: 0; margin-left: -.4rem; transition: width var(--fast) var(--ease), opacity var(--fast) var(--ease), margin var(--fast) var(--ease), transform var(--fast) var(--ease); }
 .jc-apply:hover:not(:disabled) .jc-arrow { width: 15px; opacity: 1; margin-left: 0; transform: translateX(2px); }
 .discover-results .tabs button { transition: background var(--fast) var(--ease), color var(--fast) var(--ease), box-shadow var(--fast) var(--ease); }
-.jc-quiet button:hover:not(:disabled) svg { transform: scale(1.12); }
-.jc-quiet button svg { transition: transform var(--fast) var(--ease); }
+.jc-save:hover:not(:disabled) svg { transform: scale(1.12); }
+.jc-save svg { transition: transform var(--fast) var(--ease); }
 @media (prefers-reduced-motion: reduce) {
   .jc, .jc-score, .spin { animation: none; }
   .jc:hover { transform: none; }
-  .jc-arrow, .chev, .jc-quiet button svg { transition: none; }
+  .jc-arrow, .chev, .jc-save svg { transition: none; }
 }
 
 /* First visit, no profile yet: one card, one next step. */

@@ -2,9 +2,12 @@
 
 import { createContext, createElement, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { usePathname } from 'next/navigation';
-import { api } from './api';
+import { api, ApiError } from './api';
+
+export type AuthStatus = 'loading' | 'authenticated' | 'unauthenticated' | 'error';
 
 export interface AuthState {
+  status: AuthStatus;
   loading: boolean;
   authenticated: boolean;
   user: { id: string; email: string } | null;
@@ -32,6 +35,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const inFlight = useRef<Promise<AuthResponse> | null>(null);
   const [state, setState] = useState<AuthState>({
+    status: 'loading',
     loading: true,
     authenticated: false,
     user: null,
@@ -52,6 +56,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       .then((d) => {
         if (!live) return;
         setState({
+          status: d.user ? 'authenticated' : 'unauthenticated',
           loading: false,
           authenticated: !!d.user,
           user: d.user,
@@ -63,6 +68,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       .catch((err) => {
         if (!live) return;
         setState({
+          // A 401/403 means the session is gone, not that the server is down:
+          // the gate should send them to sign in. Anything else (network,
+          // 5xx) is an error the page should report while staying mounted.
+          status:
+            err instanceof ApiError && (err.status === 401 || err.status === 403)
+              ? 'unauthenticated'
+              : 'error',
           loading: false,
           authenticated: false,
           user: null,

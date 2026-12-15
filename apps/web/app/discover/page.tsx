@@ -42,7 +42,6 @@ interface SearchProgress {
   startedAt: string;
   companiesTotal: number;
   companiesDone: number;
-  reading: string[];
   newLeads: number;
 }
 
@@ -855,14 +854,6 @@ export default function DiscoverPage() {
               : progress.phase === 'reading'
                 ? `Reading ${companyName.trim()}'s openings…`
                 : `${progress.newLeads} new job${progress.newLeads === 1 ? '' : 's'} added · ranking the best matches`}
-          </div>
-        )}
-        {busy === 'find' && progress && (
-          <div className={`notice ${styles.marginTop09}`} role="status" aria-live="polite">
-            {progress.phase === 'reading'
-              ? `Read ${progress.companiesDone} of ${progress.companiesTotal} companies · ${progress.newLeads} new job${progress.newLeads === 1 ? '' : 's'} added so far` +
-                (progress.reading.length ? ` · now reading ${progress.reading.slice(0, 3).join(', ')}` : '')
-              : `All ${progress.companiesTotal} companies read · ${progress.newLeads} new job${progress.newLeads === 1 ? '' : 's'} added · ranking the best matches`}
           </div>
         )}
         {flash && <div className={`notice good ${styles.marginTop09}`} role="status">{flash}</div>}

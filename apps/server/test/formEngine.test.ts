@@ -11,6 +11,7 @@ import {
   attachFile,
   verifyFilled,
   bestOption,
+  bestOptionForField,
   inspectControl,
   alreadyHolds,
 } from '../src/browser/fill.js';
@@ -442,6 +443,7 @@ describe('a board that parses the resume and locks the result', () => {
     expect(alreadyHolds('h**********8@gmail.com', 'someone.else@gmail.com')).toBe(false);
     // A mask with nothing either side matches everything, so it matches nothing.
     expect(alreadyHolds('****', 'anything')).toBe(false);
+    expect(alreadyHolds('h*8@gmail.com', 'xello8@gmail.com')).toBe(false);
     expect(alreadyHolds('', 'Himani')).toBe(false);
   });
 
@@ -467,7 +469,19 @@ describe('a location that is more specific than the list', () => {
       { label: 'San Francisco, United States', value: '2' },
       { label: 'Remote', value: '3' },
     ];
-    expect(bestOption(options, 'Bengaluru, Karnataka, India')?.value).toBe('1');
+    expect(bestOption(options, 'Bengaluru, Karnataka, India')).toBeNull();
+    expect(bestOptionForField({
+      label: 'Current location',
+      kind: 'SELECT',
+      canonicalKey: 'profile.location',
+      options,
+    }, 'Bengaluru, Karnataka, India')?.value).toBe('1');
+    expect(bestOptionForField({
+      label: 'Will you now or in the future require sponsorship for a work visa?',
+      kind: 'SELECT',
+      canonicalKey: 'work_auth.sponsorship_required',
+      options: [{ label: 'Yes' }, { label: 'Yes, I need sponsorship' }, { label: 'No' }],
+    }, 'Yes, I need sponsorship')).toMatchObject({ label: 'Yes, I need sponsorship' });
     // Narrowing must not become guessing: a city that is not listed stays unmatched.
     expect(bestOption(options, 'Pune, Maharashtra, India')).toBeNull();
   });

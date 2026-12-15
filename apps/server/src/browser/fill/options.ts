@@ -17,7 +17,7 @@ import { OPTION_TIMEOUT_MS } from './common.js';
 export function showsChosenOption(field: FormField, want: string, shown: string): boolean {
   if (!shown) return false;
   if (showsDialCodeFor(want, shown)) return true;
-  const chosen = bestOption(field.options, want);
+  const chosen = bestOptionForField(field, want);
   if (!chosen) return false;
 
   const label = normalizeLabel(chosen.label);
@@ -42,6 +42,13 @@ function showsDialCodeFor(want: string, shown: string): boolean {
   if (!country || !/\+\d{1,4}/.test(shown)) return false;
   return new RegExp(`(^|[^a-z])${country.code.toLowerCase()}([^a-z]|$)`).test(shown);
 }
+
+/**
+ * react-select (Greenhouse's board, Ashby, many custom forms).
+ * The visible control is a text input with role="combobox"; options render
+ * into a menu that may be portalled to document.body, so they are located
+ * globally by role rather than inside the field's container.
+ */
 
 /**
  * The option a human would have picked.
@@ -227,9 +234,10 @@ export async function waitForOption(page: Page, field: FormField, want: string, 
       if (text) optionData.push({ label: text, locator: opt });
     }
 
-    const matched = bestOption(optionData.map((o) => ({ label: o.label })), want);
-    if (matched) {
-      return optionData.find((o) => normalizeLabel(o.label) === normalizeLabel(matched.label))?.locator ?? null;
+    const chosen = bestOption(optionData, want, /location|city|state|country|region|address/i.test(`${field.label} ${field.canonicalKey ?? ''}`));
+    if (chosen) {
+      const matched = optionData.find((o) => normalizeLabel(o.label) === normalizeLabel(chosen.label));
+      if (matched) return matched.locator;
     }
 
     const seen = optionData.map((o) => o.label).join('|');
