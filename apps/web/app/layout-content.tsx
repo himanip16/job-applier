@@ -22,7 +22,7 @@ function ClientLayout({ children }: { children: ReactNode }) {
     <>
       <header className="top">
         <div className="inner">
-          <a href="/" className="brand">
+          <a href="/discover" className="brand">
             <span className="brand-mark" aria-hidden="true">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M13 3 5 13.5h6L11 21l8-10.5h-6z" />

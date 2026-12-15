@@ -4,6 +4,7 @@ import { currentUser } from '../auth/sessions.js';
 import { isConfigured, provider } from '../llm/client.js';
 import { activeModels } from '../llm/models.js';
 import { isFirecrawlConfigured } from '../discovery/firecrawl.js';
+import { countWaitingLeads } from '../discovery/leadListing.js';
 import { cachedSchemaProblem } from '../lib/schemaCheck.js';
 import { config } from '../lib/config.js';
 import { estimateActivityCosts } from '../llm/models.js';
@@ -46,9 +47,8 @@ export function registerOverviewRoutes(app: FastifyInstance) {
     ] =
       await Promise.all([
         safeCount(() => prisma.company.count({ where: { enabled: true } })),
-        profile
-          ? safeCount(() => prisma.jobLead.count({ where: { profileId: profile.id, status: 'NEW' } }))
-          : 0,
+        // Same number the Discover tab badge shows, so nav and page agree.
+        profile ? countWaitingLeads(profile.id).catch(() => 0) : Promise.resolve(0),
         profile
           ? safeCount(() => prisma.application.count({ where: { profileId: profile.id, status: 'NEEDS_INPUT' } }))
           : 0,

@@ -26,6 +26,7 @@ export function LeadCard({
   onApplied,
   onReject,
   canPick,
+  applyDisabledReason,
 }: {
   lead: Lead;
   index: number;
@@ -39,6 +40,8 @@ export function LeadCard({
   onReject: () => void;
   /** Whether the checkbox should be enabled (only for NEW and SHORTLISTED) */
   canPick: boolean;
+  /** Why Apply is off (setup not finished), shown as the tooltip; undefined when it works. */
+  applyDisabledReason?: string;
 }) {
   const [open, setOpen] = useState(false);
   const element = useRef<HTMLElement>(null);
@@ -59,7 +62,7 @@ export function LeadCard({
   }, [lead.id, lead.status]);
   const r = lead.scoreReasons ?? {};
   const score = Math.round(lead.score);
-  const tone = score >= 70 ? 'good' : score >= 45 ? 'warn' : 'bad';
+  const tone = score >= 80 ? 'good' : score >= 60 ? 'warn' : 'low';
   // Processing: has an active application run
   const processing = (lead.status === 'SHORTLISTED' || lead.status === 'PROCESSING') && !!lead.applicationId;
   // Applied: has a submitted application
@@ -82,18 +85,22 @@ export function LeadCard({
           title={canPick ? "Pick this one to be read in full" : "Selection only available on For you and Saved tabs"}
           aria-label={`Select ${lead.title} at ${lead.companyName}`}
         />
+        <div className={`jc-score jc-score-${tone}`} title={lead.deepScored ? 'Read in full' : 'Ranked on keywords only, not read in full'}>
+          <strong>{score}</strong>
+          <span>{lead.deepScored ? 'match' : 'quick'}</span>
+        </div>
         <div className="jc-titles">
           <a href={`/jobs/${lead.id}`} target="_blank" rel="noopener" className="jc-title">
             {lead.title}
           </a>
           <div className="jc-meta">
-            <span className="jc-company"><Icon name="building" size={14} />{lead.companyName}</span>
+            <span className="jc-company"><Icon name="building" size={13} />{lead.companyName}</span>
             {lead.location ? (
-              <span><Icon name="pin" size={14} />{lead.location}</span>
+              <span><Icon name="pin" size={13} />{lead.location}</span>
             ) : (
               !lead.remote && (
                 <span className="muted" title="The posting does not say where it is, so it may not be in the country you searched">
-                  <Icon name="pin" size={14} />Location unknown
+                  <Icon name="pin" size={13} />Location unknown
                 </span>
               )
             )}
@@ -101,7 +108,13 @@ export function LeadCard({
             {lead.experience && (
               <span className="jc-chip" title={`From the description: “${lead.experience.quote}”`}>
                 <Icon name="clock" size={12} />
-                {lead.experience.max != null ? `${lead.experience.min}–${lead.experience.max}` : `${lead.experience.min}+`} yrs exp
+                {lead.experience.max != null ? `${lead.experience.min}–${lead.experience.max}` : `${lead.experience.min}+`} yrs
+              </span>
+            )}
+            {lead.postedAt && !Number.isNaN(new Date(lead.postedAt).getTime()) && (
+              <span className="jc-chip" title={`Posted ${new Date(lead.postedAt).toLocaleDateString()}`}>
+                <Icon name="calendar" size={12} />
+                {shortAgo(new Date(lead.postedAt))}
               </span>
             )}
             <LeetcodeSignals lead={lead} />
@@ -115,20 +128,14 @@ export function LeadCard({
                   className="jc-posting"
                   title="Open the original posting"
                 >
-                  Posting <Icon name="external" size={12} />
+                  <Icon name="external" size={12} />Posting
                 </PostingTag>
               );
             })()}
           </div>
-        </div>
-        <div className={`jc-score jc-score-${tone}`} title={lead.deepScored ? 'Read in full' : 'Ranked on keywords only, not read in full'}>
-          <Icon name="target" size={14} />
-          <strong>{score}%</strong>
-          <span>{lead.deepScored ? 'match' : 'quick match'}</span>
+          {!lead.deepScored && <MatchTags reasons={r} />}
         </div>
       </header>
-
-      <JobDates postedAt={lead.postedAt} discoveredAt={lead.discoveredAt} />
 
       {r.dealbreaker && <div className="notice bad jc-note"><Icon name="alert" size={14} /> Blocker: {r.dealbreaker}</div>}
       {r.forIt?.length || r.againstIt?.length ? (
@@ -141,8 +148,6 @@ export function LeadCard({
           ))}
         </ul>
       ) : null}
-      {!lead.deepScored && <QuickScoreReasons reasons={r} />}
-
       {error && <div className="notice bad jc-note" role="alert">{error}</div>}
 
       {open && (
@@ -197,7 +202,14 @@ export function LeadCard({
             <Icon name="eye" size={15} />View details
           </a>
           {actionable ? (
-            <button type="button" className="primary jc-btn jc-apply" disabled={busy} onClick={onApply} aria-label={`Apply to ${lead.title} at ${lead.companyName}`}>
+            <button
+              type="button"
+              className="primary jc-btn jc-apply"
+              disabled={busy || !!applyDisabledReason}
+              onClick={onApply}
+              title={applyDisabledReason}
+              aria-label={`Apply to ${lead.title} at ${lead.companyName}`}
+            >
               <Icon name="send" size={15} />Apply
               <Icon name="arrowRight" size={15} className="jc-arrow" />
             </button>
@@ -218,96 +230,48 @@ export function LeadCard({
   );
 }
 
-/**
- * When the job was posted (if the board says) and when it was found here.
- * A posting's age is the best cheap signal of whether it is still open.
- */
-function JobDates({ postedAt, discoveredAt }: { postedAt?: string | null; discoveredAt?: string | null }) {
-  if (!postedAt && !discoveredAt) return null;
-  const posted = postedAt ? new Date(postedAt) : null;
-  const found = discoveredAt ? new Date(discoveredAt) : null;
-  // Skip invalid dates
-  if (posted && isNaN(posted.getTime())) return null;
-  if (found && isNaN(found.getTime())) return null;
-  const stale = posted ? Date.now() - posted.getTime() > 30 * 86_400_000 : false;
-  return (
-    <div className={`jc-dates${stale ? ' is-stale' : ''}`}>
-      {posted && (
-        <span title={`Posted ${posted.toLocaleString()}`} suppressHydrationWarning>
-          <Icon name="calendar" size={13} /> Posted {fullDate(posted)} {ago(posted) && `(${ago(posted)})`}
-          {stale && <em> · older posting</em>}
-        </span>
-      )}
-      {found && (
-        <span title={`Found by Job Applier ${found.toLocaleString()}`} suppressHydrationWarning>
-          <Icon name="clock" size={13} /> Found {fullDate(found)}
-        </span>
-      )}
-    </div>
-  );
-}
-
-function ago(d: Date): string | null {
-  if (isNaN(d.getTime())) return null;
+/** Compact age for the meta line: "today", "3d ago", "2mo ago". */
+function shortAgo(d: Date): string {
   const now = new Date();
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const date = new Date(d.getFullYear(), d.getMonth(), d.getDate());
-  const diffTime = today.getTime() - date.getTime();
-  const days = Math.max(0, Math.round(diffTime / 86_400_000));
-
+  const days = Math.max(0, Math.round((today.getTime() - date.getTime()) / 86_400_000));
   if (days === 0) return 'today';
-  if (days === 1) return 'yesterday';
-  if (days < 30) return `${days} days ago`;
+  if (days === 1) return '1d ago';
+  if (days < 30) return `${days}d ago`;
   const months = Math.floor(days / 30);
-  if (months >= 12) {
-    const years = Math.floor(months / 12);
-    return years === 1 ? 'a year ago' : `${years} years ago`;
-  }
-  return months === 1 ? 'a month ago' : `${months} months ago`;
-}
-
-/** Always with the year: "Sep 23, 2026". A date without one is ambiguous a few months later. */
-function fullDate(d: Date): string {
-  return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+  if (months >= 12) return `${Math.floor(months / 12)}y ago`;
+  return `${months}mo ago`;
 }
 
 /**
- * What a keyword score is actually made of, as chips.
- *
- * A number with nothing behind it is the reason the ranking felt arbitrary.
- * Fragments like "end" or "you'll" come out of the keyword split and mean
- * nothing to a reader, so they are left off the card.
+ * Why it ranked here, as a few chips: the cap that held the score down (when
+ * there is one) and up to three skills the posting and the resume share.
+ * Missing skills are deliberately not shown - a struck-through tag reads as
+ * a mistake, not information.
  */
-function QuickScoreReasons({
+function MatchTags({
   reasons,
 }: {
   reasons: {
-    affinity?: number;
     sharedTerms?: string[];
-    missingTerms?: string[];
-    likedTerms?: string[];
-    dislikedTerms?: string[];
     /** A string on leads scored before the cap carried its own tag. */
     capped?: string | { tag: string; reason: string };
   };
 }) {
   const readable = (t: string) => t.length > 3 && !/['’]/.test(t);
-  const shared = [...new Set(reasons.sharedTerms ?? [])].filter(readable).slice(0, 5);
-  const missing = [...new Set(reasons.missingTerms ?? [])].filter((t) => readable(t) && !shared.includes(t)).slice(0, 3);
+  const shared = [...new Set(reasons.sharedTerms ?? [])].filter(readable).slice(0, 3);
   const capped =
     typeof reasons.capped === 'string' ? { tag: 'entry level', reason: reasons.capped } : reasons.capped;
-  if (!shared.length && !missing.length && !capped) return null;
+  if (!shared.length && !capped) return null;
 
   return (
     <ul className="jc-reasons" aria-label="Why it ranked here">
       {capped && (
-        <li className="jc-missing" title={capped.reason}>{capped.tag}</li>
+        <li className="jc-capped" title={capped.reason}>{capped.tag}</li>
       )}
       {shared.map((t) => (
         <li key={`s-${t}`} className="jc-for" title="In your resume">{t}</li>
-      ))}
-      {missing.map((t) => (
-        <li key={`m-${t}`} className="jc-missing" title="Not in your resume">{t}</li>
       ))}
     </ul>
   );

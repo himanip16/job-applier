@@ -17,8 +17,10 @@ export function SelectionBar({
   onToggleAll,
   onClear,
   onRescore,
+  rescoreDisabledReason,
   applying,
   onAutoApply,
+  autoApplyDisabledReason,
   currentStatus,
 }: {
   picked: string[];
@@ -31,9 +33,13 @@ export function SelectionBar({
   onToggleAll: () => void;
   onClear: () => void;
   onRescore: () => void;
+  /** Why Rescore is off (no model key yet); undefined when it works. */
+  rescoreDisabledReason?: string;
   /** "applied 3 of 8", while a batch is being queued; null otherwise. */
   applying: string | null;
   onAutoApply: () => void;
+  /** Why Auto-apply is off (setup not finished); undefined when it works. */
+  autoApplyDisabledReason?: string;
   /** Current tab status - auto-apply only works on NEW and SHORTLISTED */
   currentStatus: string;
 }) {
@@ -67,9 +73,9 @@ export function SelectionBar({
       {picked.length > 0 && <button
         type="button"
         className="primary"
-        disabled={picked.length === 0 || busy}
+        disabled={picked.length === 0 || busy || !!rescoreDisabledReason}
         onClick={onRescore}
-        title="Send the ticked postings to the model to be read properly"
+        title={rescoreDisabledReason ?? "Send the ticked postings to the model to be read properly"}
       >
         {busy
           ? 'Reading…'
@@ -80,9 +86,9 @@ export function SelectionBar({
         <button
           type="button"
           className="primary"
-          disabled={busy || applying !== null}
+          disabled={busy || applying !== null || !!autoApplyDisabledReason}
           onClick={onAutoApply}
-          title="Apply to every ticked job and submit each one without asking. Anything that needs you is set aside and the rest carry on."
+          title={autoApplyDisabledReason ?? "Apply to every ticked job and submit each one without asking. Anything that needs you is set aside and the rest carry on."}
         >
           {applying ?? `Auto-apply to ${picked.length}`}
         </button>
@@ -94,17 +100,17 @@ export function SelectionBar({
         </button>
       )}
 
-      <span className="muted small">
-        {picked.length === 0
-          ? 'Select jobs to auto-apply to, or for a deeper match assessment.'
-          : over
+      {picked.length > 0 && (
+        <span className="muted small">
+          {over
             ? `${picked.length} ticked; the first ${max} will be read. Run it again for the rest.`
             : pickedHere === 0
               ? `${picked.length} selected on another page — none ticked here.`
               : pickedHere === picked.length
                 ? `${picked.length} ticked on this page.`
                 : `${picked.length} ticked — ${pickedHere} here, ${picked.length - pickedHere} on other pages.`}
-      </span>
+        </span>
+      )}
     </div>
   );
 }

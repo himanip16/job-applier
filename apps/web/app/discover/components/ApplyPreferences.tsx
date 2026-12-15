@@ -48,8 +48,8 @@ export function ApplyPreferences({ prefs, onChange }: { prefs: ApplyPrefs; onCha
   const on = [prefs.tailorResume && 'tailored resume', prefs.writeCoverLetter && 'cover letter'].filter(Boolean);
   return (
     <details className={styles.menu}>
-      <summary title="What happens when you press Apply">
-        <Icon name="sliders" size={14} /> Apply with: {on.length ? on.join(' + ') : 'resume as is'}
+      <summary title={on.length ? `Apply with: ${on.join(' + ')}` : 'Apply with: resume as is'}>
+        <Icon name="sliders" size={14} /> Auto-apply settings
       </summary>
       <div className={`${styles.menuBody} ${styles.prefs}`}>
         <label>

@@ -43,7 +43,8 @@ export const DEFAULT_VIEW: View = {
   company: '',
   notCompanies: [],
   autoApply: false,
-  excludeSenior: false,
+  // SDE2/SDE3 is the target; staff-and-above is noise until asked for.
+  excludeSenior: true,
   hiring: false,
   depth: 'any',
   limit: 25,

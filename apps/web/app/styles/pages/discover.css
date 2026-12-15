@@ -36,9 +36,9 @@
 .discover-results .tabs button { padding: .5rem .85rem; border: 0; border-radius: 10px; background: transparent; color: var(--text-dim); font-weight: 500; font-size: var(--fs-sm); }
 .discover-results .tabs button:hover:not(:disabled) { background: var(--panel); color: var(--text); }
 .discover-results .tabs button.active,
-.discover-results .tabs button[aria-pressed='true'] { background: var(--accent); color: var(--accent-contrast); font-weight: 600; box-shadow: 0 2px 6px var(--accent-soft); }
+.discover-results .tabs button[aria-pressed='true'] { background: var(--lime); color: var(--ink); font-weight: 700; box-shadow: inset 0 0 0 2px var(--ink); }
 .discover-results .tabs button.active .muted,
-.discover-results .tabs button[aria-pressed='true'] .muted { color: inherit; opacity: .8; }
+.discover-results .tabs button[aria-pressed='true'] .muted { color: inherit; opacity: .75; }
 
 /* Floating filter bar: each control its own pill on the page ground */
 .discover-selection { padding: .5rem .2rem !important; margin-bottom: .6rem; }
@@ -60,21 +60,23 @@
 .jc-chip { padding: .1rem .5rem; border-radius: 8px; background: var(--panel-2); color: var(--text-dim); font-size: var(--fs-xs); font-weight: 600; }
 .jc-posting { color: var(--muted); font-size: var(--fs-xs); text-decoration: none; }
 .jc-posting:hover { color: var(--accent); }
-.jc-score { flex: none; display: grid; justify-items: center; min-width: 4.4rem; padding: .45rem .6rem; border-radius: 10px; line-height: 1.1; }
-.jc-score strong { font-size: 1.1rem; font-variant-numeric: tabular-nums; }
-.jc-score span { font-size: .68rem; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; opacity: .85; }
+/* The score is the hero: a big number on the left, tinted by tier. */
+.jc-score { flex: none; display: grid; justify-items: center; align-self: flex-start; min-width: 3.4rem; padding: .5rem .4rem; border-radius: 12px; line-height: 1.05; }
+.jc-score strong { font-size: 1.55rem; font-weight: 800; font-variant-numeric: tabular-nums; letter-spacing: -.03em; }
+.jc-score span { font-size: .62rem; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; opacity: .8; }
 .jc-score-good { background: var(--good-soft); color: var(--good); }
 .jc-score-warn { background: var(--warn-soft); color: var(--warn); }
-.jc-score-bad { background: var(--bad-soft); color: var(--bad); }
-.jc-reasons { display: flex; flex-wrap: wrap; gap: .35rem; margin: .8rem 0 0 1.85rem; padding: 0; list-style: none; }
+.jc-score-low { background: var(--panel-2); color: var(--muted); }
+.jc-reasons { display: flex; flex-wrap: wrap; gap: .35rem; margin: .6rem 0 0; padding: 0; list-style: none; }
 .jc-reasons li { padding: .2rem .6rem; border-radius: 8px; font-size: var(--fs-xs); font-weight: 500; }
 .jc-for { background: var(--good-soft); color: var(--good); }
 .jc-against { background: var(--warn-soft); color: var(--warn); }
-.jc-missing { background: var(--panel-2); color: var(--muted); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--muted) 50%, transparent); }
-.jc-note { margin: .7rem 0 0 1.85rem; }
-.jc-description { margin: .8rem 0 0 1.85rem; padding: .9rem 1rem; max-height: 16rem; overflow: auto; white-space: pre-wrap; border-radius: 10px; background: var(--panel-2); color: var(--text-dim); font: inherit; font-size: var(--fs-sm); line-height: 1.55; }
+.jc-capped { background: var(--warn-soft); color: var(--warn); }
+.jc-note { margin: .7rem 0 0 5.6rem; }
+.jc-description { margin: .8rem 0 0 5.6rem; padding: .9rem 1rem; max-height: 16rem; overflow: auto; white-space: pre-wrap; border-radius: 10px; background: var(--panel-2); color: var(--text-dim); font: inherit; font-size: var(--fs-sm); line-height: 1.55; }
 .jc-foot { display: flex; align-items: center; justify-content: space-between; gap: .8rem; flex-wrap: wrap; margin-top: 1rem; padding-top: .85rem; border-top: 1px solid var(--border); }
-.jc-quiet { display: flex; flex-wrap: wrap; gap: .1rem; margin-left: 1.35rem; }
+/* Aligns under the title: checkbox + score column + the head's gaps. */
+.jc-quiet { display: flex; flex-wrap: wrap; gap: .1rem; margin-left: 5.6rem; }
 .jc-quiet button { padding: .35rem .6rem; border: 0; border-radius: 8px; background: transparent; color: var(--muted); font-size: var(--fs-sm); font-weight: 500; }
 .jc-quiet button:hover:not(:disabled) { background: var(--panel-2); color: var(--text); }
 .jc-quiet .jc-reject:hover:not(:disabled) { background: var(--bad-soft); color: var(--bad); }
@@ -90,8 +92,11 @@
   .discover-heading > .spread { flex-direction: column; align-items: flex-start; gap: 1rem; }
   .discover-results > .panel-head { align-items: flex-start; }
   .jc { padding: 1rem; border-radius: 12px; }
-  .jc-reasons, .jc-note, .jc-description { margin-left: 0; }
-  .jc-quiet { margin-left: 0; }
+  .jc-score { min-width: 2.7rem; padding: .4rem .3rem; }
+  .jc-score strong { font-size: 1.25rem; }
+  .jc-reasons { margin-left: 0; }
+  .jc-note, .jc-description, .jc-verdict { margin-left: 4.4rem; }
+  .jc-quiet { margin-left: 4.4rem; }
   .jc-main { width: 100%; }
   .jc-main .jc-btn { flex: 1; text-align: center; justify-content: center; }
 }
@@ -304,14 +309,8 @@
   }
 }
 
-/* When it was posted and when it was found. */
-.jc-dates { display: flex; flex-wrap: wrap; gap: .3rem 1rem; margin: .55rem 0 0 1.85rem; color: var(--muted); font-size: var(--fs-xs); }
-.jc-dates span { display: inline-flex; align-items: center; gap: .3rem; }
-.jc-dates em { font-style: normal; color: var(--warn); font-weight: 600; }
-@media (max-width: 760px) { .jc-dates { margin-left: 0; } }
-
 /* Full-sentence reasons from a deep read: a list, not chips. */
-.jc-verdict { display: grid; gap: .45rem; margin: .85rem 0 0 1.85rem; padding: 0; list-style: none; font-size: var(--fs-sm); line-height: 1.5; color: var(--text-dim); }
+.jc-verdict { display: grid; gap: .45rem; margin: .85rem 0 0 5.6rem; padding: 0; list-style: none; font-size: var(--fs-sm); line-height: 1.5; color: var(--text-dim); }
 .jc-verdict li { display: grid; grid-template-columns: 16px 1fr; gap: .55rem; align-items: start; }
 .jc-verdict svg { margin-top: .2rem; }
 .jc-verdict-for svg { color: var(--good); }
@@ -321,9 +320,17 @@
 .discover-page svg { flex: none; vertical-align: -2px; }
 .jc-meta > span, .jc-posting, .jc-chip { display: inline-flex; align-items: center; gap: .3rem; }
 .jc-quiet button { display: inline-flex; align-items: center; gap: .35rem; }
-.jc-score { grid-auto-flow: row; }
-.jc-score svg { display: none; }
 .discover-heading .primary, .discover-results .tabs button { display: inline-flex; align-items: center; gap: .45rem; }
+
+/*
+ * Light scheme: the card is a printed sticker - ink border, hard offset
+ * shadow, and it leans when you reach for it.
+ */
+@media (prefers-color-scheme: light) {
+  .jc { border: 2px solid var(--ink); box-shadow: 3px 3px 0 var(--ink); }
+  .jc:hover { transform: translate(-1px, -1px); box-shadow: 5px 5px 0 var(--ink); }
+  .jc:active { transform: translate(1px, 1px); box-shadow: 2px 2px 0 var(--ink); }
+}
 
 /* ---- motion: quiet, and off for anyone who asked for less ---- */
 @keyframes jc-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }

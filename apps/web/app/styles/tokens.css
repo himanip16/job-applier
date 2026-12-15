@@ -7,6 +7,12 @@
  */
 
 :root {
+  /* ---- the loud trio: ink for lines and text, paper for the ground,
+     lime for the one thing that asks for a click ------------------------ */
+  --ink: #1d3a2e;
+  --paper: #f6f1e7;
+  --lime: #dff27a;
+
   /* ---- surface --------------------------------------------------------- */
   --bg: #0b0d12;
   --bg-subtle: #0e1116;
@@ -75,17 +81,17 @@
 
 @media (prefers-color-scheme: light) {
   :root {
-    --bg: #f6f7f9;
-    --bg-subtle: #eef0f3;
-    --panel: #ffffff;
-    --panel-2: #f5f6f9;
-    --panel-hover: #eceef3;
-    --border: #e3e6ec;
-    --border-strong: #c6ccd7;
+    --bg: #f6f1e7;
+    --bg-subtle: #efe8d8;
+    --panel: #fffdf6;
+    --panel-2: #f4edda;
+    --panel-hover: #ece2c8;
+    --border: #ddd2b8;
+    --border-strong: #b3a37e;
 
-    --text: #14171e;
-    --text-dim: #495162;
-    --muted: #6a7280;
+    --text: #1d3a2e;
+    --text-dim: #3f5c4c;
+    --muted: #687a6b;
 
     --accent: #3b6fe0;
     --accent-hover: #2f5fcc;

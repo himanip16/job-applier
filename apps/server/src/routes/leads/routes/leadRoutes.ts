@@ -19,6 +19,10 @@ import type { RequireProfile } from '../../types.js';
 import { MAX_APPLY_BATCH, MAX_FETCH_BY_IDS } from '../constants.js';
 
 const flag = z.enum(['true', 'false', '1', '0']).optional().transform((v) => v === 'true' || v === '1');
+// Senior roles are hidden unless the client asks for them: the queue targets
+// SDE2/SDE3, and "show me the staff roles too" is the exception, not the rule.
+const seniorFlag = z.enum(['true', 'false', '1', '0']).optional()
+  .transform((v) => (v === undefined ? true : v === 'true' || v === '1'));
 const optionalNumber = z.preprocess((v) => (v === '' || v === undefined ? undefined : v), z.coerce.number().min(0).optional());
 const LeadQuery = z.object({
   status: z.enum(['NEW', 'SHORTLISTED', 'REJECTED', 'APPLIED', 'EXPIRED', 'ALL', 'PROCESSING']).default('NEW'),
@@ -39,7 +43,7 @@ const LeadQuery = z.object({
   tier: z.string().optional(),
   minPay: optionalNumber,
   autoApply: flag,
-  excludeSenior: flag,
+  excludeSenior: seniorFlag,
   hiring: flag,
   maxYears: optionalNumber,
 });

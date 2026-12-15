@@ -67,3 +67,24 @@ button:disabled, .btn[aria-disabled='true'] {
   color: var(--muted); box-shadow: none; opacity: 1;
 }
 button.ghost:disabled { background: transparent; border-color: transparent; }
+
+/*
+ * Light scheme: the one loud colour is lime, and it means "press me".
+ * A hard offset shadow instead of a blur - the Planetoño card trick, on
+ * the control that matters.
+ */
+@media (prefers-color-scheme: light) {
+  button.primary, .btn.primary, a.primary {
+    background: var(--lime); border-color: var(--ink); color: var(--ink);
+    box-shadow: 2px 2px 0 var(--ink);
+  }
+  button.primary:hover:not(:disabled), .btn.primary:hover:not(:disabled), a.primary:hover {
+    background: #e4f78e; border-color: var(--ink); color: var(--ink);
+    box-shadow: 3px 3px 0 var(--ink);
+  }
+  button.primary:active:not(:disabled), .btn.primary:active:not(:disabled) {
+    background: var(--lime); border-color: var(--ink); color: var(--ink);
+    box-shadow: 0 0 0 var(--ink);
+    transform: translate(2px, 2px);
+  }
+}

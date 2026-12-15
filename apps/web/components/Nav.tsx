@@ -29,8 +29,6 @@ const Icon = ({ children }: { children: ReactNode }) => (
 );
 
 const MAIN_ITEMS: NavItem[] = [
-  { href: '/', label: 'Home', hint: 'Your next actions and progress',
-    icon: <Icon><path d="M3 10.5 12 3l9 7.5" /><path d="M5 9.5V20a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9.5" /></Icon> },
   { href: '/discover', label: 'Discover', hint: 'Find openings that match you, then sort them', badgeKey: 'discover',
     icon: <Icon><circle cx="11" cy="11" r="7" /><path d="m21 21-4.3-4.3" /></Icon> },
   { href: '/watchlist', label: 'Watchlist', hint: 'Companies we keep checking for new jobs',
@@ -78,8 +76,7 @@ export function Nav() {
   if (pathname.startsWith('/signin')) return null;
 
   // "/answers" must not match "/answers-old", so compare whole segments.
-  const isActive = (href: string) =>
-    href === '/' ? pathname === '/' : pathname === href || pathname.startsWith(`${href}/`);
+  const isActive = (href: string) => pathname === href || pathname.startsWith(`${href}/`);
 
   const renderItem = (item: NavItem) => {
     const active = isActive(item.href);

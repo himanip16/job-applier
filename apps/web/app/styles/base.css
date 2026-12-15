@@ -17,7 +17,13 @@ body {
   text-rendering: optimizeLegibility;
 }
 
-h1, h2, h3 { font-weight: 650; letter-spacing: -0.015em; color: var(--text); }
+/*
+ * Headings and emphasis inherit their colour. A rule that sets --text on
+ * h1-h3 made them invisible inside tinted containers (score chips, accent
+ * banners), where the surrounding colour is the readable one.
+ */
+h1, h2, h3 { font-weight: 650; letter-spacing: -0.015em; }
+h1, h2, h3, b, strong { color: inherit; }
 h1 { font-size: var(--fs-2xl); margin: 0 0 0.3rem; }
 h2 { font-size: var(--fs-lg); margin: 0 0 0.2rem; }
 h3 { font-size: var(--fs-base); margin: 0 0 0.2rem; }

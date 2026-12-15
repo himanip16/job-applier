@@ -6,6 +6,7 @@ import { countryByCode, countryFromText } from '@ja/shared/countries';
 import { api, ApiError, needsProfile } from '../../lib/api';
 import { Icon, type IconName } from '../../components/Icon';
 import { ApplyPreferences, useApplyPrefs } from './components/ApplyPreferences';
+import { AttentionBanner } from './components/AttentionBanner';
 import { CleanupDialog } from './components/CleanupDialog';
 import { CountryDialog, WORLDWIDE, type CountryAction } from './components/CountryDialog';
 import { FilterBar } from './components/FilterBar';
@@ -15,6 +16,7 @@ import { RejectDialog } from './components/RejectDialog';
 import { SearchReportPanel } from './components/SearchReportPanel';
 import { SelectionBar } from './components/SelectionBar';
 import type { Lead, LeadPage, RescoreResult, SearchReport } from './types';
+import { missingSteps, useSetupStatus } from '../../lib/setup';
 import { DEFAULT_VIEW, FILTER_KEYS, isDefault, pageFromQuery, queryString, viewFromQuery, type View } from './view';
 import styles from './discover.module.css';
 
@@ -66,6 +68,23 @@ export default function DiscoverPage() {
   const [searchError, setSearchError] = useState<{ title: string; detail: string; raw: string } | null>(null);
   const lastRun = useRef<{ action: CountryAction; country: string; companyName: string; fullRefresh: boolean } | null>(null);
   const [prefs, setPrefs] = useApplyPrefs();
+  // The same /api/overview poll the nav already runs: setup checklist for the
+  // banner, and which actions are still missing a prerequisite.
+  const setupStatus = useSetupStatus();
+
+  // Actions that cannot work until setup is done are disabled up front, with
+  // the reason on the control, rather than failing after the click. Until the
+  // first overview lands there is nothing to block on, so the UI fails open.
+  const blockReason = (ids: string[]) => {
+    const missing = missingSteps(setupStatus.items, ids);
+    return missing.length
+      ? `Finish setting up first: ${missing.map((s) => s.label.toLowerCase()).join(', ')}.`
+      : undefined;
+  };
+  const findBlock = blockReason(['search']);
+  const modelBlock = blockReason(['model']);
+  const applyBlock = blockReason(['model', 'resume']);
+  const needsInput = setupStatus.overview?.needsYou.needsInput ?? 0;
 
   // Which page of which slice of the queue is on screen. Kept in the address
   // bar too, so a reload or a shared link shows the same list.
@@ -182,6 +201,23 @@ export default function DiscoverPage() {
 
   // Ref for the More menu to close it on item click
   const menuRef = useRef<HTMLDetailsElement>(null);
+
+  // The menu closes on outside click and Escape, like every other popover.
+  useEffect(() => {
+    const close = () => menuRef.current?.removeAttribute('open');
+    const onDown = (e: PointerEvent) => {
+      if (menuRef.current?.hasAttribute('open') && !menuRef.current.contains(e.target as Node)) close();
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') close();
+    };
+    document.addEventListener('pointerdown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('pointerdown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, []);
 
   // Ref for the confirm modal cancel button
   const cancelAutoRef = useRef<HTMLButtonElement>(null);
@@ -303,6 +339,10 @@ export default function DiscoverPage() {
     action: CountryAction,
     snapshot?: { country: string; companyName: string; fullRefresh: boolean },
   ) {
+    if ((action === 'find' || action === 'company' || action === 'crawl') && findBlock) {
+      setError(findBlock);
+      return;
+    }
     setAsking(null);
     setFullRefresh(false);
     const c = snapshot?.country ?? country;
@@ -408,6 +448,10 @@ export default function DiscoverPage() {
 
   // ---- per-job actions ---------------------------------------------------------
   async function decide(lead: Lead, action: 'apply' | 'shortlist' | 'applied') {
+    if (action === 'apply' && applyBlock) {
+      setError(applyBlock);
+      return;
+    }
     setBusy(lead.id);
     setLeadErrors(({ [lead.id]: _, ...rest }) => rest);
     // Open the tab now, inside the click, so the popup blocker allows it;
@@ -440,6 +484,10 @@ export default function DiscoverPage() {
 
   /** Read the ticked postings properly - exactly those, not the whole queue. */
   async function rescorePicked() {
+    if (modelBlock) {
+      setError(modelBlock);
+      return;
+    }
     const batch = picked.slice(0, pageInfo.maxRescoreBatch);
     if (!batch.length) return;
     setBusy('rescore');
@@ -471,6 +519,10 @@ export default function DiscoverPage() {
 
   /** Read the top of the For you queue in full, in batches rather than one model call per job. */
   async function rescoreAll() {
+    if (modelBlock) {
+      setError(modelBlock);
+      return;
+    }
     setBusy('rescore-all');
     setError(null);
     setFlash(null);
@@ -496,6 +548,10 @@ export default function DiscoverPage() {
    * a time (five by default), so nothing here has to stay open once it returns.
    */
   function autoApplyPicked() {
+    if (applyBlock) {
+      setError(applyBlock);
+      return;
+    }
     setBusy('collect');
     setError(null);
     setFlash(null);
@@ -524,6 +580,10 @@ export default function DiscoverPage() {
    * The same eligibility rules shown in the list are applied.
    */
   async function autoApplyGoodMatches() {
+    if (applyBlock) {
+      setError(applyBlock);
+      return;
+    }
     setBusy('collect');
     setError(null);
     let leadsToApply: Lead[] = [];
@@ -681,22 +741,19 @@ export default function DiscoverPage() {
       <div className="discover-heading">
         <div className="spread">
           <div className={styles.minWidthZero}>
-            <span className="section-title">Your next opportunity</span>
             <h1>Find work</h1>
-            <p className={`sub ${styles.subNoMargin}`}>
-              Roles at the best-paying companies, ranked by how well they fit you.
-            </p>
           </div>
           <div className={styles.actions}>
             <button
               type="button"
               className="primary"
-              disabled={busy !== null}
+              disabled={busy !== null || !!findBlock}
               onClick={() => (searchError ? retryLastRun() : setAsking(findScope))}
               title={
-                searchError
+                findBlock ??
+                (searchError
                   ? 'The last search failed - try it again'
-                  : 'Search every top-paying company in a country, or just one company you name.'
+                  : 'Search every top-paying company in a country, or just one company you name.')
               }
             >
               <Icon name={searchError ? 'alert' : 'sparkles'} className={busy === 'find' || busy === 'company' ? 'spin' : undefined} />
@@ -722,38 +779,43 @@ export default function DiscoverPage() {
                   }
                 }}
               >
-                <button
-                  type="button"
-                  disabled={busy !== null || applying !== null}
-                  onClick={autoApplyGoodMatches}
-                  title={`Apply to every job at ${AUTO_APPLY_MIN_MATCH}%+ match and submit each without asking. You confirm the count first.`}
-                >
-                  <Icon name="send" className={busy === 'collect' ? 'spin' : undefined} />
-                  <span>{applying ?? (busy === 'collect' ? 'Finding matches…' : `Apply to all ${AUTO_APPLY_MIN_MATCH}%+ matches`)}<span className={styles.menuHint}>Auto-apply to filtered jobs with strong match scores</span></span>
-                </button>
-                <button type="button" disabled={busy !== null} onClick={() => setAsking('recheck')} title="Re-check every job in For you and Saved: remove the ones no longer available, too old, too senior or junior, or in the wrong country, and keep only the best few per company. Never adds jobs.">
-                  <Icon name="checkCircle" className={busy === 'recheck' ? 'spin' : undefined} />
-                  <span>{busy === 'recheck' ? 'Cleaning up…' : 'Clean up'}<span className={styles.menuHint}>Remove closed, too old, or off-target jobs</span></span>
-                </button>
-                <button type="button" disabled={busy !== null} onClick={() => setAsking('crawl')}>
+                <div className={styles.menuGroup}>Find</div>
+                <button type="button" disabled={busy !== null || !!findBlock} onClick={() => setAsking('crawl')} title={findBlock ?? 'Re-read every company on your watch list for new jobs'}>
                   <Icon name="refresh" className={busy === 'crawl' ? 'spin' : undefined} />
                   <span>Search my watch list<span className={styles.menuHint}>Re-read every company on your watch list for new jobs</span></span>
-                </button>
-                <button type="button" disabled={busy !== null} onClick={rescoreAll}>
-                  <Icon name="sparkles" className={busy === 'rescore-all' ? 'spin' : undefined} />
-                  <span>{busy === 'rescore-all' ? 'Rescoring…' : 'Rescore all new jobs'}<span className={styles.menuHint}>Read the top 50 in For you in full and re-rank them</span></span>
-                </button>
-                <button type="button" disabled={busy !== null} onClick={() => setCleaning(true)}>
-                  <Icon name="archive" />
-                  <span>Clean up old jobs<span className={styles.menuHint}>Delete jobs older and lower-scoring than you choose, after a preview</span></span>
                 </button>
                 <Link href="/watchlist" className={styles.menuLink}>
                   <Icon name="list" />
                   <span>Edit watch list<span className={styles.menuHint}>See, add or remove the companies it checks</span></span>
                 </Link>
+                <div className={styles.menuGroup}>Improve</div>
+                <button type="button" disabled={busy !== null || !!modelBlock} onClick={rescoreAll} title={modelBlock ?? 'Read the top 50 in For you in full and re-rank them'}>
+                  <Icon name="sparkles" className={busy === 'rescore-all' ? 'spin' : undefined} />
+                  <span>{busy === 'rescore-all' ? 'Rescoring…' : 'Rescore all new jobs'}<span className={styles.menuHint}>Read the top 50 in For you in full and re-rank them</span></span>
+                </button>
+                <button type="button" disabled={busy !== null} onClick={() => setAsking('recheck')} title="Re-check every job in For you and Saved: remove the ones no longer available, too old, too senior or junior, or in the wrong country, and keep only the best few per company. Never adds jobs.">
+                  <Icon name="checkCircle" className={busy === 'recheck' ? 'spin' : undefined} />
+                  <span>{busy === 'recheck' ? 'Cleaning up…' : 'Remove closed or off-target jobs'}<span className={styles.menuHint}>Drop jobs that closed, aged out, or are not for you</span></span>
+                </button>
+                <button type="button" disabled={busy !== null} onClick={() => setCleaning(true)}>
+                  <Icon name="archive" />
+                  <span>Delete old low-scoring jobs<span className={styles.menuHint}>Delete jobs older and lower-scoring than you choose, after a preview</span></span>
+                </button>
+                <div className={styles.menuGroup}>Apply</div>
                 <div className={styles.prefs}>
                   <ApplyPreferences prefs={prefs} onChange={setPrefs} />
                 </div>
+                <div className={styles.menuDivider} />
+                <button
+                  type="button"
+                  className={styles.menuDanger}
+                  disabled={busy !== null || applying !== null || !!applyBlock}
+                  onClick={autoApplyGoodMatches}
+                  title={applyBlock ?? `Apply to every job at ${AUTO_APPLY_MIN_MATCH}%+ match and submit each without asking. You confirm the count first.`}
+                >
+                  <Icon name="send" className={busy === 'collect' ? 'spin' : undefined} />
+                  <span>{applying ?? (busy === 'collect' ? 'Finding matches…' : `Apply to all ${AUTO_APPLY_MIN_MATCH}%+ matches`)}<span className={styles.menuHint}>Auto-apply to filtered jobs with strong match scores</span></span>
+                </button>
               </div>
             </details>
             {searchError && (
@@ -798,6 +860,8 @@ export default function DiscoverPage() {
         {report && <SearchReportPanel report={report} onClose={() => setReport(null)} />}
       </div>
 
+      <AttentionBanner setup={setupStatus} needsInput={needsInput} />
+
       <div className={styles.tabsRow}>
         <div className="tabs" role="tablist" aria-label="Job status">
           {TABS.filter((t) => t.status === 'NEW' || t.status === view.status || (counts[t.status] ?? 0) > 0)
@@ -819,7 +883,7 @@ export default function DiscoverPage() {
       </div>
 
 
-      <FilterBar view={view} typed={typed} facets={facets} total={pageInfo.total} onTyped={setTyped} onChange={change} />
+      <FilterBar view={view} typed={typed} facets={facets} total={pageInfo.total} tabTotal={counts[view.status] ?? pageInfo.total} onTyped={setTyped} onChange={change} />
 
       <div className="panel discover-results">
         <SelectionBar
@@ -834,8 +898,10 @@ export default function DiscoverPage() {
           }}
           onClear={() => setPicked([])}
           onRescore={rescorePicked}
+          rescoreDisabledReason={modelBlock}
           applying={applying}
           onAutoApply={autoApplyPicked}
+          autoApplyDisabledReason={applyBlock}
           currentStatus={view.status}
         />
 
@@ -880,6 +946,7 @@ export default function DiscoverPage() {
                 onApplied={() => decide(lead, 'applied')}
                 onReject={() => setRejecting(lead)}
                 canPick={canPick}
+                applyDisabledReason={applyBlock}
               />
             ))}
           </div>
@@ -1042,7 +1109,6 @@ function Welcome() {
   return (
     <div className="discover-page">
       <div className="discover-heading">
-        <span className="section-title">Your next opportunity</span>
         <h1>Find work</h1>
       </div>
       <section className="discover-welcome">

@@ -24,6 +24,42 @@ export type { LeadSort };
 export type { LeadListQuery };
 export { recommendedRank, spreadByCompany, cleanQuery };
 
+/**
+ * How many jobs are actually waiting on a decision in For you.
+ *
+ * The raw status count includes leads the waiting queue hides - ones already
+ * decided under another link, or saved before a screening rule existed. The
+ * tab badge and the nav badge both read this number so they can never
+ * disagree with the list.
+ */
+export async function countWaitingLeads(profileId: string): Promise<number> {
+  const countQuery: LeadListQuery = {
+    status: 'NEW',
+    page: 1,
+    limit: 1,
+    sort: 'score',
+    q: '',
+    remote: 'any',
+    depth: 'any',
+    notCompanies: [],
+    hiring: false,
+    autoApply: false,
+    excludeSenior: false,
+  };
+  const [rows, decided, directory, reports] = await Promise.all([
+    prisma.jobLead.findMany({ where: buildWhereClause(profileId, countQuery), select: buildSelectClause(countQuery) }),
+    decidedPostings(profileId),
+    Promise.resolve(companyDirectory()),
+    Promise.resolve(leetcodeReports()),
+  ]);
+  return filterLeads(
+    rows as LeadRow[],
+    { waiting: true, decided, hiring: false, excludeSenior: false },
+    directory,
+    reports,
+  ).length;
+}
+
 export async function listLeads(profileId: string, query: LeadListQuery) {
   // ---- the SQL-expressible part ---------------------------------------------
   const where = buildWhereClause(profileId, query);
@@ -82,11 +118,12 @@ export async function listLeads(profileId: string, query: LeadListQuery) {
   // ---- counts --------------------------------------------------------------------
   // Facets count the tab as a whole, so a choice never shows zero just because
   // another filter is on.
-  const [counts, processing, strong, inTab] = await Promise.all([
+  const [counts, processing, strong, inTab, newWaiting] = await Promise.all([
     prisma.jobLead.groupBy({ by: ['status'], where: { profileId }, _count: true }),
     prisma.jobLead.count({ where: { profileId, status: 'SHORTLISTED', applicationId: { not: null } } }),
     prisma.jobLead.count({ where: { profileId, status: 'NEW', score: { gte: 70 } } }),
     prisma.jobLead.findMany({ where, select: { companyName: true, location: true } }),
+    countWaitingLeads(profileId),
   ]);
 
   const facets = calculateFacets(inTab, directory);
@@ -95,6 +132,9 @@ export async function listLeads(profileId: string, query: LeadListQuery) {
     leads: formatLeads(leads, directory, reports),
     counts: {
       ...Object.fromEntries(counts.map((c) => [c.status, c._count])),
+      // The waiting-queue count, not the raw row count: it is what the tab
+      // actually lists, and what the nav badge shows.
+      NEW: newWaiting,
       SHORTLISTED: (counts.find((c) => c.status === 'SHORTLISTED')?._count ?? 0) - processing,
       PROCESSING: processing,
     },

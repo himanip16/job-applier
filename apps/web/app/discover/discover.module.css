@@ -50,16 +50,45 @@
   position: absolute;
   right: 0;
   top: calc(100% + 6px);
-  z-index: 20;
+  z-index: 30;
   display: grid;
   gap: 4px;
-  min-width: 260px;
+  min-width: 280px;
   padding: 8px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
   border-radius: 16px;
   background: var(--panel);
-  box-shadow: var(--shadow-lg);
+  box-shadow: 0 18px 50px -12px rgba(0, 0, 0, 0.35), 0 4px 12px rgba(0, 0, 0, 0.12);
   animation: pop 0.12s ease-out;
+}
+
+/* Small caps heading over a group of menu rows. */
+.menuGroup {
+  padding: 8px 10px 2px;
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.menuGroup + button,
+.menuGroup + a { margin-top: 2px; }
+
+.menuDivider {
+  height: 1px;
+  margin: 6px 4px;
+  background: var(--border);
+}
+
+/* The one menu row that cannot be taken back: it submits applications. */
+.menuDanger {
+  color: var(--bad);
+}
+
+.menuDanger:hover:not(:disabled) {
+  background: var(--bad-soft);
+  color: var(--bad);
 }
 
 @keyframes pop {
@@ -273,19 +302,50 @@
 }
 
 .tabsRow :global(.tabs button.active) {
-  background: var(--surface, #fff);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
-  font-weight: 600;
+  background: var(--lime);
+  color: var(--ink);
+  box-shadow: inset 0 0 0 2px var(--ink);
+  font-weight: 700;
 }
 
 .pillOn {
-  border-color: var(--accent-border);
-  background: var(--accent-soft);
-  color: var(--text);
+  border-color: transparent;
+  background: var(--text);
+  color: var(--bg);
   font-weight: 600;
 }
 
-.pillOn:hover { background: var(--accent-soft); }
+.pillOn:hover { background: var(--text); color: var(--bg); }
+
+/* ---- the Filters popover ---------------------------------------------------- */
+
+.filterPop {
+  position: relative;
+}
+
+.filterPanel {
+  position: absolute;
+  left: 0;
+  top: calc(100% + 8px);
+  z-index: 30;
+  display: grid;
+  gap: 12px;
+  width: min(720px, calc(100vw - 3rem));
+  padding: 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: 18px;
+  background: var(--panel);
+  box-shadow: 0 18px 50px -12px rgba(0, 0, 0, 0.35), 0 4px 12px rgba(0, 0, 0, 0.12);
+  animation: pop 0.12s ease-out;
+}
+
+.filterToggles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
 
 /* ---- what is applied -------------------------------------------------------------- */
 
@@ -307,16 +367,17 @@
 
 .count strong { color: var(--text); font-size: var(--fs-md); }
 
+/* Active filters read as dark chips - the eye lands on them first. */
 .chip {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   height: 26px;
   padding: 0 10px;
-  border: 1px solid var(--accent-border);
+  border: 1px solid transparent;
   border-radius: 999px;
-  background: var(--accent-soft);
-  color: var(--text);
+  background: var(--text);
+  color: var(--bg);
   font-size: var(--fs-xs);
 }
 
@@ -445,6 +506,100 @@
     flex-direction: column;
     align-items: flex-start;
   }
+}
+
+/* ---- attention banner ----------------------------------------------------- */
+
+/* The one slim banner above the tabs: setup first, then runs waiting on you. */
+.attention {
+  margin-bottom: 1rem;
+  align-items: center;
+}
+
+.attentionText {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.attentionActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+/* ---- setup checklist (dialog) ---------------------------------------------- */
+
+.setupList {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 1rem;
+  max-height: 50vh;
+  overflow-y: auto;
+}
+
+.setupItem {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 16px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.setupItemContent {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 1;
+  min-width: 0;
+}
+
+.setupDot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid var(--accent);
+  flex-shrink: 0;
+}
+
+.setupLabel {
+  font-size: var(--fs-md);
+  font-weight: 500;
+  color: var(--text);
+  margin-bottom: 2px;
+}
+
+.setupDetail {
+  font-size: var(--fs-sm);
+  color: var(--text-dim);
+}
+
+.setupDone {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin-top: 1rem;
+  padding-top: 0.9rem;
+  border-top: 1px solid var(--border);
+}
+
+.setupDoneItem {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-sm);
+  color: var(--muted);
+}
+
+.setupDoneItem svg {
+  color: var(--good);
+  flex: none;
 }
 
 /* ---- inline style helpers --------------------------------------------------- */
