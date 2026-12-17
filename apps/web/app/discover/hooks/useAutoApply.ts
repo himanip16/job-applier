@@ -50,7 +50,7 @@ export interface AutoApply {
   confirmAuto: ConfirmAutoApply | null;
   /** Fetch the ticked jobs and ask before queueing them. */
   askPicked: (ids: string[]) => void;
-  /** Collect every 70%+ match in For you and Saved and ask before queueing. */
+  /** Collect every 70%+ match in For you and ask before queueing. */
   askGoodMatches: () => Promise<void>;
   /** The dialog's confirm: queue the ids it was opened with. */
   confirm: () => void;
@@ -103,13 +103,19 @@ export function useAutoApply({
             : `${allIds.length} ticked job${allIds.length === 1 ? '' : 's'}`;
         setConfirmAuto({ ids: allIds, which, leads: r.leads });
       })
-      .catch((e) => setNotice({ type: 'bad', text: (e as Error).message }))
+      .catch((e) => {
+        const err = e as Error & { requestId?: string };
+        const raw = err.requestId
+          ? `Request ID: ${err.requestId}\n${err.message}`
+          : err.message;
+        setNotice({ type: 'bad', text: err.message, raw });
+      })
       .finally(() => setBusyAction(null));
   }
 
   /**
-   * Autopilot over the whole list: every job you have not acted on (For you
-   * and Saved) whose match is at least AUTO_APPLY_MIN_MATCH, across all pages.
+   * Autopilot over the whole list: every job you have not acted on (For you)
+   * whose match is at least AUTO_APPLY_MIN_MATCH, across all pages.
    *
    * The same eligibility rules shown in the list are applied.
    */
@@ -123,7 +129,7 @@ export function useAutoApply({
     let matchTotal = 0;
     const counted = new Set<string>();
     try {
-      for (const status of ['NEW', 'SHORTLISTED']) {
+      for (const status of ['NEW']) {
         for (let p = 1; ; p++) {
           // Apply the same filters as the list: excludeSenior, country, etc.
           const filterParams = queryString(
@@ -143,7 +149,7 @@ export function useAutoApply({
       }
       // A cap can stop the scan before a status reports its total; ask each
       // missing one for its count with a one-row page.
-      for (const status of ['NEW', 'SHORTLISTED']) {
+      for (const status of ['NEW']) {
         if (counted.has(status)) continue;
         const r = await api<{ total: number }>(
           `/api/leads?${queryString({ ...view, status, sort: 'score', minScore: String(AUTO_APPLY_MIN_MATCH), limit: 1 }, 1)}`,
@@ -158,7 +164,11 @@ export function useAutoApply({
       leadsToApply = Array.from(uniqueLeads.values()).slice(0, BULK_APPLY_CAP);
     } catch (e) {
       setBusyAction(null);
-      setNotice({ type: 'bad', text: (e as Error).message });
+      const err = e as Error & { requestId?: string };
+      const raw = err.requestId
+        ? `Request ID: ${err.requestId}\n${err.message}`
+        : err.message;
+      setNotice({ type: 'bad', text: err.message, raw });
       return;
     }
     setBusyAction(null);
@@ -220,12 +230,17 @@ export function useAutoApply({
       alreadyInProgress = r.waiting;
     } catch (e) {
       setApplying(null);
+      const err = e as Error & { requestId?: string };
+      const raw = err.requestId
+        ? `Request ID: ${err.requestId}\n${err.message}`
+        : err.message;
       setNotice({
         type: 'bad',
         text:
           e instanceof ApiError && e.status === 404
             ? 'Bulk apply endpoint not available. Please update the server.'
-            : (e as Error).message,
+            : err.message,
+        raw,
       });
       return;
     }
@@ -255,7 +270,11 @@ export function useAutoApply({
     try {
       await reload();
     } catch (e) {
-      setNotice({ type: 'bad', title: 'Queued, but the list could not refresh', text: (e as Error).message });
+      const err = e as Error & { requestId?: string };
+      const raw = err.requestId
+        ? `Request ID: ${err.requestId}\n${err.message}`
+        : err.message;
+      setNotice({ type: 'bad', title: 'Queued, but the list could not refresh', text: err.message, raw });
     }
   }
 

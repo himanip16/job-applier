@@ -15,10 +15,18 @@
  * that lift on hover. Colour goes on the match badge and the chips, never on
  * the card surface.
  */
-.discover-page { --discover-gap: 1.4rem; --lift: 0 1px 2px rgba(15, 23, 42, .05), 0 4px 14px rgba(15, 23, 42, .05); max-width: 1000px; margin: 0 auto; }
+.discover-page {
+  --discover-gap: 1.4rem;
+  --lift: 0 1px 2px rgba(15, 23, 42, .05), 0 4px 14px rgba(15, 23, 42, .05);
+  max-width: 1160px;
+  margin: 0 auto;
+  padding: 48px 40px 80px;
+  background: linear-gradient(135deg, #e6e9ec 0%, #f1eedd 50%, #fcd966 100%) fixed;
+  min-height: 100vh;
+}
 
 /* ---- header ---- */
-.discover-heading { padding: .4rem 0 1rem; }
+.discover-heading { padding: .4rem 0 1.5rem; }
 .discover-heading > .spread { align-items: flex-end; gap: 2rem; }
 .discover-heading .section-title { display: block; color: var(--accent); font-size: .78rem; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; }
 .discover-heading h1 { font-size: clamp(2rem, 4vw, 2.5rem); font-weight: 800; letter-spacing: -.035em; margin: .45rem 0 .5rem; }
@@ -32,11 +40,12 @@
 .discover-results > .panel-head h2 { font-size: var(--fs-lg); }
 
 /* Segmented tabs */
-.discover-results .tabs { display: inline-flex; flex-wrap: wrap; gap: 4px; padding: 5px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel-2); }
-.discover-results .tabs button { padding: .5rem .85rem; border: 0; border-radius: 10px; background: transparent; color: var(--text-dim); font-weight: 500; font-size: var(--fs-sm); }
-.discover-results .tabs button:hover:not(:disabled) { background: var(--panel); color: var(--text); }
+.discover-results .tabs { display: inline-flex; flex-wrap: wrap; gap: 0.5rem; padding: 0; border: none; border-radius: 0; background: transparent; }
+.discover-results .tabs button { padding: 0.5rem 1rem; border: 0; border-radius: 999px; background: #e8e8e8; color: var(--text-dim); font-weight: 500; font-size: var(--fs-sm); }
+.discover-results .tabs button:hover:not(:disabled) { background: #d0d0d0; }
 .discover-results .tabs button.active,
-.discover-results .tabs button[aria-pressed='true'] { background: var(--lime); color: var(--ink); font-weight: 700; box-shadow: inset 0 0 0 2px var(--ink); }
+.discover-results .tabs button[aria-pressed='true'] { background: var(--ink); color: var(--paper); font-weight: 600; }
+.discover-results .tabs button.inProgress { background: var(--lime); color: var(--ink); font-weight: 600; }
 .discover-results .tabs button.active .muted,
 .discover-results .tabs button[aria-pressed='true'] .muted { color: inherit; opacity: .75; }
 
@@ -45,9 +54,9 @@
 
 /* ---- job cards ---- */
 .discover-job-list { display: grid; gap: .7rem; }
-.jc { position: relative; padding: .95rem 1.1rem .8rem 1.6rem; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); box-shadow: var(--lift); cursor: pointer; transition: box-shadow var(--fast) var(--ease), transform var(--fast) var(--ease), border-color var(--fast) var(--ease); }
-.jc:hover { border-color: var(--border-strong); box-shadow: var(--shadow-md); transform: translateY(-1px); }
-.jc.is-selected { border-color: var(--accent-border); background: color-mix(in srgb, var(--accent) 5%, var(--panel)); }
+.jc { position: relative; padding: .95rem 1.1rem .8rem 1.6rem; border: 1px solid #e0e0e0; border-radius: 12px; background: #ffffff; box-shadow: var(--lift); cursor: pointer; transition: box-shadow var(--fast) var(--ease), transform var(--fast) var(--ease), border-color var(--fast) var(--ease); }
+.jc:hover { border-color: #d0d0d0; box-shadow: var(--shadow-md); transform: translateY(-1px); }
+.jc.is-selected { border-color: var(--accent-border); background: color-mix(in srgb, var(--accent) 5%, #ffffff); }
 /* Selected cards get the accent border; the ring is only for keyboard focus,
    so a clicked card does not look stuck with it. */
 .jc.is-selected, .jc:has(:focus-visible) { box-shadow: 0 0 0 3px var(--accent-soft); }
@@ -100,12 +109,12 @@
 .jc-menu-list .jc-reject:hover:not(:disabled) { background: var(--bad-soft); color: var(--bad); }
 .jc-btn { border-radius: 8px !important; display: inline-flex; align-items: center; gap: .4rem; padding: .45rem .85rem !important; font-weight: 600; }
 .jc-actions .jc-apply { padding: .45rem .95rem !important; }
-.jc-actions .jc-apply:not(:disabled) { border: 1px solid var(--accent-border); background: var(--accent); color: var(--accent-contrast); box-shadow: none; }
-.jc-actions .jc-apply:hover:not(:disabled) { border-color: var(--accent-hover); background: var(--accent-hover); box-shadow: none; }
+.jc-actions .jc-apply:not(:disabled) { border: 1px solid var(--ink); background: var(--ink); color: var(--paper); box-shadow: none; }
+.jc-actions .jc-apply:hover:not(:disabled) { border-color: var(--ink); background: #0a0c10; box-shadow: none; }
 @media (prefers-color-scheme: light) {
-  .jc-actions .jc-apply:not(:disabled) { border-color: transparent; background: var(--lime); color: var(--ink); }
-  .jc-actions .jc-apply:hover:not(:disabled) { border-color: transparent; background: #e4f78e; }
-  .jc-actions .jc-apply:active:not(:disabled) { border-color: transparent; background: var(--lime); box-shadow: none; transform: none; }
+  .jc-actions .jc-apply:not(:disabled) { border-color: var(--ink); background: var(--ink); color: var(--paper); }
+  .jc-actions .jc-apply:hover:not(:disabled) { border-color: var(--ink); background: #0a0c10; }
+  .jc-actions .jc-apply:active:not(:disabled) { border-color: var(--ink); background: var(--ink); box-shadow: none; transform: none; }
 }
 
 /* One quiet row: status on the left, numbered pages in the middle, per-page on the right. */

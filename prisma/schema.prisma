@@ -220,6 +220,14 @@ model Job {
   llmUsage           LLMUsage[]          @relation("LLMUsageJob")
   tailoredResumes    TailoredResume[]    @relation("TailoredResumeJob")
   validationResults  ValidationResult[]
+  /// Company research status for this job
+  researchStatus     ResearchStatus?
+  /// When research was completed for this job
+  researchedAt       DateTime?
+  /// Generated personalized cover note based on research
+  coverNote          String?
+  /// Source of the cover note: RESEARCH (personalized), GENERIC (fallback), USER (manual)
+  coverNoteSource    CoverNoteSource?
 
   @@map("jobs")
 }
@@ -415,6 +423,46 @@ model CompanyApplicationLimit {
 
   @@index([companyId])
   @@map("company_application_limits")
+}
+
+/// Cached company research data (engineering blogs, GitHub repos, etc.)
+///
+/// Research is cached per company so multiple jobs from the same company
+/// can reuse the same research data. This is the "backpressure" mechanism:
+/// we research companies before applying to ensure personalized applications.
+model CompanyResearch {
+  id             String        @id @default(cuid())
+  /// Normalized company name (lowercased, punctuation stripped)
+  companyKey     String        @unique
+  /// Original company name as provided
+  companyName     String
+  /// Company domain if known (e.g., "stripe.com")
+  domain         String?
+  /// GitHub organization name if found
+  githubOrg      String?
+  /// Research status: PENDING | COMPLETED | FAILED
+  status         ResearchStatus @default(PENDING)
+  /// Raw research data from GitHub API and website crawling
+  rawData        Json?
+  /// Extracted insights: specific things they built, blog posts, notable projects
+  insights       Json?
+  /// When research was completed
+  completedAt    DateTime?
+  /// When research failed
+  failedAt       DateTime?
+  /// Error message if research failed
+  errorMessage   String?
+  /// Research TTL - when this data should be refreshed (7 days default)
+  expiresAt      DateTime?
+  /// When this record was last updated
+  updatedAt      DateTime      @updatedAt
+  /// When this record was created
+  createdAt      DateTime      @default(now())
+
+  @@index([companyKey])
+  @@index([status])
+  @@index([expiresAt])
+  @@map("company_research")
 }
 
 /// A discovered posting, before you have decided anything about it.
@@ -1395,6 +1443,8 @@ model AutomationSchedule {
   minScore       Float     @default(70)
   maxPerRun      Int       @default(5)
   dailyLimit     Int       @default(20)
+  /// Whether to require company research before applications
+  requireResearch Boolean   @default(false)
   version        Int       @default(0)
   nextRunAt      DateTime?
   updatedAt      DateTime  @updatedAt
@@ -1614,4 +1664,26 @@ enum SensitivePolicy {
   USE_STORED
   DECLINE
   ASK_EACH_TIME
+}
+
+enum ResearchStatus {
+  /// Research has been queued but not started
+  PENDING
+  /// Research is in progress
+  IN_PROGRESS
+  /// Research completed successfully
+  COMPLETED
+  /// Research failed
+  FAILED
+  /// Research was skipped (e.g., company not found)
+  SKIPPED
+}
+
+enum CoverNoteSource {
+  /// Cover note generated from company research insights
+  RESEARCH
+  /// Generic cover note (fallback when research fails)
+  GENERIC
+  /// User-provided or manually edited cover note
+  USER
 }

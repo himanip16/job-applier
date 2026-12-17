@@ -214,6 +214,9 @@ function extractHostname(company: TargetCompany): string {
 /** Maximum time for the entire search operation before timing out. */
 const OVERALL_SEARCH_TIMEOUT_MS = 20 * 60 * 1000;
 
+/** TTL for in-memory search locks to prevent stale locks from hanging forever. */
+const SEARCH_LOCK_TTL_MS = 30 * 60 * 1000; // 30 minutes
+
 /**
  * How far a running search has got, so the page can show jobs as they are
  * saved instead of a spinner for the whole run.
@@ -237,17 +240,36 @@ export interface SearchProgressSnapshot extends SearchProgress {
 }
 
 /** Track active searches to prevent concurrent runs for the same profile. */
-const activeSearchesByProfile = new Set<string>();
+const activeSearchesByProfile = new Map<string, number>(); // profileId -> timestamp
 
 /** The latest search for this profile: running, or the last one finished. */
 export const searchProgress = (profileId: string): SearchProgress | null => progressByProfile.get(profileId) ?? null;
 
+/**
+ * Clear stale in-memory search locks.
+ * Called on server startup to ensure no locks remain from a crashed process.
+ */
+export function clearStaleSearchLocks(): void {
+  const now = Date.now();
+  for (const [profileId, timestamp] of activeSearchesByProfile.entries()) {
+    if (now - timestamp >= SEARCH_LOCK_TTL_MS) {
+      activeSearchesByProfile.delete(profileId);
+    }
+  }
+}
+
 export async function findJobs(profileId: string, opts: FindJobsOptions = {}): Promise<JobSearchReport> {
   // Prevent concurrent searches for the same profile
-  if (activeSearchesByProfile.has(profileId)) {
+  const now = Date.now();
+  const existingLock = activeSearchesByProfile.get(profileId);
+  if (existingLock && (now - existingLock) < SEARCH_LOCK_TTL_MS) {
     throw new Error('A search is already running for this profile. Please wait for it to complete.');
   }
-  activeSearchesByProfile.add(profileId);
+  // Clear stale lock if it exists
+  if (existingLock) {
+    activeSearchesByProfile.delete(profileId);
+  }
+  activeSearchesByProfile.set(profileId, now);
 
   const controller = new AbortController();
   let timer: NodeJS.Timeout | undefined;

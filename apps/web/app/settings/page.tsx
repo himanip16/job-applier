@@ -45,6 +45,17 @@ const SECRET_CARDS: SecretCardConfig[] = [
     emptyHint: <>Get one at <a href="https://firecrawl.dev" target="_blank" rel="noreferrer">firecrawl.dev</a> — the free tier is enough for a personal job hunt.</>,
   },
   {
+    key: 'GITHUB_API_KEY',
+    title: 'Company research',
+    inputLabel: 'GitHub personal access token',
+    placeholder: 'Paste your GitHub token (ghp_… or github_pat_…)',
+    autoComplete: 'off',
+    savedName: 'GitHub',
+    removeConfirm: 'Remove the GitHub token? Company research will not fetch GitHub repositories.',
+    description: <>Lets the system fetch <strong>company GitHub repositories</strong> for research before applications. Used to find open-source projects, engineering blogs, and specific things the company built.</>,
+    emptyHint: <>Create a personal access token at <a href="https://github.com/settings/tokens" target="_blank" rel="noreferrer">github.com/settings/tokens</a> — no special permissions needed for public repos.</>,
+  },
+  {
     key: 'JOB_SITE_PASSWORD',
     title: 'Job site accounts',
     inputLabel: 'Job site account password',

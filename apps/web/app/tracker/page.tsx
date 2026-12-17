@@ -1,7 +1,38 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { API, api } from '../../lib/api';
+
+function useMutation<T = void>(
+  fn: () => Promise<T>,
+  onSuccess?: () => void
+): { mutate: () => void; pending: boolean; error: string | null };
+function useMutation<T = void, P = any>(
+  fn: (arg: P) => Promise<T>,
+  onSuccess?: () => void
+): { mutate: (arg: P) => void; pending: boolean; error: string | null };
+function useMutation<T = void, P = any>(
+  fn: (arg?: P) => Promise<T>,
+  onSuccess?: () => void
+) {
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const mutate = useCallback(async (arg?: P) => {
+    setPending(true);
+    setError(null);
+    try {
+      await fn(arg);
+      onSuccess?.();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setPending(false);
+    }
+  }, [fn, onSuccess]);
+
+  return { mutate, pending, error };
+}
 
 const OUTCOMES = ['IN_PROGRESS', 'REJECTED', 'GHOSTED', 'WITHDRAWN', 'OFFER', 'ACCEPTED', 'DECLINED'] as const;
 const ROUND_STATUS = ['SCHEDULED', 'PENDING_RESULT', 'PASSED', 'FAILED', 'CANCELLED'] as const;
@@ -50,16 +81,24 @@ export default function TrackerPage() {
   const [filter, setFilter] = useState('ALL');
   const [openId, setOpenId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const latest = useRef(0);
 
   const load = useCallback(async () => {
+    const id = ++latest.current;
+    setLoading(true);
     try {
       const d = await api<{ applications: Row[]; stats: Record<string, number> }>(
         `/api/tracker?outcome=${filter}`,
       );
+      if (id !== latest.current) return;
       setRows(d.applications);
       setStats(d.stats);
+      setError(null);
     } catch (e) {
-      setError((e as Error).message);
+      if (id === latest.current) setError((e as Error).message);
+    } finally {
+      if (id === latest.current) setLoading(false);
     }
   }, [filter]);
 
@@ -72,20 +111,19 @@ export default function TrackerPage() {
   return (
     <>
       <div className="panel">
-        <h2>Applications</h2>
+        <h2>Interviews</h2>
         <p className="sub">
           What went out, where it stands, and what you learned. <em>Status</em> is how far the
           automation got; <em>outcome</em> is where you stand with the employer — they are different
           facts and both are worth keeping.
         </p>
-        <div className="tabs" role="tablist">
+        <div className="tabs">
           {['ALL', ...OUTCOMES].map((o) => {
             const n = o === 'ALL' ? total : stats[o];
             return (
               <button
                 key={o}
-                role="tab"
-                aria-selected={filter === o}
+                aria-pressed={filter === o}
                 onClick={() => setFilter(o)}
               >
                 {o.replace('_', ' ').toLowerCase()}
@@ -94,12 +132,23 @@ export default function TrackerPage() {
             );
           })}
         </div>
-        {error && <div className="notice bad" style={{ marginTop: '.8rem' }}>{error}</div>}
       </div>
 
-      {rows.length === 0 ? (
+      {loading ? (
         <div className="panel">
-          <div className="empty-state">Nothing tracked yet. Applications appear here once you apply.</div>
+          <div className="empty-state">Loading...</div>
+        </div>
+      ) : error ? (
+        <div className="panel">
+          <div className="empty-state">Failed to load applications. <button onClick={load} style={{ color: 'var(--accent)', background: 'none', border: 'none', padding: 0, textDecoration: 'underline', cursor: 'pointer' }}>Try again</button></div>
+        </div>
+      ) : rows.length === 0 ? (
+        <div className="panel">
+          <div className="empty-state">
+            {filter === 'ALL'
+              ? 'Nothing tracked yet. Applications appear here once you submit them.'
+              : `No applications with outcome "${filter.replace('_', ' ').toLowerCase()}".`}
+          </div>
         </div>
       ) : (
         rows.map((row) => (
@@ -127,10 +176,12 @@ function ApplicationRow({
   onToggle: () => void;
   onChange: () => void;
 }) {
-  async function setOutcome(outcome: string) {
-    await api(`/api/tracker/${row.id}`, { method: 'PATCH', body: JSON.stringify({ outcome }) });
-    onChange();
-  }
+  const setOutcomeMutation = useMutation<string, string>(
+    async (outcome: string) => {
+      await api(`/api/tracker/${row.id}`, { method: 'PATCH', body: JSON.stringify({ outcome }) });
+    },
+    onChange
+  );
 
   return (
     <div className="panel">
@@ -154,22 +205,36 @@ function ApplicationRow({
           </div>
         </div>
         <div className="row" style={{ flexWrap: 'nowrap' }}>
-          <select value={row.outcome} onChange={(e) => setOutcome(e.target.value)} style={{ width: 'auto' }}>
+          <select
+            value={row.outcome}
+            onChange={(e) => setOutcomeMutation.mutate(e.target.value)}
+            disabled={setOutcomeMutation.pending}
+            style={{ width: 'auto' }}
+            aria-label="Change outcome"
+          >
             {OUTCOMES.map((o) => (
               <option key={o} value={o}>
                 {o.replace('_', ' ').toLowerCase()}
               </option>
             ))}
           </select>
-          <button onClick={onToggle}>{open ? 'Close' : 'Open'}</button>
+          <button onClick={onToggle} aria-label={open ? 'Close details' : 'Open details'}>
+            {open ? 'Close' : 'Open'}
+          </button>
         </div>
       </div>
 
-      {row.tailoredUsed?.docxPath && (
+      {row.submittedAt && row.tailoredUsed?.docxPath && (
         <div className="small" style={{ marginTop: '.5rem' }}>
           <a href={`${API}/files/resumes/${row.tailoredUsed.docxPath.replace(/^resumes\//, '')}`}>
             Download the resume that went out
           </a>
+        </div>
+      )}
+
+      {setOutcomeMutation.error && (
+        <div className="notice bad" style={{ marginTop: '.5rem' }}>
+          Failed to update outcome: {setOutcomeMutation.error}
         </div>
       )}
 
@@ -187,6 +252,16 @@ function ApplicationRow({
 function NotesBlock({ row, onChange }: { row: Row; onChange: () => void }) {
   const [notes, setNotes] = useState(row.notes ?? '');
   const [saved, setSaved] = useState(false);
+  const saveMutation = useMutation(
+    async () => {
+      await api(`/api/tracker/${row.id}`, { method: 'PATCH', body: JSON.stringify({ notes }) });
+    },
+    () => {
+      setSaved(true);
+      onChange();
+    }
+  );
+
   return (
     <label className="field">
       <span>Notes — recruiter, referral, comp discussed</span>
@@ -196,14 +271,14 @@ function NotesBlock({ row, onChange }: { row: Row; onChange: () => void }) {
           setNotes(e.target.value);
           setSaved(false);
         }}
-        onBlur={async () => {
+        onBlur={() => {
           if (notes === (row.notes ?? '')) return;
-          await api(`/api/tracker/${row.id}`, { method: 'PATCH', body: JSON.stringify({ notes }) });
-          setSaved(true);
-          onChange();
+          saveMutation.mutate();
         }}
       />
-      {saved && <span className="small" style={{ color: 'var(--good)' }}>Saved.</span>}
+      {saveMutation.pending && <span className="small muted">Saving...</span>}
+      {saved && !saveMutation.pending && <span className="small" style={{ color: 'var(--good)' }}>Saved.</span>}
+      {saveMutation.error && <span className="small" style={{ color: 'var(--bad)' }}>Failed to save: {saveMutation.error}</span>}
     </label>
   );
 }
@@ -211,6 +286,20 @@ function NotesBlock({ row, onChange }: { row: Row; onChange: () => void }) {
 function RoundsBlock({ row, onChange }: { row: Row; onChange: () => void }) {
   const [name, setName] = useState('');
   const [format, setFormat] = useState('');
+
+  const addRoundMutation = useMutation(
+    async () => {
+      await api(`/api/tracker/${row.id}/rounds`, {
+        method: 'POST',
+        body: JSON.stringify({ name, format: format || undefined }),
+      });
+    },
+    () => {
+      setName('');
+      setFormat('');
+      onChange();
+    }
+  );
 
   return (
     <div style={{ marginTop: '.5rem' }}>
@@ -222,15 +311,9 @@ function RoundsBlock({ row, onChange }: { row: Row; onChange: () => void }) {
       <form
         className="row"
         style={{ marginTop: '.6rem' }}
-        onSubmit={async (e) => {
+        onSubmit={(e) => {
           e.preventDefault();
-          await api(`/api/tracker/${row.id}/rounds`, {
-            method: 'POST',
-            body: JSON.stringify({ name, format: format || undefined }),
-          });
-          setName('');
-          setFormat('');
-          onChange();
+          addRoundMutation.mutate();
         }}
       >
         <input
@@ -248,8 +331,15 @@ function RoundsBlock({ row, onChange }: { row: Row; onChange: () => void }) {
           onChange={(e) => setFormat(e.target.value)}
           style={{ flex: '1 1 10rem' }}
         />
-        <button>Add round</button>
+        <button type="submit" disabled={addRoundMutation.pending}>
+          {addRoundMutation.pending ? 'Adding...' : 'Add round'}
+        </button>
       </form>
+      {addRoundMutation.error && (
+        <div className="notice bad" style={{ marginTop: '.5rem' }}>
+          Failed to add round: {addRoundMutation.error}
+        </div>
+      )}
     </div>
   );
 }
@@ -259,6 +349,52 @@ function RoundCard({ round, onChange }: { round: Round; onChange: () => void }) 
   const [answer, setAnswer] = useState('');
   const [rating, setRating] = useState<'GOOD' | 'OK' | 'POOR'>('OK');
   const [reuse, setReuse] = useState(false);
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+
+  const statusMutation = useMutation<string, string>(
+    async (status: string) => {
+      await api(`/api/rounds/${round.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status }),
+      });
+    },
+    onChange
+  );
+
+  const deleteRoundMutation = useMutation(
+    async () => {
+      await api(`/api/rounds/${round.id}`, { method: 'DELETE' });
+    },
+    onChange
+  );
+
+  const deleteQuestionMutation = useMutation<string, string>(
+    async (questionId: string) => {
+      await api(`/api/questions/${questionId}`, { method: 'DELETE' });
+    },
+    onChange
+  );
+
+  const addQuestionMutation = useMutation<void, void>(
+    async () => {
+      await api(`/api/rounds/${round.id}/questions`, {
+        method: 'POST',
+        body: JSON.stringify({
+          question,
+          myAnswer: answer || undefined,
+          selfRating: rating,
+          reuseAnswer: reuse,
+        }),
+      });
+    },
+    () => {
+      setQuestion('');
+      setAnswer('');
+      setRating('OK');
+      setReuse(false);
+      onChange();
+    }
+  );
 
   return (
     <div
@@ -278,13 +414,9 @@ function RoundCard({ round, onChange }: { round: Round; onChange: () => void }) 
           <select
             value={round.status}
             style={{ width: 'auto' }}
-            onChange={async (e) => {
-              await api(`/api/rounds/${round.id}`, {
-                method: 'PATCH',
-                body: JSON.stringify({ status: e.target.value }),
-              });
-              onChange();
-            }}
+            onChange={(e) => statusMutation.mutate(e.target.value)}
+            disabled={statusMutation.pending}
+            aria-label="Change round status"
           >
             {ROUND_STATUS.map((s) => (
               <option key={s} value={s}>
@@ -292,17 +424,39 @@ function RoundCard({ round, onChange }: { round: Round; onChange: () => void }) 
               </option>
             ))}
           </select>
-          <button
-            className="danger"
-            onClick={async () => {
-              await api(`/api/rounds/${round.id}`, { method: 'DELETE' });
-              onChange();
-            }}
-          >
-            Delete
-          </button>
+          {showDeleteConfirm ? (
+            <>
+              <button
+                onClick={() => {
+                  deleteRoundMutation.mutate();
+                  setShowDeleteConfirm(false);
+                }}
+                disabled={deleteRoundMutation.pending}
+                aria-label="Confirm delete round"
+              >
+                {deleteRoundMutation.pending ? 'Deleting...' : 'Confirm'}
+              </button>
+              <button onClick={() => setShowDeleteConfirm(false)} aria-label="Cancel delete round">
+                Cancel
+              </button>
+            </>
+          ) : (
+            <button
+              className="danger"
+              onClick={() => setShowDeleteConfirm(true)}
+              aria-label="Delete round"
+            >
+              Delete
+            </button>
+          )}
         </div>
       </div>
+
+      {deleteRoundMutation.error && (
+        <div className="notice bad" style={{ marginTop: '.5rem' }}>
+          Failed to delete round: {deleteRoundMutation.error}
+        </div>
+      )}
 
       {round.questions.length > 0 && (
         <table style={{ marginTop: '.5rem' }}>
@@ -331,10 +485,9 @@ function RoundCard({ round, onChange }: { round: Round; onChange: () => void }) 
                 <td>
                   <button
                     className="danger"
-                    onClick={async () => {
-                      await api(`/api/questions/${q.id}`, { method: 'DELETE' });
-                      onChange();
-                    }}
+                    onClick={() => deleteQuestionMutation.mutate(q.id)}
+                    disabled={deleteQuestionMutation.pending}
+                    aria-label="Delete question"
                   >
                     ✕
                   </button>
@@ -347,21 +500,9 @@ function RoundCard({ round, onChange }: { round: Round; onChange: () => void }) 
 
       <form
         style={{ marginTop: '.5rem' }}
-        onSubmit={async (e) => {
+        onSubmit={(e) => {
           e.preventDefault();
-          await api(`/api/rounds/${round.id}/questions`, {
-            method: 'POST',
-            body: JSON.stringify({
-              question,
-              myAnswer: answer || undefined,
-              selfRating: rating,
-              reuseAnswer: reuse,
-            }),
-          });
-          setQuestion('');
-          setAnswer('');
-          setReuse(false);
-          onChange();
+          addQuestionMutation.mutate();
         }}
       >
         <div className="row">
@@ -380,12 +521,19 @@ function RoundCard({ round, onChange }: { round: Round; onChange: () => void }) 
             onChange={(e) => setAnswer(e.target.value)}
             style={{ flex: '2 1 14rem' }}
           />
-          <select value={rating} onChange={(e) => setRating(e.target.value as 'GOOD' | 'OK' | 'POOR')} style={{ width: 'auto' }}>
+          <select
+            value={rating}
+            onChange={(e) => setRating(e.target.value as 'GOOD' | 'OK' | 'POOR')}
+            style={{ width: 'auto' }}
+            aria-label="How did you answer?"
+          >
             <option value="GOOD">went well</option>
             <option value="OK">ok</option>
             <option value="POOR">went badly</option>
           </select>
-          <button>Add</button>
+          <button type="submit" disabled={addQuestionMutation.pending}>
+            {addQuestionMutation.pending ? 'Adding...' : 'Add'}
+          </button>
         </div>
         <label className="row small" style={{ marginTop: '.35rem' }}>
           <input
@@ -399,6 +547,11 @@ function RoundCard({ round, onChange }: { round: Round; onChange: () => void }) 
           </span>
         </label>
       </form>
+      {addQuestionMutation.error && (
+        <div className="notice bad" style={{ marginTop: '.5rem' }}>
+          Failed to add question: {addQuestionMutation.error}
+        </div>
+      )}
     </div>
   );
 }
@@ -406,6 +559,26 @@ function RoundCard({ round, onChange }: { round: Round; onChange: () => void }) 
 function LessonsBlock({ row, onChange }: { row: Row; onChange: () => void }) {
   const [text, setText] = useState('');
   const [category, setCategory] = useState<string>('preparation');
+
+  const deleteLessonMutation = useMutation<string, string>(
+    async (lessonId: string) => {
+      await api(`/api/lessons/${lessonId}`, { method: 'DELETE' });
+    },
+    onChange
+  );
+
+  const addLessonMutation = useMutation<void, void>(
+    async () => {
+      await api(`/api/tracker/${row.id}/lessons`, {
+        method: 'POST',
+        body: JSON.stringify({ text, category }),
+      });
+    },
+    () => {
+      setText('');
+      onChange();
+    }
+  );
 
   return (
     <div style={{ marginTop: '1rem' }}>
@@ -421,10 +594,9 @@ function LessonsBlock({ row, onChange }: { row: Row; onChange: () => void }) {
           </span>
           <button
             className="danger"
-            onClick={async () => {
-              await api(`/api/lessons/${l.id}`, { method: 'DELETE' });
-              onChange();
-            }}
+            onClick={() => deleteLessonMutation.mutate(l.id)}
+            disabled={deleteLessonMutation.pending}
+            aria-label="Delete lesson"
           >
             ✕
           </button>
@@ -433,14 +605,9 @@ function LessonsBlock({ row, onChange }: { row: Row; onChange: () => void }) {
       <form
         className="row"
         style={{ marginTop: '.5rem' }}
-        onSubmit={async (e) => {
+        onSubmit={(e) => {
           e.preventDefault();
-          await api(`/api/tracker/${row.id}/lessons`, {
-            method: 'POST',
-            body: JSON.stringify({ text, category }),
-          });
-          setText('');
-          onChange();
+          addLessonMutation.mutate();
         }}
       >
         <input
@@ -451,15 +618,27 @@ function LessonsBlock({ row, onChange }: { row: Row; onChange: () => void }) {
           onChange={(e) => setText(e.target.value)}
           style={{ flex: '3 1 20rem' }}
         />
-        <select value={category} onChange={(e) => setCategory(e.target.value)} style={{ width: 'auto' }}>
+        <select
+          value={category}
+          onChange={(e) => setCategory(e.target.value)}
+          style={{ width: 'auto' }}
+          aria-label="Lesson category"
+        >
           {LESSON_CATEGORIES.map((c) => (
             <option key={c} value={c}>
               {c}
             </option>
           ))}
         </select>
-        <button>Add</button>
+        <button type="submit" disabled={addLessonMutation.pending}>
+          {addLessonMutation.pending ? 'Adding...' : 'Add'}
+        </button>
       </form>
+      {addLessonMutation.error && (
+        <div className="notice bad" style={{ marginTop: '.5rem' }}>
+          Failed to add lesson: {addLessonMutation.error}
+        </div>
+      )}
     </div>
   );
 }

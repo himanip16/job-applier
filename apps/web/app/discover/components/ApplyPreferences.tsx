@@ -7,9 +7,10 @@ import styles from '../discover.module.css';
 export interface ApplyPrefs {
   tailorResume: boolean;
   writeCoverLetter: boolean;
+  requireResearch: boolean;
 }
 
-const KEYS = { tailorResume: 'ja.tailorResume', writeCoverLetter: 'ja.coverLetter' } as const;
+const KEYS = { tailorResume: 'ja.tailorResume', writeCoverLetter: 'ja.coverLetter', requireResearch: 'ja.requireResearch' } as const;
 
 /**
  * What Apply does, remembered in this browser.
@@ -19,12 +20,13 @@ const KEYS = { tailorResume: 'ja.tailorResume', writeCoverLetter: 'ja.coverLette
  * half a minute. A form that requires a cover letter gets one regardless.
  */
 export function useApplyPrefs(): [ApplyPrefs, (patch: Partial<ApplyPrefs>) => void] {
-  const [prefs, setPrefs] = useState<ApplyPrefs>({ tailorResume: true, writeCoverLetter: false });
+  const [prefs, setPrefs] = useState<ApplyPrefs>({ tailorResume: true, writeCoverLetter: false, requireResearch: false });
   useEffect(() => {
     try {
       setPrefs({
         tailorResume: window.localStorage.getItem(KEYS.tailorResume) !== 'off',
         writeCoverLetter: window.localStorage.getItem(KEYS.writeCoverLetter) === 'on',
+        requireResearch: window.localStorage.getItem(KEYS.requireResearch) === 'on',
       });
     } catch {
       // Private windows and blocked site data both throw here; the defaults stand.
@@ -45,7 +47,7 @@ export function useApplyPrefs(): [ApplyPrefs, (patch: Partial<ApplyPrefs>) => vo
 
 /** The settings behind Apply, tucked into one menu next to the list. */
 export function ApplyPreferences({ prefs, onChange }: { prefs: ApplyPrefs; onChange: (patch: Partial<ApplyPrefs>) => void }) {
-  const on = [prefs.tailorResume && 'tailored resume', prefs.writeCoverLetter && 'cover letter'].filter(Boolean);
+  const on = [prefs.tailorResume && 'tailored resume', prefs.writeCoverLetter && 'cover letter', prefs.requireResearch && 'company research'].filter(Boolean);
   return (
     <details className={styles.menu}>
       <summary title={on.length ? `Apply with: ${on.join(' + ')}` : 'Apply with: resume as is'}>
@@ -64,6 +66,13 @@ export function ApplyPreferences({ prefs, onChange }: { prefs: ApplyPrefs; onCha
           <span>
             <strong>Write a cover letter</strong>
             <span className={styles.menuHint}>A form that requires one gets one either way.</span>
+          </span>
+        </label>
+        <label>
+          <input type="checkbox" checked={prefs.requireResearch} onChange={(e) => onChange({ requireResearch: e.target.checked })} />
+          <span>
+            <strong>Research company before applying</strong>
+            <span className={styles.menuHint}>Reads engineering blogs and GitHub repos to personalize your application. Slower but more thoughtful.</span>
           </span>
         </label>
       </div>

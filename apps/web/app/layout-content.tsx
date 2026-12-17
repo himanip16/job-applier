@@ -2,6 +2,7 @@
 
 import type { ReactNode } from 'react';
 import { useEffect } from 'react';
+import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { Nav } from '../components/Nav';
 import { AuthGate } from '../components/AuthGate';
@@ -19,13 +20,14 @@ const PAGE_TITLES: Record<string, string> = {
   runs: 'Applications',
   applications: 'Application',
   tracker: 'Interviews',
-  resume: 'Resume Studio',
+  resume: 'Tools',
   answers: 'Answer Library',
   retro: 'Insights',
   profile: 'Profile & Settings',
   questions: 'Questions',
   settings: 'Keys and settings',
   signin: 'Sign in',
+  jobs: 'Job',
 };
 
 function pageTitle(pathname: string): string {
@@ -51,14 +53,14 @@ function ClientLayout({ children }: { children: ReactNode }) {
     <>
       <header className="top">
         <div className="inner">
-          <a href="/discover" className="brand">
+          <Link href="/discover" className="brand">
             <span className="brand-mark" aria-hidden="true">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M13 3 5 13.5h6L11 21l8-10.5h-6z" />
               </svg>
             </span>
             Job Applier
-          </a>
+          </Link>
           <Nav />
           <AccountMenu />
         </div>

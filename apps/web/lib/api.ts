@@ -15,7 +15,8 @@ export class ApiError extends Error {
     message: string,
     readonly code?: string,
     readonly status?: number,
-    readonly kind: 'network' | 'http' | 'auth' = 'http'
+    readonly kind: 'network' | 'http' | 'auth' = 'http',
+    readonly requestId?: string
   ) {
     super(message);
   }
@@ -69,6 +70,7 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
           error?: string;
           message?: string;
           code?: string;
+          requestId?: string;
         })
       : {};
 
@@ -113,7 +115,7 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
     // `error` is ours; `message` is what the framework produces for things
     // like a malformed body. Falling back to the status alone loses the only
     // sentence that says what went wrong.
-    throw new ApiError(body.error ?? body.message ?? `${res.status} ${res.statusText}`, body.code, res.status, kind);
+    throw new ApiError(body.error ?? body.message ?? `${res.status} ${res.statusText}`, body.code, res.status, kind, body.requestId);
   }
   return raw as T;
 }

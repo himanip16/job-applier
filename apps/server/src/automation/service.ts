@@ -6,6 +6,7 @@ import { validateApplicationEligibility } from '../engine/validation/index.js';
 import { hasScheduledInterview } from '../engine/applicationReliability.js';
 import { localDay, nextOccurrence, scheduleInput } from './policy.js';
 import { assertWorker } from './workerLease.js';
+import { researchForJob } from '../research/service.js';
 
 export async function getSchedule(profileId: string) {
   return prisma.automationSchedule.upsert({ where: { profileId }, create: { profileId }, update: {} });
@@ -85,9 +86,23 @@ export async function processAutomationRun(runId: string) {
         if (used >= latest.dailyLimit) return false;
         const job = await tx.job.upsert({ where: { url: lead.url }, create: { url: lead.url, ats: adapterFor(lead.url).id, company: lead.companyName, title: lead.title, location: lead.location, descriptionText: lead.descriptionText }, update: {} });
         if (await tx.application.findUnique({ where: { profileId_jobId: { profileId: run.profileId, jobId: job.id } } })) return true;
+
+        // Perform company research if enabled
+        let coverNote: string | null = null;
+        if (latest.requireResearch) {
+          try {
+            const researchResult = await researchForJob(job.id, lead.descriptionText || '');
+            coverNote = researchResult.coverNote;
+          } catch (error) {
+            console.error(`[automation] Research failed for ${lead.companyName}:`, error);
+            // Continue without research - fallback to generic note
+          }
+        }
+
         const app = await tx.application.create({ data: {
           profileId: run.profileId, jobId: job.id, automationRunId: runId,
           requiresReview: !latest.allowSubmit, dryRun: eligibility.isDryRun, executionRequested: true,
+          coverLetter: coverNote,
         } });
         await tx.jobLead.update({ where: { id: lead.id }, data: { status: 'SHORTLISTED', applicationId: app.id, decidedAt: new Date() } });
         await tx.autoApplyDecision.create({ data: { profileId: run.profileId, leadId: lead.id, jobId: job.id, applicationId: app.id, approved: true, score: lead.score, reason: 'Matched user automation policy; queued for execution.', source: run.source, dryRun: eligibility.isDryRun } });

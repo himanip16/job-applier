@@ -10,6 +10,7 @@ export const scheduleInput = z.object({
   minScore: z.number().min(0).max(100),
   maxPerRun: z.number().int().min(1).max(20),
   dailyLimit: z.number().int().min(1).max(100),
+  requireResearch: z.boolean(),
 });
 
 /** Cadences are elapsed intervals; timezone controls display and daily budgets. */

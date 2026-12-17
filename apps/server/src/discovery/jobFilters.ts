@@ -77,16 +77,21 @@ export interface ExperienceAsk {
 }
 
 // "5+ years", "3-5 years", "3 to 5 yrs.", with the experience word nearby.
-const YEARS = String.raw`(\d{1,2}(?:\.\d)?)\s*(?:\+|plus)?\s*(?:(?:-|–|—|to)\s*(\d{1,2}(?:\.\d)?)\s*\+?\s*)?(?:years?|yrs?\.?)`;
+// (?<![\d.]) prevents matching in the middle of longer numbers like "125 years" -> "25 years"
+const YEARS = String.raw`(?<![\d.])(\d{1,2}(?:\.\d)?)\s*(?:\+|plus)?\s*(?:(?:-|–|—|to)\s*(\d{1,2}(?:\.\d)?)\s*\+?\s*)?(?:years?|yrs?\.?)`;
+// Same as YEARS but with negative lookahead to exclude age requirements like "18 years old"
+const YEARS_NOT_AGE = String.raw`(?<![\d.])(\d{1,2}(?:\.\d)?)\s*(?:\+|plus)?\s*(?:(?:-|–|—|to)\s*(\d{1,2}(?:\.\d)?)\s*\+?\s*)?(?:years?|yrs?\.?)(?!\s+(?:old|of age|ago))`;
 const EXPERIENCE_ASKS = [
   // "5+ years of (professional / hands-on / relevant ...) experience", "3-5 yrs exp"
   // No other number in between: in "3+ years of Python and 7+ years of experience" the 7 is the ask.
-  new RegExp(`${YEARS}(?:\\s+of)?[^.\\n\\d]{0,40}?\\b(?:experience|exp)\\b`, 'gi'),
+  // Excluding commas and semicolons to prevent crossing clauses.
+  new RegExp(`${YEARS}(?:\\s+of)?[^.,;\\n\\d]{0,40}?\\b(?:experience|exp)\\b`, 'gi'),
   // "experience: 5+ years", "minimum experience of 4 years", "experience required - 3 to 5 years",
   // and a heading over its bullet: "Experience:\n- 7+ years". One line break only, so it can't reach into the next section.
-  new RegExp(`\\b(?:experience|exp)\\b[^.\\n\\d]{0,30}(?:\\n\\s*[-•*]?\\s*)?${YEARS}`, 'gi'),
+  new RegExp(`\\b(?:experience|exp)\\b[^.,;\\n\\d]{0,30}(?:\\n\\s*[-•*]?\\s*)?${YEARS}`, 'gi'),
   // "minimum (of) 4 years", "at least 6 years"
-  new RegExp(`\\b(?:minimum|min\\.?|at least)\\s+(?:of\\s+)?${YEARS}`, 'gi'),
+  // Uses YEARS_NOT_AGE to prevent matching "at least 18 years old" or "at least 21 years of age"
+  new RegExp(`\\b(?:minimum|min\\.?|at least)\\s+(?:of\\s+)?${YEARS_NOT_AGE}`, 'gi'),
 ];
 
 /**
@@ -97,13 +102,52 @@ const EXPERIENCE_ASKS = [
  * requirements. When a posting names several - "3+ years of Python, 7+ years
  * of distributed systems" - the strictest is the one that decides, so that is
  * the one returned. Nothing stated, nothing returned.
+ *
+ * Lines in "preferred" sections (e.g., "Nice to have:", "Preferred:") are skipped.
+ * Inline "preferred" clauses within a line are removed while keeping the rest.
  */
 export function requiredExperience(description: string | null | undefined): ExperienceAsk | null {
-  const text = (description ?? '').slice(0, 12000).split(/(?<=[.!?])\s+|\n/)
-    .filter(line => !/\b(preferred|nice to have|ideally|a plus|desirable)\b/i.test(line)).join('\n');
+  const text = (description ?? '').slice(0, 12000);
+  const lines = text.split(/\n/);
+  const processedLines: string[] = [];
+  let inPreferredSection = false;
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+
+    // Check if this line starts a preferred section (headings like "Nice to have:", "Preferred:", etc.)
+    if (/^(?:preferred|nice to have|ideally|a plus|desirable|bonus)\s*[:\-\–]/i.test(trimmed)) {
+      inPreferredSection = true;
+      continue; // Skip the heading line
+    }
+
+    // Check if this line ends a preferred section (new heading detected)
+    // A new heading typically starts with a capital letter and ends with a colon/dash within 30 chars
+    if (inPreferredSection && /^[A-Z][^:\n]{0,30}[:\-\–]/.test(trimmed)) {
+      inPreferredSection = false;
+    }
+
+    // Skip lines that are entirely in a preferred section
+    if (inPreferredSection) continue;
+
+    // For lines not in a preferred section, check if they contain inline "preferred" markers
+    // If so, try to extract only the non-preferred clauses
+    if (/\b(preferred|nice to have|ideally|a plus|desirable|bonus)\b/i.test(trimmed)) {
+      // Split on common delimiters and keep only non-preferred clauses
+      const clauses = trimmed.split(/[,;–—\-]/);
+      const nonPreferred = clauses.filter(c => !/\b(preferred|nice to have|ideally|a plus|desirable|bonus)\b/i.test(c.trim()));
+      if (nonPreferred.length > 0) {
+        processedLines.push(nonPreferred.join(','));
+      }
+    } else {
+      processedLines.push(line);
+    }
+  }
+
+  const filteredText = processedLines.join('\n');
   let strictest: ExperienceAsk | null = null;
   for (const pattern of EXPERIENCE_ASKS) {
-    for (const m of text.matchAll(pattern)) {
+    for (const m of filteredText.matchAll(pattern)) {
       const min = Number(m[1]);
       const max = m[2] !== undefined ? Number(m[2]) : undefined;
       if (!Number.isFinite(min) || min <= 0 || min > 25 || (max !== undefined && (max < min || max > 30))) continue;

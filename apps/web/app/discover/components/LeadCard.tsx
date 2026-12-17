@@ -39,7 +39,7 @@ export function LeadCard({
   onShortlist: () => void;
   onApplied: () => void;
   onReject: () => void;
-  /** Whether the checkbox should be enabled (only for NEW and SHORTLISTED) */
+  /** Whether the checkbox should be enabled (only for NEW) */
   canPick: boolean;
   /** Why Apply is off (setup not finished), shown as the tooltip; undefined when it works. */
   applyDisabledReason?: string;
@@ -111,7 +111,7 @@ export function LeadCard({
           checked={picked}
           onChange={onPick}
           disabled={!canPick}
-          title={canPick ? "Pick this one to be read in full" : "Selection only available on For you and Saved tabs"}
+          title={canPick ? "Pick this one to be read in full" : "Selection only available on For you tab"}
           aria-label={`Select ${lead.title} at ${lead.companyName}`}
         />
         <div className={`jc-score jc-score-${tone}`} title={lead.deepScored ? 'Read in full' : 'Ranked on keywords only, not read in full'}>

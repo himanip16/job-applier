@@ -48,6 +48,9 @@ export const config = {
   get geminiApiKey(): string {
     return secret('GEMINI_API_KEY', 'GOOGLE_API_KEY');
   },
+  get githubApiKey(): string {
+    return secret('GITHUB_API_KEY');
+  },
 
   /**
    * Model slots, per provider.

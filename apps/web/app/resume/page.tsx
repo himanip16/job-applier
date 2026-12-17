@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { API, api } from '../../lib/api';
+import Link from 'next/link';
 
 interface Insertion { keyword: string; evidence: string; sourceField: string; line: string }
 interface Unsupported { keyword: string; importance: string; note: string }
@@ -73,6 +74,16 @@ export default function ResumeLab() {
 
   return (
     <>
+      <div className="panel">
+        <h2>Answer Library</h2>
+        <p className="sub">
+          Your saved answers to common application questions. These are automatically reused when new applications ask similar questions.
+        </p>
+        <Link href="/answers">
+          <button className="primary">Manage Your Answers</button>
+        </Link>
+      </div>
+
       <div className="panel">
         <h2>Tailor your resume for a job</h2>
         <p className="sub">

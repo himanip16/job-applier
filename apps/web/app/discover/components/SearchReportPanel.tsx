@@ -119,8 +119,7 @@ export function SearchReportPanel({ report, onClose }: { report: SearchReport; o
                   <div className={styles.rowMain}>
                     <div className={styles.rowName}>
                       {b.company}
-                      <span className={styles.source}>{b.ats === 'linkedin-company' ? 'LinkedIn' : b.ats}</span>
-                      {b.via === 'search' && <span className={styles.source}>open search</span>}
+                      <span className={styles.source}>{b.ats === 'linkedin-company' ? b.ats : b.ats}</span>
                     </div>
                     {detail && <div className={styles.rowDetail}>{detail}</div>}
                   </div>

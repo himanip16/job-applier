@@ -7,7 +7,7 @@ import { registerAuthRoutes } from '../routes/auth.js';
 import { cleanupRoutes } from '../routes/cleanup.js';
 import { registerCompanyRoutes } from '../routes/companies.js';
 import { registerCompanySearchRoutes } from '../routes/companySearch.js';
-import { registerConnectionRoutes } from '../routes/connections.js';
+// import { registerConnectionRoutes } from '../routes/connections.js';
 import { registerDiscoveryRoutes } from '../routes/discovery.js';
 import { registerFactsRoutes } from '../routes/facts.js';
 import { registerInterviewPrepRoutes } from '../routes/interviewPrep.js';
@@ -18,6 +18,7 @@ import { registerPreferenceRoutes } from '../routes/preferences.js';
 import { registerProfileRoutes } from '../routes/profile.js';
 import { registerQuestionDraftRoutes } from '../routes/questionDrafts.js';
 import { registerQuestionQueueRoutes } from '../routes/questionQueue.js';
+import { registerResearchRoutes } from '../routes/research.js';
 import { registerResumeRoutes } from '../routes/resume.js';
 import { registerResumeUploadRoutes } from '../routes/resumeUpload.js';
 import { registerSettingsRoutes } from '../routes/settings.js';
@@ -37,7 +38,7 @@ export function registerRoutes(app: FastifyInstance) {
   registerSettingsRoutes(app);
   registerJobDetailRoutes(app, requireProfile);
   registerProfileRoutes(app, requireProfile);
-  registerConnectionRoutes(app, requireProfile);
+  // registerConnectionRoutes(app, requireProfile);
   registerFactsRoutes(app, requireProfile);
   registerApplicationRoutes(app, requireProfile);
   registerInterviewPrepRoutes(app, requireProfile);
@@ -49,6 +50,7 @@ export function registerRoutes(app: FastifyInstance) {
   registerOverviewRoutes(app);
   registerAdminRoutes(app);
   cleanupRoutes(app, requireProfile);
+  registerResearchRoutes(app, requireProfile);
 
   app.get('/api/health', async () => ({ ok: true }));
 }

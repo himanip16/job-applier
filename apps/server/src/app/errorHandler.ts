@@ -16,7 +16,19 @@ export function registerErrorHandler(app: FastifyInstance) {
       return reply.code(400).send({ error: error.message });
     }
 
-    req.log.error(error);
-    return reply.code(500).send({ error: 'Internal server error' });
+    // Log the full error with request context for debugging
+    req.log.error({ err: error, url: req.url, method: req.method }, 'Request failed');
+
+    // In development, return the actual error message for easier debugging
+    // In production, return a generic message to avoid exposing sensitive information
+    const isDevelopment = process.env.NODE_ENV !== 'production';
+    const errorMessage = isDevelopment
+      ? error.message || 'Internal server error'
+      : 'Internal server error';
+
+    // Include request ID in error response for log correlation
+    const requestId = req.id;
+
+    return reply.code(500).send({ error: errorMessage, requestId });
   });
 }

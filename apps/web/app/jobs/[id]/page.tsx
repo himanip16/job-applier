@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState, useRef, type ReactNode } from 'react';
 import { useParams, useRouter } from 'next/navigation';
+import Link from 'next/link';
 import { api } from '../../../lib/api';
 import Header from '../components/Header';
 import { Loading } from '../../../components/Loading';
@@ -193,11 +194,16 @@ function RejectDialog({
     setSelectedCategories((prev) => (prev[0] === category ? [] : [category]));
   }
 
-  async function submit() {
+  async function submit(skip = false) {
     setBusy(true);
     setError(null);
-    await onDone(selectedCategories[0] ?? undefined, reason.trim() || undefined);
-    setBusy(false);
+    try {
+      await onDone(skip ? undefined : selectedCategories[0], skip ? undefined : reason.trim() || undefined);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (
@@ -230,8 +236,8 @@ function RejectDialog({
         </label>
         {error && <div className="notice bad" style={{ marginBottom: '.7rem' }}>{error}</div>}
         <div className={s.actions} style={{ marginTop: 0 }}>
-          <button className={`${s.pill} primary`} disabled={busy} onClick={submit}>{busy ? 'Saving…' : 'Save reason'}</button>
-          <button className={s.pill} disabled={busy} onClick={() => submit()}>Skip</button>
+          <button className={`${s.pill} primary`} disabled={busy} onClick={() => submit()}>{busy ? 'Saving…' : 'Save reason'}</button>
+          <button className={s.pill} disabled={busy} onClick={() => submit(true)}>Skip</button>
         </div>
       </div>
     </div>
@@ -476,10 +482,10 @@ function ApplicationPanel({ d }: { d: Detail }) {
       </div>
 
       <div className={s.actions}>
-        <a href={`/applications/${a.id}`} className={`${s.pill} ${f.needsYou > 0 || a.status === 'REVIEW' ? 'primary' : ''}`}>
+        <Link href={`/applications/${a.id}`} className={`${s.pill} ${f.needsYou > 0 || a.status === 'REVIEW' ? 'primary' : ''}`}>
           {a.status === 'REVIEW' ? 'Review and submit' : 'Open the run'}
-        </a>
-        <a href="/resume" className={s.pill}>{a.resume.tailored ? 'Re-tailor resume' : 'Tailor resume'}</a>
+        </Link>
+        <Link href="/resume" className={s.pill}>{a.resume.tailored ? 'Re-tailor resume' : 'Tailor resume'}</Link>
       </div>
     </section>
   );
@@ -529,7 +535,7 @@ function InterviewPanel({ d }: { d: Detail }) {
     <section className={s.card}>
       <div className={s.cardHead}>
         <h2>Interviews</h2>
-        <a href="/tracker" className={s.pill}>{rounds.length ? 'Edit in tracker' : 'Add a round'}</a>
+        <Link href="/tracker" className={s.pill}>{rounds.length ? 'Edit in tracker' : 'Add a round'}</Link>
       </div>
 
       {!rounds.length ? (

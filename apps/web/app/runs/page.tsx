@@ -31,14 +31,15 @@ function needsYou(r: AppRow): boolean {
   return r._count.pending > 0 && !['SUBMITTED', 'CANCELLED'].includes(r.status);
 }
 
-/** Status tabs. "Needs you" overlaps the others on purpose: it is a to-do list, not a state. */
+/** Status tabs. */
 const BUCKETS = [
   { key: 'ALL', label: 'All', test: () => true },
-  { key: 'NEEDS_YOU', label: 'Needs you', test: needsYou },
-  { key: 'IN_PROGRESS', label: 'In progress', test: (r: AppRow) => ['QUEUED', 'PREPARING', 'FILLING', 'SUBMITTING'].includes(r.status) },
-  { key: 'SUBMITTED', label: 'Submitted', test: (r: AppRow) => r.status === 'SUBMITTED' },
-  { key: 'FAILED', label: 'Failed', test: (r: AppRow) => r.status === 'FAILED' },
-  { key: 'CANCELLED', label: 'Cancelled', test: (r: AppRow) => r.status === 'CANCELLED' },
+  { key: 'PREPARING', label: 'Preparing', test: (r: AppRow) => ['QUEUED', 'PREPARING', 'FILLING', 'SUBMITTING'].includes(r.status) },
+  { key: 'APPLIED', label: 'Applied', test: (r: AppRow) => r.status === 'SUBMITTED' },
+  { key: 'SCREENING', label: 'Screening', test: (r: AppRow) => r.status === 'REVIEW' || r.status === 'NEEDS_HUMAN' },
+  { key: 'INTERVIEWING', label: 'Interviewing', test: (r: AppRow) => false }, // TODO: Map to tracker interview status
+  { key: 'OFFER', label: 'Offer', test: (r: AppRow) => false }, // TODO: Map to tracker offer status
+  { key: 'CLOSED', label: 'Closed', test: (r: AppRow) => ['FAILED', 'CANCELLED'].includes(r.status) },
 ] as const;
 type Bucket = (typeof BUCKETS)[number]['key'];
 
@@ -110,25 +111,18 @@ export default function RunsPage() {
   const [review, setReview] = useState(true);
   const [busy, setBusy] = useState(false);
   const [working, setWorking] = useState<string | null>(null); // row id with an action running
-  const [menu, setMenu] = useState<{ id: string; top: number; right: number } | null>(null);
   const [confirming, setConfirming] = useState<{ id: string; name: string } | null>(null);
   const [bucket, setBucket] = useState<Bucket>('ALL');
   const [query, setQuery] = useState('');
   const [ats, setAts] = useState('');
   const [since, setSince] = useState('');
   const [page, setPage] = useState(1);
+  const [showAddModal, setShowAddModal] = useState(false);
+  const [menu, setMenu] = useState<{ id: string; top: number; right: number } | null>(null);
   const inFlight = useRef(false);
-  const picked = useRef(false);
 
   // Any filter change goes back to the first page; polling does not.
   useEffect(() => { setPage(1); }, [bucket, query, ats, since]);
-
-  // Default to "Needs you" tab on first load if there are items that need you
-  useEffect(() => {
-    if (picked.current || rows.length === 0) return;
-    picked.current = true;
-    if (rows.some(needsYou)) setBucket('NEEDS_YOU');
-  }, [rows]);
 
   const load = useCallback(async () => {
     if (inFlight.current) return; // a slow response must not stack up behind the next tick
@@ -228,6 +222,8 @@ export default function RunsPage() {
         body: JSON.stringify({ url, autoStart: true, requiresReview: review }),
       });
       setUrl('');
+      setShowAddModal(false);
+      setBusy(false);
       router.push(`/applications/${r.applicationId}`);
     } catch (err) {
       setError((err as Error).message);
@@ -241,8 +237,14 @@ export default function RunsPage() {
   return (
     <div className={s.page}>
       <header className={s.header}>
-        <h1 className={s.title}>Applications</h1>
-        <p className={s.subtitle}>Paste a job link and we fill the form. You approve before anything is sent.</p>
+        <div className={s.headerContent}>
+          <h1 className={s.title}>Applications {rows.length > 0 && <span className={s.countBadge}>{rows.length}</span>}</h1>
+          <p className={s.subtitle}>Paste a job link and we fill the form. You approve before anything is sent.</p>
+        </div>
+        <button className={s.addButton} onClick={() => setShowAddModal(true)}>
+          <Icon name="plus" size={16} />
+          Add application
+        </button>
       </header>
 
       {health && !health.llmConfigured && (
@@ -257,16 +259,6 @@ export default function RunsPage() {
         </p>
       )}
 
-      <form onSubmit={add} className={s.add}>
-        <label className={s.srOnly} htmlFor="job-url">Job URL</label>
-        <input id="job-url" type="url" required value={url} onChange={(e) => setUrl(e.target.value)}
-          placeholder="Paste a job link (Greenhouse, Lever, Ashby, Workable)" />
-        <label className={s.check}>
-          <input type="checkbox" checked={review} onChange={(e) => setReview(e.target.checked)} />
-          Review before submit
-        </label>
-        <button className={s.primary} disabled={busy}>{busy ? 'Starting…' : 'Start'}</button>
-      </form>
       {error && <p className={`${s.notice} ${s.bad}`} role="alert">{error}</p>}
       {loadError && <p className={`${s.notice} ${s.warn}`} role="status">Could not refresh: {loadError}. We will keep trying.</p>}
 
@@ -292,8 +284,8 @@ export default function RunsPage() {
 
       {rows.length === 0 ? (
         <div className={s.empty}>
-          <h2>Nothing yet</h2>
-          <p>Paste a job link above to start your first application.</p>
+          <h2>No applications yet</h2>
+          <p>Click "Add application" to start your first application.</p>
         </div>
       ) : (
         <>
@@ -308,18 +300,32 @@ export default function RunsPage() {
 
           <div className={s.filters}>
             <label className={s.search}>
+              <Icon name="search" size={17} />
               <span className={s.srOnly}>Search</span>
-              <input type="search" placeholder="Search role, company or URL" value={query} onChange={(e) => setQuery(e.target.value)} />
+              <input type="search" placeholder="Search role, company, city or skill" value={query} onChange={(e) => setQuery(e.target.value)} />
             </label>
-            <select aria-label="ATS" value={ats} onChange={(e) => setAts(e.target.value)}>
-              <option value="">All ATS</option>
-              {atsOptions.map((a) => <option key={a} value={a}>{a}</option>)}
-            </select>
-            <select aria-label="Started" value={since} onChange={(e) => setSince(e.target.value)}>
-              {SINCE.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-            </select>
-            <span className={s.count}>{shown.length} of {rows.length}</span>
-            {filtering && <button className={s.textBtn} onClick={clearFilters}>Clear</button>}
+            <div className={s.filterPills}>
+              <label className={s.pill}>
+                <span>Match</span>
+                <Icon name="chevron" size={13} />
+              </label>
+              <label className={s.pill}>
+                <span>Applied</span>
+                <Icon name="chevron" size={13} />
+              </label>
+              <label className={s.pill}>
+                <span>Country</span>
+                <Icon name="chevron" size={13} />
+              </label>
+              <label className={s.pill}>
+                <span>Work mode</span>
+                <Icon name="chevron" size={13} />
+              </label>
+              <button className={s.pill}>
+                <Icon name="sliders" size={13} />
+                Filters
+              </button>
+            </div>
           </div>
 
           {shown.length === 0 ? (
@@ -332,7 +338,7 @@ export default function RunsPage() {
             <div className={s.tableWrap}>
               <table className={s.table}>
                 <thead>
-                  <tr><th>Role</th><th>Status</th><th>Started</th><th><span className={s.srOnly}>Actions</span></th></tr>
+                  <tr><th>Role</th><th>Company</th><th>Stage</th><th>Next steps</th></tr>
                 </thead>
                 <tbody>
                   {pageRows.map((r) => {
@@ -341,46 +347,20 @@ export default function RunsPage() {
                     return (
                       <tr key={r.id} className={needsYou(r) ? s.attn : undefined}>
                         <td className={s.roleCell}>
-                          <div className={s.role}>
-                            <button type="button" className={`${s.star} ${r.prioritized ? s.starOn : ''}`}
-                              disabled={working === r.id} aria-pressed={r.prioritized}
-                              aria-label={`${r.prioritized ? 'Remove priority from' : 'Prioritize'} ${title}`}
-                              title={r.prioritized ? 'Priority job. Runs first.' : 'Prioritize this job'}
-                              onClick={() => prioritize(r)}>
-                              <Icon name="star" size={18} />
-                            </button>
-                            <div className={s.roleText}>
-                              <Link href={`/applications/${r.id}`} className={s.roleLink}>{title}</Link>
-                              <span className={s.roleMeta}>
-                                {r.job.title !== 'pending' && r.job.company}
-                                {r.job.ats && r.job.ats !== 'unknown' && <span className={s.tag}>{r.job.ats}</span>}
-                              </span>
-                              {r.blockedReason && <span className={s.reason} title={r.blockedReason}>{shortReason(r.blockedReason)}</span>}
-                            </div>
-                          </div>
+                          <Link href={`/applications/${r.id}`} className={s.roleLink}>{title}</Link>
                         </td>
-                        <td>
-                          {step
-                            ? <span className={s.needs}>
-                                {r._count.pending > 0
-                                  ? `${r._count.pending} question${r._count.pending === 1 ? '' : 's'}`
-                                  : r.status === 'REVIEW' ? 'Ready for review' : 'Needs you'}
-                              </span>
-                            : <span className={`pill ${r.status}`}>{r.status.replace(/_/g, ' ')}</span>}
+                        <td className={s.companyCell}>
+                          <span className={s.companyName}>{r.job.company}</span>
                         </td>
-                        <td className={s.muted} title={new Date(r.createdAt).toLocaleString()}>{ago(r.createdAt)}</td>
-                        <td className={s.actions}>
-                          {step && <Link href={step.href} className={s.stepBtn}>{step.label}</Link>}
-                          <button className={s.more} aria-label={`Actions for ${title}`} aria-haspopup="menu"
-                            aria-expanded={menu?.id === r.id}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              if (menu?.id === r.id) return setMenu(null);
-                              const b = e.currentTarget.getBoundingClientRect();
-                              setMenu({ id: r.id, top: b.bottom + 4, right: window.innerWidth - b.right });
-                            }}>
-                            <Icon name="more" size={18} />
-                          </button>
+                        <td className={s.stageCell}>
+                          <span className={`${s.stageBadge} ${s[`stage${r.status}`]}`}>{r.status.replace(/_/g, ' ')}</span>
+                        </td>
+                        <td className={s.nextStepsCell}>
+                          {step ? (
+                            <Link href={step.href} className={s.nextStepLink}>{step.label}</Link>
+                          ) : (
+                            <span className={s.muted}>—</span>
+                          )}
                         </td>
                       </tr>
                     );
@@ -423,6 +403,31 @@ export default function RunsPage() {
               <button className={s.primary} onClick={confirmMarkSubmitted}>Mark as submitted</button>
               <button onClick={() => setConfirming(null)}>Cancel</button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Add application modal */}
+      {showAddModal && (
+        <div className={s.modalBackdrop} onClick={() => setShowAddModal(false)}>
+          <div className={s.modal} role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
+            <h2>Add application</h2>
+            <p className={s.modalSub}>Paste a job link to start a new application.</p>
+            <form onSubmit={add} className={s.addForm}>
+              <label className={s.field} htmlFor="job-url">
+                Job URL
+                <input id="job-url" type="url" required value={url} onChange={(e) => setUrl(e.target.value)}
+                  placeholder="Paste a job link (Greenhouse, Lever, Ashby, Workable)" />
+              </label>
+              <label className={s.check}>
+                <input type="checkbox" checked={review} onChange={(e) => setReview(e.target.checked)} />
+                Review before submit
+              </label>
+              <div className={s.modalActions}>
+                <button type="button" onClick={() => setShowAddModal(false)}>Cancel</button>
+                <button type="submit" className={s.primary} disabled={busy}>{busy ? 'Starting…' : 'Add application'}</button>
+              </div>
+            </form>
           </div>
         </div>
       )}

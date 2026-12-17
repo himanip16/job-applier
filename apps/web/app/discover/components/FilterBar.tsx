@@ -81,15 +81,15 @@ export function FilterBar({
   }, [open]);
 
   return (
-    <section className={styles.filterCard} aria-label="Search and filter jobs">
+    <section className={styles.panel} aria-label="Search and filter jobs">
       <div className={styles.searchRow}>
         <label className={styles.search}>
           <Icon name="search" size={17} />
-          <span className="sr-only">Search jobs</span>
+          <span className={styles.srOnly}>Search jobs</span>
           <input
             type="search"
             value={typed}
-            placeholder="Search role, company, city or skill — e.g. backend, Stripe, Kafka"
+            placeholder="Search role, company, city or skill"
             onChange={(e) => onTyped(e.target.value)}
           />
           {typed && (

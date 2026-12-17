@@ -8,6 +8,7 @@ import { reconcileLeads } from '../engine/leadSync.js';
 import { startApplicationWorker } from '../automation/workerRuntime.js';
 import { initNotificationService } from '../engine/notificationService.js';
 import { interruptStaleFindRuns } from '../discovery/findRun.js';
+import { clearStaleSearchLocks } from '../discovery/findJobs.js';
 
 /**
  * Load persistent state before accepting requests. In particular, saved keys
@@ -28,6 +29,9 @@ export async function prepareRuntime() {
 
   // A find run still marked 'running' belonged to the process that just died.
   await interruptStaleFindRuns().catch((error) => logger.error({ error }, 'Marking stale find runs failed'));
+
+  // Clear any stale in-memory search locks (though they should be cleared on process restart anyway)
+  clearStaleSearchLocks();
 }
 
 /** Start background work only after the process is listening. */

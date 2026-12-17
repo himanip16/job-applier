@@ -11,16 +11,17 @@ import { CleanupDialog } from './components/CleanupDialog';
 import { ConfirmAutoApplyDialog } from './components/ConfirmAutoApplyDialog';
 import { CountryDialog, WORLDWIDE, type CountryAction } from './components/CountryDialog';
 import { FilterBar } from './components/FilterBar';
-import { LeadCard, leadSkillTags } from './components/LeadCard';
+import { leadSkillTags } from './components/LeadCard';
+import { LeadRow } from './components/LeadRow';
 import { Notice, type NoticeData } from './components/Notice';
 import { Pager } from './components/Pager';
 import { RejectDialog } from './components/RejectDialog';
 import { SearchReportPanel } from './components/SearchReportPanel';
 import { SelectionBar } from './components/SelectionBar';
 import { Welcome } from './components/Welcome';
-import { useAutoApply, AUTO_APPLY_MIN_MATCH, BULK_APPLY_CAP } from './hooks/useAutoApply';
 import { useLeadList } from './hooks/useLeadList';
 import { useSearchProgress } from './hooks/useSearchProgress';
+import { useAutoApply } from './hooks/useAutoApply';
 import type { FindRun, Lead, RescoreResult, SearchReport } from './types';
 import { missingSteps, useSetupStatus } from '../../lib/setup';
 import { DEFAULT_VIEW, FILTER_KEYS, isDefault, pageFromQuery, queryString, viewFromQuery, type View } from './view';
@@ -32,13 +33,11 @@ const VIEW_KEY = 'discover.view';
 /** The title the list-fetch failure notice carries, so a later success can clear just it. */
 const LIST_ERROR_TITLE = "Couldn't load jobs";
 
-const TABS: { status: string; label: string; icon: IconName }[] = [
+const TABS: { status: string; label: string; icon: IconName; className?: string }[] = [
   { status: 'NEW', label: 'For you', icon: 'sparkles' },
-  { status: 'SHORTLISTED', label: 'Saved', icon: 'bookmark' },
-  { status: 'PROCESSING', label: 'In progress', icon: 'clock' },
+  { status: 'PROCESSING', label: 'In progress', icon: 'clock', className: 'inProgress' },
   { status: 'APPLIED', label: 'Applied', icon: 'send' },
-  { status: 'REJECTED', label: 'Dismissed', icon: 'archive' },
-  { status: 'ALL', label: 'All jobs', icon: 'list' },
+  { status: 'REJECTED', label: 'Dismissed', icon: 'x', className: 'dismissed' },
 ];
 
 export default function DiscoverPage() {
@@ -70,7 +69,7 @@ export default function DiscoverPage() {
   };
   const findBlock = blockReason(['search']);
   const modelBlock = blockReason(['model']);
-  const applyBlock = blockReason(['model', 'resume']);
+  const applyBlock = blockReason(['apply']);
 
   // Which page of which slice of the queue is on screen. Kept in the address
   // bar too, so a reload or a shared link shows the same list.
@@ -144,12 +143,24 @@ export default function DiscoverPage() {
     if (needsProfile(e)) {
       setNoProfile(true);
     } else {
-      setNotice({ type: 'bad', title: LIST_ERROR_TITLE, text: (e as Error).message });
+      const err = e as Error & { requestId?: string };
+      const raw = err.requestId
+        ? `Request ID: ${err.requestId}\n${err.message}`
+        : err.message;
+      setNotice({ type: 'bad', title: LIST_ERROR_TITLE, text: err.message, raw });
     }
   }, []);
 
   const handleFetchOk = useCallback(() => {
-    setNotice((n) => (n?.type === 'bad' && n.title === LIST_ERROR_TITLE ? null : n));
+    setNotice((n) => {
+      if (!n || n.type !== 'bad') return n;
+      // Clear errors that are clearly related to list loading/refreshing
+      const isListError = n.title === LIST_ERROR_TITLE ||
+        n.title?.includes('refresh') ||
+        n.title?.includes('could not refresh') ||
+        n.title?.includes('Dismissed');
+      return isListError ? null : n;
+    });
   }, []);
 
   const {
@@ -172,6 +183,8 @@ export default function DiscoverPage() {
 
   // Refs to track search start time for the progress poll
   const searchSince = useRef(0);
+  // AbortController for cancelling any in-progress watchFindRun
+  const findAbortController = useRef<AbortController | null>(null);
 
   // While a find or company search runs, poll its progress and pull in new
   // jobs as they land.
@@ -180,6 +193,18 @@ export default function DiscoverPage() {
     searchSince,
     refresh,
   );
+
+  // Auto-apply to selected jobs
+  const autoApply = useAutoApply({
+    prefs,
+    applyBlock,
+    view,
+    setNotice,
+    setLeadErrors,
+    setPicked,
+    reload: load,
+    setBusyAction,
+  });
 
   // Ref for the More menu to close it on item click
   const menuRef = useRef<HTMLDetailsElement>(null);
@@ -222,7 +247,7 @@ export default function DiscoverPage() {
   // Picks can't outlive a status change either: change() clears them, and
   // this covers the initial view restored from the address bar or storage.
   useEffect(() => {
-    if (view.status !== 'NEW' && view.status !== 'SHORTLISTED') {
+    if (view.status !== 'NEW') {
       setPicked([]);
     }
   }, [view.status]);
@@ -262,6 +287,9 @@ export default function DiscoverPage() {
     if (hasSaved) setCountry(saved);
   }, []);
 
+  // Derive the country code from the profile country text for comparisons
+  const profileCountryCode = useMemo(() => countryFromText(profileCountry)?.code, [profileCountry]);
+
   async function run(
     action: CountryAction,
     snapshot?: { country: string; companyName: string; fullRefresh: boolean },
@@ -285,6 +313,10 @@ export default function DiscoverPage() {
     setBusyAction(action);
     setNotice(null);
     if (action === 'find' || action === 'company') setReport(null);
+    // Cancel any previous watchFindRun before starting a new one
+    findAbortController.current?.abort();
+    findAbortController.current = new AbortController();
+    const abortController = findAbortController.current;
     try {
       if (action === 'company') {
         const r = await api<{ report: SearchReport; company: { company: string; source: string; via: string } }>(
@@ -311,7 +343,7 @@ export default function DiscoverPage() {
           method: 'POST',
           body: JSON.stringify({ country: target, mode: refreshAll ? 'full' : 'incremental', resume }),
         });
-        setReport(await watchFindRun(run.id));
+        setReport(await watchFindRun(run.id, abortController.signal));
       } else if (action === 'crawl') {
         const { report: r } = await api<{ report: Record<string, number> & { errors: { company: string }[] } }>(
           '/api/discovery/crawl',
@@ -362,11 +394,17 @@ export default function DiscoverPage() {
         // action failing - say so instead of reporting the whole thing as lost.
         await load().catch((e) => {
           console.error('[discover] could not refresh the list after the action', e);
-          setNotice({ type: 'bad', title: 'Finished, but the list could not refresh', text: (e as Error).message });
+          const err = e as Error & { requestId?: string };
+          const raw = err.requestId
+            ? `Request ID: ${err.requestId}\n${err.message}`
+            : err.message;
+          setNotice({ type: 'bad', title: 'Finished, but the list could not refresh', text: err.message, raw });
         });
       }
     } catch (e) {
       const err = e as Error;
+      // If aborted, return quietly without showing an error
+      if (abortController.signal.aborted || err.message === 'Cancelled') return;
       console.error(`[discover] "${action}" failed`, err);
       setNotice({
         type: 'bad',
@@ -380,12 +418,12 @@ export default function DiscoverPage() {
                 : "Couldn't clean up old jobs.",
         text: 'Showing results from your last update.',
         raw: err instanceof ApiError
-          ? `[${err.kind}${err.status ? ` · ${err.status}` : ''}] ${err.message}`
+          ? `[${err.kind}${err.status ? ` · ${err.status}` : ''}] ${err.message}${err.requestId ? `\nRequest ID: ${err.requestId}` : ''}`
           : err.message,
         onRetry: retryLastRun,
       });
     } finally {
-      setBusyAction(null);
+      if (!abortController.signal.aborted) setBusyAction(null);
     }
   }
 
@@ -393,9 +431,11 @@ export default function DiscoverPage() {
    * Poll a persisted find run until it finishes. The run lives on the server,
    * so this keeps working across reloads; a restart shows up as 'interrupted'.
    */
-  async function watchFindRun(runId: string): Promise<SearchReport> {
+  async function watchFindRun(runId: string, signal?: AbortSignal): Promise<SearchReport> {
     for (;;) {
+      if (signal?.aborted) throw new Error('Cancelled');
       await new Promise((resolve) => setTimeout(resolve, 2500));
+      if (signal?.aborted) throw new Error('Cancelled');
       const { run } = await api<{ run: FindRun | null }>('/api/discovery/find/status');
       if (!run || run.id !== runId) throw new Error('The search was superseded by a newer run.');
       if (run.status === 'done' && run.report) return run.report;
@@ -409,32 +449,46 @@ export default function DiscoverPage() {
   /** Reattach to a find run still going after a reload or navigation. */
   useEffect(() => {
     if (!ready) return;
-    let stopped = false;
+    findAbortController.current = new AbortController();
+    const abortController = findAbortController.current;
     void api<{ run: FindRun | null }>('/api/discovery/find/status')
       .then(async ({ run }) => {
-        if (stopped || run?.status !== 'running') return;
+        if (abortController.signal.aborted || run?.status !== 'running') return;
         setBusyAction('find');
         setReport(null);
         try {
-          setReport(await watchFindRun(run.id));
+          setReport(await watchFindRun(run.id, abortController.signal));
           await load().catch(() => {});
         } catch (e) {
-          setNotice({
-            type: 'bad',
-            title: "Couldn't refresh new jobs.",
-            text: 'Showing results from your last update.',
-            raw: (e as Error).message,
-          });
+          if (!abortController.signal.aborted) {
+            const err = e as Error & { requestId?: string };
+            const raw = err.requestId
+              ? `Request ID: ${err.requestId}\n${err.message}`
+              : err.message;
+            setNotice({
+              type: 'bad',
+              title: "Couldn't refresh new jobs.",
+              text: 'Showing results from your last update.',
+              raw,
+            });
+          }
         } finally {
-          setBusyAction(null);
+          if (!abortController.signal.aborted) setBusyAction(null);
         }
       })
       .catch(() => {});
     return () => {
-      stopped = true;
+      abortController.abort();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready]);
+
+  /** Abort any in-progress watchFindRun on unmount. */
+  useEffect(() => {
+    return () => {
+      findAbortController.current?.abort();
+    };
+  }, []);
 
   /** Re-run the last action with the exact settings it was started with. */
   function retryLastRun() {
@@ -442,12 +496,20 @@ export default function DiscoverPage() {
     if (last) void run(last.action, last);
   }
 
+  function toggleAllPicks() {
+    if (allPicked) {
+      setPicked((p) => p.filter((id) => !pageIds.includes(id)));
+    } else {
+      setPicked((p) => [...new Set([...p, ...pageIds])]);
+    }
+  }
+
+  function clearPicks() {
+    setPicked([]);
+  }
+
   // ---- per-job actions ---------------------------------------------------------
   async function decide(lead: Lead, action: 'apply' | 'shortlist' | 'applied') {
-    if (action === 'apply' && applyBlock) {
-      setNotice({ type: 'bad', text: applyBlock });
-      return;
-    }
     setBusyLeadId(lead.id);
     setLeadErrors(({ [lead.id]: _, ...rest }) => rest);
     // Open the tab now, inside the click, so the popup blocker allows it;
@@ -508,7 +570,11 @@ export default function DiscoverPage() {
       });
       await load();
     } catch (e) {
-      setNotice({ type: 'bad', text: (e as Error).message });
+      const err = e as Error & { requestId?: string };
+      const raw = err.requestId
+        ? `Request ID: ${err.requestId}\n${err.message}`
+        : err.message;
+      setNotice({ type: 'bad', text: err.message, raw });
     } finally {
       setBusyAction(null);
     }
@@ -531,24 +597,15 @@ export default function DiscoverPage() {
       setNotice({ type: 'good', text: r.message });
       await load();
     } catch (e) {
-      setNotice({ type: 'bad', text: (e as Error).message });
+      const err = e as Error & { requestId?: string };
+      const raw = err.requestId
+        ? `Request ID: ${err.requestId}\n${err.message}`
+        : err.message;
+      setNotice({ type: 'bad', text: err.message, raw });
     } finally {
       setBusyAction(null);
     }
   }
-
-  // Collect, confirm and queue unattended applications. Capped at
-  // BULK_APPLY_CAP per batch so one click cannot queue hundreds of submits.
-  const autoApply = useAutoApply({
-    prefs,
-    applyBlock,
-    view,
-    setNotice,
-    setLeadErrors,
-    setPicked,
-    reload: load,
-    setBusyAction,
-  });
 
   const pageIds = leads.map((l) => l.id);
   const allPicked = pageIds.length > 0 && pageIds.every((id) => pickedSet.has(id));
@@ -556,7 +613,7 @@ export default function DiscoverPage() {
   // how many are on this page versus kept for later.
   const pickedHere = pageIds.filter((id) => pickedSet.has(id)).length;
   const filtered = FILTER_KEYS.some((k) => !isDefault(view, k));
-  const canPick = view.status === 'NEW' || view.status === 'SHORTLISTED';
+  const canPick = view.status === 'NEW';
   // A skill chip that shows on most of the cards on screen ("full stack" on a
   // page of full-stack jobs) differentiates nothing, so the cards hide it.
   const commonTags = useMemo(() => {
@@ -568,49 +625,47 @@ export default function DiscoverPage() {
     const cutoff = Math.max(2, Math.ceil(shown.length * 0.6));
     return new Set([...counts].filter(([, n]) => n >= cutoff).map(([t]) => t));
   }, [leads]);
-  const profileCode = countryFromText(profileCountry)?.code;
 
   if (noProfile) return <Welcome />;
 
   return (
-    <div className="discover-page">
+    <div className="discover-page page">
       <div className="discover-heading">
-        <div className="spread">
-          <div className={styles.minWidthZero}>
-            <h1>Find work</h1>
-          </div>
-          <div className={styles.actions}>
-            <button
-              type="button"
-              className="primary"
-              disabled={busyAction !== null || !!findBlock}
-              onClick={() => setAsking(findScope)}
-              title={
-                findBlock ??
-                'Search every top-paying company in a country, or just one company you name.'
-              }
+        <div className={styles.header}>
+          <h1>Find work</h1>
+          <button
+            type="button"
+            className={styles.cta}
+            disabled={busyAction !== null || !!findBlock}
+            onClick={() => setAsking(findScope)}
+            title={
+              findBlock ??
+              'Search every top-paying company in a country, or just one company you name.'
+            }
+          >
+            {busyAction === 'company'
+              ? `Searching ${companyName.trim()}…`
+              : busyAction === 'find'
+                ? progress?.phase === 'reading'
+                  ? `Searching… ${progress.companiesDone}/${progress.companiesTotal}`
+                  : progress?.phase === 'scoring'
+                    ? 'Ranking…'
+                    : 'Searching…'
+                : 'Find new jobs'}
+          </button>
+        </div>
+
+        <div className={styles.actions}>
+          <details ref={menuRef} className={styles.menu}>
+            <summary>More <Icon name="chevron" size={14} /></summary>
+            <div
+              className={styles.menuBody}
+              onClick={(e) => {
+                if ((e.target as HTMLElement).closest('button, a')) {
+                  menuRef.current?.removeAttribute('open');
+                }
+              }}
             >
-              <Icon name="sparkles" className={busyAction === 'find' || busyAction === 'company' ? 'spin' : undefined} />
-              {busyAction === 'company'
-                ? `Searching ${companyName.trim()}…`
-                : busyAction === 'find'
-                  ? progress?.phase === 'reading'
-                    ? `Searching… ${progress.companiesDone}/${progress.companiesTotal}`
-                    : progress?.phase === 'scoring'
-                      ? 'Ranking…'
-                      : 'Searching…'
-                  : 'Find new jobs'}
-            </button>
-            <details ref={menuRef} className={styles.menu}>
-              <summary>More <Icon name="chevron" size={14} /></summary>
-              <div
-                className={styles.menuBody}
-                onClick={(e) => {
-                  if ((e.target as HTMLElement).closest('button, a')) {
-                    menuRef.current?.removeAttribute('open');
-                  }
-                }}
-              >
                 <div className={styles.menuGroup}>Find</div>
                 <button type="button" disabled={busyAction !== null || !!findBlock} onClick={() => setAsking('crawl')} title={findBlock ?? 'Re-read every company on your watch list for new jobs'}>
                   <Icon name="refresh" className={busyAction === 'crawl' ? 'spin' : undefined} />
@@ -632,7 +687,7 @@ export default function DiscoverPage() {
                     <Icon name="chevron" size={12} className={styles.menuSubCaret} />
                   </summary>
                   <div className={styles.menuSubBody}>
-                    <button type="button" disabled={busyAction !== null} onClick={() => setAsking('recheck')} title="Re-check every job in For you and Saved: remove the ones no longer available, too old, too senior or junior, or in the wrong country, and keep only the best few per company. Never adds jobs.">
+                    <button type="button" disabled={busyAction !== null} onClick={() => setAsking('recheck')} title="Re-check every job in For you: remove the ones no longer available, too old, too senior or junior, or in the wrong country, and keep only the best few per company. Never adds jobs.">
                       <Icon name="checkCircle" className={busyAction === 'recheck' ? 'spin' : undefined} />
                       <span>{busyAction === 'recheck' ? 'Cleaning up…' : 'Remove closed or off-target jobs'}<span className={styles.menuHint}>Drop jobs that closed, aged out, or are not for you</span></span>
                     </button>
@@ -642,71 +697,55 @@ export default function DiscoverPage() {
                     </button>
                   </div>
                 </details>
-                <div className={styles.menuDivider} />
-                <button
-                  type="button"
-                  className={styles.menuDanger}
-                  disabled={busyAction !== null || autoApply.applying !== null || !!applyBlock}
-                  onClick={() => void autoApply.askGoodMatches()}
-                  title={applyBlock ?? `Apply to every job at ${AUTO_APPLY_MIN_MATCH}%+ match and submit each without asking. You confirm the count first.`}
-                >
-                  <Icon name="send" className={busyAction === 'collect' ? 'spin' : undefined} />
-                  <span>{autoApply.applying ?? (busyAction === 'collect' ? 'Finding matches…' : `Apply to all ${AUTO_APPLY_MIN_MATCH}%+ matches (up to ${BULK_APPLY_CAP})`)}<span className={styles.menuHint}>Auto-apply to filtered jobs with strong match scores</span></span>
-                </button>
               </div>
             </details>
-          </div>
         </div>
 
-        {busyAction === 'company' && (
-          <div className={`notice ${styles.marginTop09}`} role="status" aria-live="polite">
-            {!progress
-              ? `Finding where ${companyName.trim()} posts its jobs…`
-              : progress.phase === 'reading'
-                ? `Reading ${companyName.trim()}'s openings…`
-                : `${progress.newLeads} new job${progress.newLeads === 1 ? '' : 's'} added · ranking the best matches`}
-          </div>
-        )}
-        {notice && <Notice notice={notice} className={styles.marginTop09} onDismiss={() => setNotice(null)} />}
-        {report && <SearchReportPanel report={report} onClose={() => setReport(null)} />}
+        <div className={styles.statusMessages}>
+          {busyAction === 'company' && (
+            <div className={`notice ${styles.marginTop09}`} role="status" aria-live="polite">
+              {!progress
+                ? `Finding where ${companyName.trim()} posts its jobs…`
+                : progress.phase === 'reading'
+                  ? `Reading ${companyName.trim()}'s openings…`
+                  : `${progress.newLeads} new job${progress.newLeads === 1 ? '' : 's'} added · ranking the best matches`}
+            </div>
+          )}
+          {notice && <Notice notice={notice} className={styles.marginTop09} onDismiss={() => setNotice(null)} />}
+          {report && <SearchReportPanel report={report} onClose={() => setReport(null)} />}
+        </div>
       </div>
 
       <AttentionBanner setup={setupStatus} />
 
-      <div className={styles.tabsRow}>
-        <div className="tabs" role="group" aria-label="Job status">
-          {TABS.filter((t) => t.status === 'NEW' || t.status === view.status || (counts[t.status] ?? 0) > 0)
-            .map((t) => (
-            <button
-              type="button"
-              key={t.status}
-              className={view.status === t.status ? 'active' : ''}
-              aria-pressed={view.status === t.status}
-              onClick={() => change({ status: t.status })}
-            >
-              <Icon name={t.icon} size={15} />
-              {t.label}
-              {counts[t.status] !== undefined && <span className="muted nums"> {counts[t.status]}</span>}
-            </button>
-          ))}
-        </div>
+      <div className={styles.tabs}>
+        {TABS.filter((t) => t.status === 'NEW' || t.status === view.status || (counts[t.status] ?? 0) > 0)
+          .map((t) => (
+          <button
+            type="button"
+            key={t.status}
+            className={`${t.className ? styles[t.className] : ''}`}
+            aria-pressed={view.status === t.status}
+            onClick={() => change({ status: t.status })}
+          >
+            {t.label}
+            {counts[t.status] !== undefined && <span className={styles.tabN}> {counts[t.status]}</span>}
+          </button>
+        ))}
       </div>
 
+      <div>
+        <FilterBar view={view} typed={typed} facets={facets} total={pageInfo.total} tabTotal={counts[view.status] ?? pageInfo.total} onTyped={setTyped} onChange={change} />
 
-      <FilterBar view={view} typed={typed} facets={facets} total={pageInfo.total} tabTotal={counts[view.status] ?? pageInfo.total} onTyped={setTyped} onChange={change} />
-
-      <div className="panel discover-results">
         <SelectionBar
           picked={picked}
           pickedHere={pickedHere}
           max={pageInfo.maxRescoreBatch}
           allPicked={allPicked}
-          pageCount={pageIds.length}
+          pageCount={leads.length}
           busy={busyAction === 'rescore'}
-          onToggleAll={() => {
-            setPicked((p) => (allPicked ? p.filter((id) => !pageIds.includes(id)) : [...new Set([...p, ...pageIds])]));
-          }}
-          onClear={() => setPicked([])}
+          onToggleAll={toggleAllPicks}
+          onClear={clearPicks}
           onRescore={rescorePicked}
           rescoreDisabledReason={modelBlock}
           applying={autoApply.applying}
@@ -716,7 +755,7 @@ export default function DiscoverPage() {
           applyPreferences={<ApplyPreferences prefs={prefs} onChange={setPrefs} />}
         />
 
-        {loading ? (
+      {loading ? (
           <div className="discover-empty" role="status"><span className="spinner" /> Loading opportunities…</div>
         ) : leads.length === 0 ? (
           <div className="discover-empty" role="status">
@@ -727,43 +766,61 @@ export default function DiscoverPage() {
                 ? 'Your job list is unavailable. Try again in a moment.'
                 : filtered
                   ? 'Remove a filter above to see more.'
-                  : view.status === 'SHORTLISTED'
-                    ? 'Save a job to keep it here for later.'
-                    : view.status === 'PROCESSING'
-                      ? 'Jobs you hit Apply on wait here until they are submitted.'
+                  : view.status === 'PROCESSING'
+                    ? 'Jobs you hit Apply on wait here until they are submitted.'
                     : 'No jobs here yet. Use Find new jobs to get started.'}
             </p>
             {loadFailed ? (
               <button type="button" onClick={() => {
                 setNotice(null);
-                void load().catch((e) => setNotice({ type: 'bad', text: (e as Error).message }));
+                void load().catch((e) => {
+                  const err = e as Error & { requestId?: string };
+                  const raw = err.requestId
+                    ? `Request ID: ${err.requestId}\n${err.message}`
+                    : err.message;
+                  setNotice({ type: 'bad', text: err.message, raw });
+                });
               }}>Try again</button>
             ) : (
               filtered && <button type="button" onClick={() => change(Object.fromEntries(FILTER_KEYS.map((k) => [k, DEFAULT_VIEW[k]])))}>Clear all filters</button>
             )}
           </div>
         ) : (
-          <div className="discover-job-list">
-            {leads.map((lead, i) => (
-              <LeadCard
-                key={lead.id}
-                index={i}
-                lead={lead}
-                busy={busyLeadId === lead.id || busyAction === 'rescore'}
-                error={leadErrors[lead.id]}
-                picked={pickedSet.has(lead.id)}
-                onPick={() => {
-                  setPicked((p) => (p.includes(lead.id) ? p.filter((x) => x !== lead.id) : [...p, lead.id]));
-                }}
-                onApply={() => decide(lead, 'apply')}
-                onShortlist={() => decide(lead, 'shortlist')}
-                onApplied={() => decide(lead, 'applied')}
-                onReject={() => setRejecting(lead)}
-                canPick={canPick}
-                applyDisabledReason={applyBlock}
-                commonTags={commonTags}
-              />
-            ))}
+          <div className={styles.panel}>
+            <div className={styles.tableWrap}>
+              <table className={styles.table}>
+                <thead>
+                  <tr>
+                    <th scope="col">Match</th>
+                    <th scope="col">Role</th>
+                    <th scope="col">Company</th>
+                    <th scope="col">Location</th>
+                    <th scope="col">Exp. · Posted</th>
+                    <th scope="col"><span className={styles.srOnly}>Actions</span></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {leads.map((lead) => (
+                    <LeadRow
+                      key={lead.id}
+                      lead={lead}
+                      busy={busyLeadId === lead.id || busyAction !== null}
+                      error={leadErrors[lead.id]}
+                      picked={pickedSet.has(lead.id)}
+                      onPick={() => {
+                        setPicked((p) => (p.includes(lead.id) ? p.filter((x) => x !== lead.id) : [...p, lead.id]));
+                      }}
+                      onApply={() => decide(lead, 'apply')}
+                      onShortlist={() => decide(lead, 'shortlist')}
+                      onApplied={() => decide(lead, 'applied')}
+                      onReject={() => setRejecting(lead)}
+                      canPick={canPick}
+                      commonTags={commonTags}
+                    />
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
         )}
 
@@ -783,9 +840,13 @@ export default function DiscoverPage() {
           onDone={async (message) => {
             setCleaning(false);
             setNotice({ type: 'good', text: message });
-            await load().catch((e) =>
-              setNotice({ type: 'bad', title: 'Cleanup finished, but the list could not refresh', text: (e as Error).message }),
-            );
+            await load().catch((e) => {
+              const err = e as Error & { requestId?: string };
+              const raw = err.requestId
+                ? `Request ID: ${err.requestId}\n${err.message}`
+                : err.message;
+              setNotice({ type: 'bad', title: 'Cleanup finished, but the list could not refresh', text: err.message, raw });
+            });
           }}
         />
       )}
@@ -803,14 +864,6 @@ export default function DiscoverPage() {
           onConfirm={() => run(asking)}
         />
       )}
-      {autoApply.confirmAuto && (
-        <ConfirmAutoApplyDialog
-          confirm={autoApply.confirmAuto}
-          profileCode={profileCode}
-          onConfirm={autoApply.confirm}
-          onCancel={autoApply.cancel}
-        />
-      )}
 
       {rejecting && (
         <RejectDialog
@@ -826,10 +879,22 @@ export default function DiscoverPage() {
             updateRows((rows) => view.status === 'ALL' || view.status === 'REJECTED'
               ? rows.map((row) => (row.id === rejectedId ? { ...row, status: 'REJECTED' } : row))
               : rows.filter((row) => row.id !== rejectedId));
-            void refresh().catch((e) =>
-              setNotice({ type: 'bad', title: 'Dismissed the job, but could not refresh the list', text: (e as Error).message }),
-            );
+            void refresh().catch((e) => {
+              const err = e as Error & { requestId?: string };
+              const raw = err.requestId
+                ? `Request ID: ${err.requestId}\n${err.message}`
+                : err.message;
+              setNotice({ type: 'bad', title: 'Dismissed the job, but could not refresh the list', text: err.message, raw });
+            });
           }}
+        />
+      )}
+      {autoApply.confirmAuto && (
+        <ConfirmAutoApplyDialog
+          confirm={autoApply.confirmAuto}
+          profileCode={profileCountryCode ?? undefined}
+          onConfirm={autoApply.confirm}
+          onCancel={autoApply.cancel}
         />
       )}
     </div>
