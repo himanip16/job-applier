@@ -47,7 +47,16 @@ interface AppDetail {
   artifacts: { id: string; kind: string; label: string; path: string; createdAt: string }[];
 }
 
-interface Evt { type: string; message: string; at: string }
+interface Evt { id?: string; type: string; message: string; at: string }
+
+/** Health of the SSE connection, which says nothing about the worker. */
+type Connection = 'connecting' | 'live' | 'reconnecting' | 'offline';
+
+/** Health of the worker process, read from its database lease. */
+interface WorkerStatus { active: boolean; expiresAt: string | null; heartbeatAt: string | null }
+
+/** Statuses where a worker is supposed to be doing something. */
+const RUNNING = ['QUEUED', 'PREPARING', 'FILLING', 'SUBMITTING'];
 
 /** Which kind of NEEDS_HUMAN this is; see handoffKind in the server's routes/applications.ts. */
 type Handoff = 'WALL' | 'CAPTCHA_ON_SUBMIT' | 'UNCONFIRMED' | 'SET_ASIDE' | 'STOPPED';
@@ -65,15 +74,18 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
   // the same unanswered questions put the popup straight back. Keyed by ids so
   // a new question still opens it.
   const [closedOn, setClosedOn] = useState<string | null>(null);
-  const [workerTimeout, setWorkerTimeout] = useState(false);
+  const [connection, setConnection] = useState<Connection>('connecting');
+  const [worker, setWorker] = useState<WorkerStatus | null>(null);
+  const lastSeenRef = useRef(Date.now());
   const logRef = useRef<HTMLDivElement>(null);
 
   const refresh = useCallback(
-    () => api<{ application: AppDetail; handoff?: Handoff | null; tabOpen?: boolean }>(`/api/applications/${id}`)
+    () => api<{ application: AppDetail; handoff?: Handoff | null; tabOpen?: boolean; worker?: WorkerStatus }>(`/api/applications/${id}`)
       .then((d) => {
         setDetail(d.application);
         setHandoff(d.handoff ?? null);
         setTabOpen(Boolean(d.tabOpen));
+        setWorker(d.worker ?? null);
         setError(null);
       })
       // Once the page has loaded, a failed refresh (the API restarting, say)
@@ -86,38 +98,80 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
   );
 
   useEffect(() => {
-    refresh();
-    // The run publishes to this stream as it works; history is replayed on
-    // connect so a refresh mid-run does not lose the story.
-    // withCredentials, or the session cookie is not sent and the stream is
-    // refused - EventSource omits cookies cross-origin by default, and the API
-    // is on another origin in both development and production.
-    const es = new EventSource(`${API}/api/applications/${id}/stream`, { withCredentials: true });
-    es.onmessage = (m) => {
-      const evt = JSON.parse(m.data) as Evt;
-      setEvents((prev) => [...prev, evt]);
-      setWorkerTimeout(false); // Reset timeout on any event
-      if (['STATUS', 'QUESTION_ASKED', 'BLOCKED', 'ERROR'].includes(evt.type)) refresh();
+    let disposed = false;
+    let es: EventSource | null = null;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+
+    // The page must not depend on the stream opening to show its data.
+    void refresh();
+
+    const markActivity = () => {
+      lastSeenRef.current = Date.now();
     };
-    es.onerror = () => es.close();
-    return () => es.close();
+
+    // Rebuilt from scratch by the watchdog below, and by the browser itself
+    // while it is in CONNECTING: EventSource retries on its own.
+    const connect = () => {
+      if (disposed) return;
+      clearTimeout(retryTimer);
+      es?.close();
+      setConnection('connecting');
+      const source = new EventSource(`${API}/api/applications/${id}/stream`, { withCredentials: true });
+      es = source;
+      source.onopen = () => {
+        setConnection('live');
+        markActivity();
+        // Anything missed while disconnected is on the server; resync it.
+        refresh();
+      };
+      source.onerror = () => {
+        if (source.readyState === EventSource.CLOSED) {
+          // The browser gave up (auth, CORS, a 4xx). Retry ourselves, slowly.
+          setConnection('offline');
+          clearTimeout(retryTimer);
+          retryTimer = setTimeout(connect, 15_000);
+        } else {
+          // CONNECTING: the browser is already retrying.
+          setConnection('reconnecting');
+        }
+      };
+      // A named event, so it is visible here instead of being a comment.
+      source.addEventListener('heartbeat', markActivity);
+      source.onmessage = (m) => {
+        markActivity();
+        const evt = JSON.parse(m.data) as Evt;
+        setEvents((prev) => (evt.id && prev.some((e) => e.id === evt.id) ? prev : [...prev, evt]));
+        if (['STATUS', 'QUESTION_ASKED', 'BLOCKED', 'ERROR'].includes(evt.type)) refresh();
+      };
+    };
+
+    // A half-open connection fires no error: the server goes away without the
+    // socket closing. The heartbeat is the only proof of life, so if it stops
+    // for three beats, rebuild the EventSource.
+    const watchdog = setInterval(() => {
+      if (es?.readyState === EventSource.OPEN && Date.now() - lastSeenRef.current > 45_000) {
+        setConnection('reconnecting');
+        connect();
+      }
+    }, 5_000);
+
+    connect();
+    return () => {
+      disposed = true;
+      es?.close();
+      clearInterval(watchdog);
+      clearTimeout(retryTimer);
+    };
   }, [id, refresh]);
 
-  // Show timeout error if no events for 30 seconds while running
+  // Worker health is not connection health: poll the lease while a run is in
+  // progress so a stopped worker is noticed even when the stream is quiet.
+  const runningStatus = detail && RUNNING.includes(detail.status) ? detail.status : null;
   useEffect(() => {
-    if (!detail || !['QUEUED', 'PREPARING', 'FILLING', 'SUBMITTING'].includes(detail.status)) {
-      setWorkerTimeout(false);
-      return;
-    }
-
-    const timer = setTimeout(() => {
-      if (events.length === 0) {
-        setWorkerTimeout(true);
-      }
-    }, 30000);
-
-    return () => clearTimeout(timer);
-  }, [detail, events]);
+    if (!runningStatus) return;
+    const timer = setInterval(() => { void refresh(); }, 20_000);
+    return () => clearInterval(timer);
+  }, [runningStatus, refresh]);
 
   useEffect(() => {
     logRef.current?.scrollTo({ top: logRef.current.scrollHeight });
@@ -131,6 +185,7 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
 
   // Determine if the application is actively running
   const isRunning = ['QUEUED', 'PREPARING', 'FILLING', 'SUBMITTING', 'NEEDS_INPUT', 'REVIEW'].includes(detail.status);
+  const lastEvent = events[events.length - 1];
   const isSubmitted = detail.status === 'SUBMITTED';
   const canStart = ['FAILED', 'CANCELLED', 'QUEUED'].includes(detail.status) && !isSubmitted;
   // Only a queued run can be stopped from here without racing the worker; a
@@ -339,13 +394,28 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
               {detail.status === 'NEEDS_INPUT' && `${open.length} question${open.length === 1 ? '' : 's'} waiting for your input`}
               {detail.status === 'REVIEW' && 'Ready for your review'}
             </span>
+            {lastEvent && (
+              <span className="small muted" style={{ marginLeft: 'auto' }}>
+                Last update {new Date(lastEvent.at).toLocaleTimeString()}
+              </span>
+            )}
           </div>
         )}
 
-        {/* Worker timeout warning */}
-        {workerTimeout && (
+        {/* Connection health (the SSE stream), separate from worker health. */}
+        {connection !== 'live' && (
+          <div className={`notice ${connection === 'offline' ? 'bad' : ''}`} style={{ marginTop: '.9rem' }}>
+            {connection === 'connecting' && 'Connecting to the live run stream…'}
+            {connection === 'reconnecting' && 'Lost the live connection. Reconnecting automatically…'}
+            {connection === 'offline' && 'Live updates are disconnected. Retrying… Refresh the page if this persists.'}
+          </div>
+        )}
+
+        {/* Worker health (its database lease), separate from the connection. */}
+        {runningStatus && worker && !worker.active && (
           <div className="notice bad" style={{ marginTop: '.9rem' }}>
-            Worker not responding. The application may be stuck. Check your server status or try refreshing the page.
+            The application worker is not running. Start it with <code>pnpm dev:server</code> (or{' '}
+            <code>pnpm --filter @ja/server worker</code>) and this run will pick up automatically.
           </div>
         )}
 

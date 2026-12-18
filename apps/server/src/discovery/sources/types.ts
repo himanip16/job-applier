@@ -42,6 +42,14 @@ export interface FetchHints {
    * instead of caching the partial result as a finished crawl.
    */
   onRateLimit?: (message: string) => void;
+  /**
+   * HTTP through a real browser, for sites that challenge plain fetch
+   * (Cloudflare answers Node/curl with 429 but lets the browser through).
+   */
+  browserFetch?: (
+    url: string,
+    init?: { method?: string; headers?: Record<string, string>; body?: string },
+  ) => Promise<{ status: number; text: string; retryAfter?: string | null }>;
 }
 
 export interface Source {

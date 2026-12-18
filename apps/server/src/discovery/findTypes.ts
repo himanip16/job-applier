@@ -131,6 +131,12 @@ export interface FindJobsOptions {
   completedBoards?: BoardOutcome[];
   /** Called after each company finishes, with the live progress plus boards so far. */
   onProgress?: (snapshot: SearchProgressSnapshot) => void;
+  /**
+   * Queue fresh leads for auto-apply at the end (default true). A caller that
+   * creates its own applications - a policy automation run - turns this off so
+   * leads are not queued twice through different gates.
+   */
+  queueApplications?: boolean;
   deps?: Partial<FindJobsDeps>;
 }
 

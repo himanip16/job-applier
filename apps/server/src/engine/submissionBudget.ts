@@ -1,6 +1,7 @@
 import { prisma } from '../lib/db.js';
 import { config } from '../lib/config.js';
 import { bus } from '../lib/events.js';
+import { logger } from '../lib/logger.js';
 
 export class SubmissionBudgetError extends Error {}
 
@@ -32,7 +33,9 @@ export function recentSubmits(): Promise<number> {
 
 export async function enforceSubmitBudget(waitingRun: string | null): Promise<void> {
   let recent = await recentSubmits();
+  logger.debug({ waitingRun, recent, maxPerHour: config.maxSubmitsPerHour }, '[budget] Checking the hourly submit budget');
   if (waitingRun && recent >= config.maxSubmitsPerHour) {
+    logger.warn({ waitingRun, recent, maxPerHour: config.maxSubmitsPerHour }, '[budget] Hourly limit reached for a waiting run');
     await bus.emitEvent(
       waitingRun,
       'LOG',
@@ -42,9 +45,11 @@ export async function enforceSubmitBudget(waitingRun: string | null): Promise<vo
     // This removes the 60-second pause for speed
   }
   if (recent >= config.maxSubmitsPerHour) {
+    logger.warn({ recent, maxPerHour: config.maxSubmitsPerHour }, '[budget] Submission budget exhausted; refusing to submit');
     throw new SubmissionBudgetError(
       `Submission budget reached (${recent}/${config.maxSubmitsPerHour} in the last hour). ` +
         'This cap exists so a bug cannot spray fifty applications in your name.',
     );
   }
+  logger.debug({ recent, maxPerHour: config.maxSubmitsPerHour }, '[budget] Submission budget has room');
 }

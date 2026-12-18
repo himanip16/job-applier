@@ -36,6 +36,7 @@ const intake = (known: Set<string>): Intake => ({
   known,
   knownPostings: new Set(),
   decidedJobs: new Set(),
+  screened: new Set(),
 });
 
 /** Per-company rejection counts must add up to the run tally, reason by reason. */

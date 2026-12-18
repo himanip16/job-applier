@@ -15,6 +15,7 @@ import { config } from '../lib/config.js';
 import { tabLeftOpen } from '../browser/session.js';
 import type { RequireProfile } from './types.js';
 import { hasScheduledInterview } from '../engine/applicationReliability.js';
+import { workerLeaseStatus } from '../automation/workerLease.js';
 
 export function registerApplicationRoutes(app: FastifyInstance, requireProfile: RequireProfile) {
   app.post<{ Body: unknown }>('/api/applications', async (req, reply) => {
@@ -137,6 +138,10 @@ export function registerApplicationRoutes(app: FastifyInstance, requireProfile: 
       atWall,
       handoff: application.reconciliationRequired ? 'UNCONFIRMED' : application.status === 'NEEDS_HUMAN' ? handoffKind(application, atWall) : null,
       tabOpen: tabLeftOpen(application.id),
+      // Separate from the SSE connection: a reachable API says nothing about
+      // whether a worker is running, and a dead worker says nothing about
+      // whether the page is still connected.
+      worker: await workerLeaseStatus(),
     };
   });
 

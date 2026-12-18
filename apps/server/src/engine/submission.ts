@@ -22,6 +22,7 @@ import { captureFilledForm, captureAfterSubmit } from './submissionArtifacts.js'
 import { setAside, markSubmitted, markNeedsHuman, getJobIdForApplication } from './applicationStatus.js';
 import { markLeadApplied } from './leadSync.js';
 import { assertWorker } from '../automation/workerLease.js';
+import { logger } from '../lib/logger.js';
 
 /**
  * The last few feet, which are the ones that matter.
@@ -50,12 +51,20 @@ export async function finishApplication(args: {
     args;
 
   const fillable = fields.filter((f) => f.kind !== 'FILE');
+  logger.info(
+    { applicationId, adapter: adapter.id, requiresReview: app.requiresReview, fields: fields.length, fillable: fillable.length, plan: plan.length, answers: answers.size, hasSubmitControl: !!submitControl },
+    '[submission] Review/submit stage starting',
+  );
   await captureFilledForm(applicationId, page);
 
   // ---- Blockers, second look ---------------------------------------------
   const blockers = await detectBlockers(page);
   const captcha = findCaptcha(blockers);
   const challenge = getVisibleCaptcha(blockers);
+  logger.info(
+    { applicationId, blockers: blockers.map((b) => b.kind), captchaOnPage: !!captcha, visibleChallenge: challenge?.detail ?? null },
+    '[submission] Second blocker look at the final page',
+  );
 
   // ---- Review gate ---------------------------------------------------------
   //
@@ -72,6 +81,10 @@ export async function finishApplication(args: {
   // or REQUIRED fields that failed to fill. Optional field errors are ignored in autopilot.
   const hasRequiredErrors = plan.some((p) => p.error && p.required);
   const needsHands = !!challenge || unmappedEnd || hasRequiredErrors;
+  logger.info(
+    { applicationId, autopilot, unmappedEnd, hasRequiredErrors, challenge: challenge?.detail ?? null, needsHands },
+    '[submission] Review gate evaluated',
+  );
 
   if (autopilot && needsHands) {
     const reason = challenge
@@ -79,15 +92,18 @@ export async function finishApplication(args: {
       : unmappedEnd
         ? 'Could not find the final submit button on this site. The form is filled and open in the browser.'
         : 'Required fields would not fill. The form is open in the browser.';
+    logger.warn({ applicationId, reason }, '[submission] Autopilot set the application aside for a human');
     await setAside(applicationId, reason);
     return;
   }
   if (autopilot && challenge) {
+    logger.warn({ applicationId, challenge: challenge.detail }, '[submission] Captcha present in autopilot; submitting anyway');
     await bus.emitEvent(applicationId, 'LOG', `${challenge.detail} Submitting anyway; if it challenges, this is set aside for you.`);
   }
   // Log optional field errors but don't stop submission in autopilot mode
   if (autopilot && plan.some((p) => p.error && !p.required)) {
     const optionalErrors = plan.filter((p) => p.error && !p.required).map((p) => p.label || p.fieldId);
+    logger.info({ applicationId, optionalErrors }, '[submission] Optional fields not filled; submitting anyway');
     await bus.emitEvent(applicationId, 'LOG', `Optional fields not filled: ${optionalErrors.join(', ')}. Submitting anyway.`);
   }
 
@@ -103,6 +119,7 @@ export async function finishApplication(args: {
     // run - the UI, the CLI, a test - can observe REVIEW and answer within
     // microseconds, and if the parked promise does not exist yet that reply
     // is dropped and the run waits forever.
+    logger.info({ applicationId, reason }, '[submission] Parking for review');
     const decisionPromise = park<{ approved: boolean; note?: string }>(reviewKey(applicationId));
     await setStatus(applicationId, 'REVIEW', reason, { blockers, plan });
     // Pressing the site's own submit button is a go-ahead too.
@@ -120,14 +137,17 @@ export async function finishApplication(args: {
       ),
     )).finally(() => stopWatching.abort());
     if ('manual' in decision) {
+      logger.info({ applicationId, detail: decision.manual }, '[submission] User submitted manually in the browser');
       abandon(reviewKey(applicationId));
       await recordManualSubmit(applicationId, page, decision.manual, { fields: fillable, answers, companyKey });
       return;
     }
     if (!decision.approved) {
+      logger.info({ applicationId, note: decision.note }, '[submission] User cancelled at review');
       await setStatus(applicationId, 'CANCELLED', decision.note ?? 'You cancelled this application.');
       return;
     }
+    logger.info({ applicationId }, '[submission] User approved submission');
   }
 
   // ---- Submit ---------------------------------------------------------------
@@ -138,9 +158,11 @@ export async function finishApplication(args: {
   // thing on the last screen.
   const pressSubmit = async () => {
     if (submitControl) {
+      logger.info({ applicationId, selector: submitControl.selector, label: submitControl.label }, '[submission] Clicking the final submit control found by the walk');
       await page.click(submitControl.selector);
       return;
     }
+    logger.info({ applicationId, adapter: adapter.id }, '[submission] Clicking the adapter submit control');
     await adapter.submit(page);
   };
 
@@ -148,12 +170,16 @@ export async function finishApplication(args: {
   // parallel runs could both see 9/10 and both submit. Autopilot waits for
   // room outside the lock, so it never holds up anyone else's submit.
   for (;;) {
+    logger.debug({ applicationId, autopilot }, '[submission] Checking the hourly submit budget');
     await enforceSubmitBudget(autopilot ? applicationId : null);
     const claimed = await withSubmitLock(async () => {
-      if ((await recentSubmits()) >= config.maxSubmitsPerHour) {
+      const recent = await recentSubmits();
+      if (recent >= config.maxSubmitsPerHour) {
+        logger.warn({ applicationId, recent, maxPerHour: config.maxSubmitsPerHour }, '[submission] Hourly submit cap reached inside the lock');
         if (autopilot) return false;
         await enforceSubmitBudget(null);
       }
+      logger.info({ applicationId, recent, maxPerHour: config.maxSubmitsPerHour }, '[submission] Submit slot claimed under the cap');
       await setStatus(
         applicationId,
         'SUBMITTING',
@@ -162,19 +188,23 @@ export async function finishApplication(args: {
       return true;
     });
     if (claimed) break;
+    logger.info({ applicationId }, '[submission] No submit room; waiting before retrying');
   }
   await edits.capture();
   const urlBefore = page.url();
   // Check lease immediately before submit to prevent race where lease expires
   // during a long pause (e.g., laptop sleep, GC pause) and another worker takes over.
   await assertWorker();
+  logger.info({ applicationId, urlBefore }, '[submission] Pressing submit');
   await pressSubmit();
   let outcome = await detectSubmissionOutcome(page, urlBefore);
+  logger.info({ applicationId, outcome: outcome.outcome, detail: outcome.detail, urlAfter: page.url() }, '[submission] Submission outcome detected');
 
   // The armed captcha challenged. Nothing was sent: the click is held until it
   // is solved, and solving it usually submits the form by itself.
   if (outcome.outcome !== 'SUBMITTED' && (await captchaOnScreen(page))) {
     const detail = 'A captcha challenge appeared when submitting, so nothing has been sent yet.';
+    logger.warn({ applicationId, autopilot }, '[submission] Captcha challenged the submit click');
     if (autopilot) {
       await setAside(
         applicationId,
@@ -195,19 +225,23 @@ export async function finishApplication(args: {
       );
     }
     process.stdout.write(`\x07[needs you] CAPTCHA on submit\n`);
+    logger.info({ applicationId }, '[submission] Waiting for the captcha to be solved');
     outcome = await whileWaitingOnHuman(
       applicationId,
       unlessClosed(page, detectSubmissionOutcome(page, urlBefore, 10 * 60_000), 'while waiting for the captcha'),
     );
+    logger.info({ applicationId, outcome: outcome.outcome, detail: outcome.detail }, '[submission] Post-captcha outcome detected');
   }
 
   if (outcome.outcome === 'SUBMITTED') {
+    logger.info({ applicationId, detail: outcome.detail }, '[submission] Submission confirmed; recording it');
     await markSubmitted(applicationId, outcome.detail, { fields: fillable, answers, companyKey });
     await captureAfterSubmit(applicationId, page);
     return;
   }
 
   if (outcome.outcome === 'VALIDATION_ERROR') {
+    logger.warn({ applicationId, detail: outcome.detail }, '[submission] Site rejected the form; handling validation errors');
     await handleValidationError(
       applicationId,
       page,
@@ -224,6 +258,7 @@ export async function finishApplication(args: {
   }
 
   // Ambiguous. Never claim success we cannot see.
+  logger.warn({ applicationId, outcome: outcome.outcome, detail: outcome.detail }, '[submission] Ambiguous outcome; marking NEEDS_HUMAN');
   await markNeedsHuman(applicationId, outcome.detail, 'UNCONFIRMED');
 }
 

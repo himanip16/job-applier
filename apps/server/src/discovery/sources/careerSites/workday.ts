@@ -1,7 +1,7 @@
-import { getJson, postJson } from '../http.js';
+import { getJson, HttpError, parseRetryAfter, postJson } from '../http.js';
 import { remoteFromLabel, stripHtml } from '../text.js';
 import type { Country } from '@ja/shared';
-import type { DiscoveredJob, Source } from '../types.js';
+import type { DiscoveredJob, FetchHints, Source } from '../types.js';
 import { bestFirst, hydrate, mentionsCountry, searchPaged, toDate, uniqueBy } from './shared.js';
 
 interface Listing {
@@ -30,6 +30,45 @@ interface Detail {
 }
 
 /**
+ * Workday JSON, from the browser when the caller has one.
+ *
+ * Workday sits behind Cloudflare: a plain Node request gets a 429 challenge
+ * from the tenant host even when nothing is being rate-limited, while the
+ * browser page answers 200. When a browser transport is available every
+ * request goes through it; tests and scripts without a browser keep the plain
+ * fetch path.
+ */
+async function postWorkday<T>(hints: FetchHints | undefined, url: string, body: unknown): Promise<T> {
+  if (!hints?.browserFetch) return postJson<T>(url, body);
+  return parseBrowserJson<T>(await hints.browserFetch(url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', accept: 'application/json' },
+    body: JSON.stringify(body),
+  }), url);
+}
+
+async function getWorkday<T>(hints: FetchHints | undefined, url: string): Promise<T> {
+  if (!hints?.browserFetch) return getJson<T>(url);
+  return parseBrowserJson<T>(await hints.browserFetch(url, {
+    method: 'GET',
+    headers: { accept: 'application/json' },
+  }), url);
+}
+
+function parseBrowserJson<T>(res: { status: number; text: string; retryAfter?: string | null }, url: string): T {
+  const retryAfterMs = parseRetryAfter(res.retryAfter);
+  if (res.status === 429 || res.status === 503) {
+    throw new HttpError(res.status, res.status === 429 ? 'Too Many Requests' : 'Service Unavailable', url, retryAfterMs);
+  }
+  if (res.status < 200 || res.status >= 300) throw new HttpError(res.status, 'Unexpected Response', url, retryAfterMs);
+  try {
+    return JSON.parse(res.text) as T;
+  } catch {
+    throw new Error(`Workday answered ${new URL(url).host} with non-JSON: ${res.text.slice(0, 120)}`);
+  }
+}
+
+/**
  * Workday's candidate-experience API, the one every myworkdayjobs.com page calls.
  *
  * Handle: `<tenant>.<wdN>/<site>`, e.g. `nvidia.wd5/NVIDIAExternalCareerSite` for
@@ -52,12 +91,12 @@ export const workdaySource: Source = {
     // ANDed with the role title, and Postman's board answers "Software
     // Engineer India" with nothing while listing several in Bangalore.
     const appliedFacets = hints?.country
-      ? countryFacet((await postJson<{ facets?: Facet[] }>(`${api}/jobs`, { appliedFacets: {}, limit: 1, offset: 0, searchText: '' })).facets ?? [], hints.country)
+      ? countryFacet((await postWorkday<{ facets?: Facet[] }>(hints, `${api}/jobs`, { appliedFacets: {}, limit: 1, offset: 0, searchText: '' })).facets ?? [], hints.country)
       : undefined;
 
     const listings = await searchPaged<Listing>(hints, 20, async (query, offset) => {
       const searchText = appliedFacets ? query : [query, hints?.country?.name].filter(Boolean).join(' ');
-      const page = await postJson<{ jobPostings?: Listing[]; total?: number }>(`${api}/jobs`, {
+      const page = await postWorkday<{ jobPostings?: Listing[]; total?: number }>(hints, `${api}/jobs`, {
         appliedFacets: appliedFacets ?? {},
         limit: 20,
         offset,
@@ -67,7 +106,7 @@ export const workdaySource: Source = {
     });
 
     return hydrate(bestFirst(uniqueBy(listings, (l) => l.externalPath), hints, (l) => l.title), async (l): Promise<DiscoveredJob> => {
-      const d = (await getJson<Detail>(`${api}${l.externalPath}`)).jobPostingInfo ?? {};
+      const d = (await getWorkday<Detail>(hints, `${api}${l.externalPath}`)).jobPostingInfo ?? {};
       const location = [d.location, ...(d.additionalLocations ?? [])].filter(Boolean).join('; ');
       const description = stripHtml(d.jobDescription ?? '');
       return {

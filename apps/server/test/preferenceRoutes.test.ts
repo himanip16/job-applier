@@ -36,7 +36,7 @@ describe('preference routes', () => {
   });
 
   it('splits signals into strong likes and dislikes', async () => {
-    for (const [term, weight] of [['remote', 0.9], ['startup', 0.4], ['node', 0.2], ['php', -0.8], ['onsite', -0.3], ['legacy', -0.2]]) {
+    for (const [term, weight] of [['remote', 0.9], ['startup', 0.4], ['node', 0.2], ['php', -0.8], ['onsite', -0.3], ['legacy', -0.2]] as [string, number][]) {
       await prisma.preferenceSignal.create({ data: { profileId: alice.profile!.id, term, weight } });
     }
     const body = (await get(alice.cookie)).json();

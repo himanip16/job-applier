@@ -1687,5 +1687,149 @@
     "handle": "https://whatfix.com/careers",
     "tier": "infra-saas",
     "sde2_ctc_lpa": "40-50"
+  },
+  {
+    "company": "ClickHouse",
+    "domain": "clickhouse.com",
+    "source": "ashby",
+    "handle": "clickhouse",
+    "tier": "",
+    "sde2_ctc_lpa": ""
+  },
+  {
+    "company": "Tekion Corp",
+    "domain": "tekion.com",
+    "source": "ashby",
+    "handle": "tekion",
+    "tier": "",
+    "sde2_ctc_lpa": ""
+  },
+  {
+    "company": "Cermati Fintech Group",
+    "domain": "cermati.com",
+    "source": "smartrecruiters",
+    "handle": "cermaticom",
+    "tier": "",
+    "sde2_ctc_lpa": ""
+  },
+  {
+    "company": "GoLookAround",
+    "domain": "golookaround.com",
+    "source": "careers-page",
+    "handle": "https://golookaround.com/careers",
+    "tier": "",
+    "sde2_ctc_lpa": ""
+  },
+  {
+    "company": "WirelessCar",
+    "domain": "wirelesscar.com",
+    "source": "careers-page",
+    "handle": "https://career.wirelesscar.com/jobs",
+    "tier": "",
+    "sde2_ctc_lpa": ""
+  },
+  {
+    "company": "athenahealth",
+    "domain": "athenahealth.com",
+    "source": "careers-page",
+    "handle": "https://www.athenahealth.com/careers",
+    "tier": "",
+    "sde2_ctc_lpa": ""
+  },
+  {
+    "company": "peopleHum",
+    "domain": "peoplehum.com",
+    "source": "careers-page",
+    "handle": "https://www.peoplehum.com/careers",
+    "tier": "",
+    "sde2_ctc_lpa": ""
+  },
+  {
+    "company": "Altisource",
+    "domain": "altisource.com",
+    "source": "smartrecruiters",
+    "handle": "altisource",
+    "tier": "",
+    "sde2_ctc_lpa": ""
+  },
+  {
+    "company": "Corridor Platforms",
+    "domain": "corridorplatforms.com",
+    "source": "careers-page",
+    "handle": "https://corridorplatforms.com/careers",
+    "tier": "",
+    "sde2_ctc_lpa": ""
+  },
+  {
+    "company": "Delta Technology Hub",
+    "domain": "deltatechhub.com",
+    "source": "careers-page",
+    "handle": "https://dth.avature.net/en_US/careers",
+    "tier": "",
+    "sde2_ctc_lpa": ""
+  },
+  {
+    "company": "Prudential plc",
+    "domain": "prudentialplc.com",
+    "source": "workday",
+    "handle": "prudential.wd3/prudential",
+    "tier": "",
+    "sde2_ctc_lpa": ""
+  },
+  {
+    "company": "Pravah",
+    "domain": "",
+    "source": "ashby",
+    "handle": "pravah",
+    "tier": "",
+    "sde2_ctc_lpa": ""
+  },
+  {
+    "company": "Hexagon India",
+    "domain": "hexagon.com",
+    "source": "careers-page",
+    "handle": "https://careers.hchi.hexagon.com",
+    "tier": "",
+    "sde2_ctc_lpa": ""
+  },
+  {
+    "company": "Radware",
+    "domain": "radware.com",
+    "source": "careers-page",
+    "handle": "https://www.radware.com/careers/",
+    "tier": "",
+    "sde2_ctc_lpa": ""
+  },
+  {
+    "company": "Impact Analytics",
+    "domain": "impactanalytics.ai",
+    "source": "linkedin-company",
+    "handle": "4867362",
+    "tier": "",
+    "sde2_ctc_lpa": ""
+  },
+  {
+    "company": "Proximity Works",
+    "domain": "proximity.tech",
+    "source": "linkedin-company",
+    "handle": "80998034",
+    "tier": "",
+    "sde2_ctc_lpa": ""
+  },
+  {
+    "company": "Multiplier",
+    "domain": "usemultiplier.com",
+    "source": "kula",
+    "handle": "usemultiplier",
+    "tier": "",
+    "sde2_ctc_lpa": ""
+  },
+  {
+    "company": "Menlo Security",
+    "domain": "menlosecurity.com",
+    "source": "ashby",
+    "handle": "menlosecurity",
+    "tier": "",
+    "sde2_ctc_lpa": ""
   }
 ]

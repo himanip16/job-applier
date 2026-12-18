@@ -107,6 +107,8 @@ export const BlockerKind = z.enum([
 export type BlockerKind = z.infer<typeof BlockerKind>;
 
 export const RunEvent = z.object({
+  /** The persisted ApplicationEvent row, used to resume and dedupe the SSE stream. */
+  id: z.string().optional(),
   applicationId: z.string(),
   type: z.string(),
   message: z.string(),

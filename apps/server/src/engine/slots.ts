@@ -11,6 +11,8 @@
  * Chromium's focus emulation for every page: a background tab still believes
  * it has focus, which is what comboboxes and blur-validation check.
  */
+import { logger } from '../lib/logger.js';
+
 export const CONCURRENCY = Math.max(1, Number(process.env.RUN_CONCURRENCY) || 5);
 
 const holding = new Set<string>();
@@ -26,17 +28,23 @@ export function whenSlotFrees(fn: () => void): () => void {
 
 /** Take a slot for a new run if one is free. */
 export function tryTake(applicationId: string): boolean {
-  if (holding.size >= CONCURRENCY) return false;
+  if (holding.size >= CONCURRENCY) {
+    logger.debug({ applicationId, holding: holding.size, concurrency: CONCURRENCY }, '[slots] No slot free');
+    return false;
+  }
   holding.add(applicationId);
+  logger.debug({ applicationId, holding: holding.size, concurrency: CONCURRENCY }, '[slots] Slot taken');
   return true;
 }
 
 /** Give a slot back. Safe to call for a run that is not holding one. */
 export function give(applicationId: string, notify = true): void {
   if (!holding.delete(applicationId)) return;
+  logger.debug({ applicationId, holding: holding.size, waiting: resuming.length }, '[slots] Slot released');
   const next = resuming.shift();
   if (next) {
     holding.add(next.id);
+    logger.debug({ applicationId: next.id, holding: holding.size }, '[slots] Handing the slot to a resuming run');
     next.go();
     return;
   }
@@ -46,6 +54,7 @@ export function give(applicationId: string, notify = true): void {
 
 function reclaim(applicationId: string): Promise<void> {
   if (tryTake(applicationId)) return Promise.resolve();
+  logger.debug({ applicationId, waiting: resuming.length }, '[slots] Run waiting for a slot to resume');
   return new Promise((go) => resuming.push({ id: applicationId, go }));
 }
 
@@ -57,8 +66,10 @@ function reclaim(applicationId: string): Promise<void> {
  * over, and queueing for a slot just to exit would hold it up for nothing.
  */
 export async function whileWaitingOnHuman<T>(applicationId: string, wait: Promise<T>): Promise<T> {
+  logger.info({ applicationId, holding: holding.size }, '[slots] Releasing slot while waiting on a human');
   give(applicationId);
   const value = await wait;
+  logger.info({ applicationId }, '[slots] Human wait finished; reclaiming a slot');
   await reclaim(applicationId);
   return value;
 }

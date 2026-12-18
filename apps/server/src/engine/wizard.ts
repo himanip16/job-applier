@@ -26,6 +26,7 @@ import { resolveStepAnswers, askAboutGaps, followsANo } from './stepResolver.js'
 import { attachStepFiles, prepareCoverLetter } from './fileAttacher.js';
 import { advanceStep, recoverNavigation, awaitingParentPick, pauseForRequiredFields, type StepOutcome } from './stepNavigator.js';
 import { answersFromEarlierRuns, carryOverEarlierReplies, rekeyRereadStep } from './answerReuse.js';
+import { logger } from '../lib/logger.js';
 
 /**
  * Walking an application from its first screen to its last.
@@ -116,7 +117,15 @@ export interface WalkState {
 }
 
 export async function walkApplication(args: WalkArgs): Promise<WalkOutcome> {
+  logger.info(
+    { applicationId: args.applicationId, adapter: args.adapter.id, formUrl: args.formUrl, maxIterations: config.maxWalkIterations, maxTimeMs: config.maxWalkTimeMs },
+    '[wizard] Walk starting',
+  );
   const context = await createWalkContext(args);
+  logger.debug(
+    { applicationId: args.applicationId, earlierReplies: context.earlierReplies.size, earlierDerived: context.earlierDerived.size, resumeAttached: !!context.resume },
+    '[wizard] Walk context ready',
+  );
   const state: WalkState = {
     plan: [], allFields: [], answers: new Map(),
     resumeAttached: false, resumeStep: null, coverAttached: false, submitControl: null,
@@ -134,23 +143,42 @@ export async function walkApplication(args: WalkArgs): Promise<WalkOutcome> {
     // Check iteration and time bounds before each step
     state.iterationCount++;
     if (state.iterationCount > config.maxWalkIterations) {
+      logger.error(
+        { applicationId: args.applicationId, iterations: state.iterationCount, step: state.step },
+        '[wizard] Walk exceeded the iteration budget; giving up',
+      );
       throw new Error(
         `Gave up after ${config.maxWalkIterations} total iterations. The walk is going in circles.`,
       );
     }
     const elapsed = Date.now() - state.walkStartTime;
     if (elapsed > config.maxWalkTimeMs) {
+      logger.error(
+        { applicationId: args.applicationId, elapsedMs: elapsed, step: state.step },
+        '[wizard] Walk exceeded the time budget; giving up',
+      );
       throw new Error(
         `Gave up after ${Math.floor(elapsed / 1000)} seconds. The walk exceeded the time budget.`,
       );
     }
 
+    logger.debug(
+      { applicationId: args.applicationId, iteration: state.iterationCount, step: state.step, realStep: state.realStep, elapsedMs: elapsed },
+      '[wizard] Walk iteration',
+    );
     // Redirect chains must settle before reading, outside the recovery boundary.
     await settle(args.page);
     try {
       const outcome = await walkStep(context, state);
-      if (outcome === 'ABANDONED') return { kind: 'ABANDONED' };
+      if (outcome === 'ABANDONED') {
+        logger.info({ applicationId: args.applicationId, step: state.step }, '[wizard] Walk abandoned');
+        return { kind: 'ABANDONED' };
+      }
       if (outcome === 'REACHED_END') {
+        logger.info(
+          { applicationId: args.applicationId, steps: state.step, iterations: state.iterationCount, fields: state.allFields.length, answers: state.answers.size, hasSubmitControl: !!state.submitControl, elapsedMs: Date.now() - state.walkStartTime },
+          '[wizard] Walk reached the end of the application',
+        );
         return {
           kind: 'REACHED_END', plan: state.plan, answers: state.answers,
           fields: state.allFields, submitControl: state.submitControl,
@@ -158,11 +186,19 @@ export async function walkApplication(args: WalkArgs): Promise<WalkOutcome> {
         };
       }
       // REREAD means continue without incrementing the step counter
-      if (outcome === 'REREAD') continue;
+      if (outcome === 'REREAD') {
+        logger.debug({ applicationId: args.applicationId, step: state.step, iteration: state.iterationCount }, '[wizard] Re-reading the same step');
+        continue;
+      }
       // Otherwise (CONTINUE), increment step counter and continue
       startStep(state);
       state.realStep++;
+      logger.info({ applicationId: args.applicationId, step: state.step, elapsedMs: Date.now() - state.walkStartTime }, '[wizard] Advanced to next step');
     } catch (err) {
+      logger.warn(
+        { applicationId: args.applicationId, step: state.step, iteration: state.iterationCount, error: (err as Error).message, retries: state.navigationRetries },
+        '[wizard] Step failed; attempting navigation recovery',
+      );
       await recoverNavigation(context, state, err);
     }
   }
@@ -218,6 +254,7 @@ async function walkStep(context: WalkContext, state: WalkState): Promise<StepOut
   try {
     await adapter.settle?.(page);
   } catch (err) {
+    logger.warn({ applicationId, adapter: adapter.id, error: (err as Error).message }, '[wizard] Adapter settle failed; reading the page as-is');
     await bus.emitEvent(
       applicationId,
       'WARNING',
@@ -225,6 +262,7 @@ async function walkStep(context: WalkContext, state: WalkState): Promise<StepOut
     );
   }
   const signature = await pageSignature(page);
+  logger.debug({ applicationId, step: state.step, signature }, '[wizard] Page signature read');
   const wall = (await detectBlockers(page)).find(
     (b) =>
       b.kind === 'LOGIN_REQUIRED' ||
@@ -233,7 +271,11 @@ async function walkStep(context: WalkContext, state: WalkState): Promise<StepOut
       (b.kind === 'CAPTCHA' && /on screen/i.test(b.detail)),
   );
   if (wall) {
-    if (!(await pauseForHuman(applicationId, page, wall))) return 'ABANDONED';
+    logger.info({ applicationId, step: state.step, wall: wall.kind, detail: wall.detail }, '[wizard] Wall detected; pausing for a human');
+    if (!(await pauseForHuman(applicationId, page, wall))) {
+      logger.info({ applicationId, wall: wall.kind }, '[wizard] User abandoned at the wall');
+      return 'ABANDONED';
+    }
     await adapter.afterWall?.(page, context.formUrl);
     // A wall clears back onto the start page more often than not: Workday's
     // afterWall reopens `<posting>/apply`, the same "Autofill with Resume /
@@ -241,12 +283,14 @@ async function walkStep(context: WalkContext, state: WalkState): Promise<StepOut
     // handled, it was read as an empty step with no button, taken for the end
     // of the form, and every Workday run went to review on the start page.
     state.handledPrompts.clear();
+    logger.info({ applicationId, wall: wall.kind }, '[wizard] Wall cleared; continuing');
     return 'CONTINUE';
   }
   // The account is made by the application itself (SuccessFactors quick
   // apply): its boxes take the saved email and password - asking for the
   // password first if none is saved - and the rest of the form is read below.
   if (await inlineAccountPending(page)) {
+    logger.info({ applicationId }, '[wizard] Inline account creation detected; pausing for credentials');
     const account = {
       kind: 'ACCOUNT_CREATION' as const,
       detail: 'This application creates an account on the site as part of the form; it needs a password.',
@@ -255,16 +299,27 @@ async function walkStep(context: WalkContext, state: WalkState): Promise<StepOut
       // this cleared at once; it is cleared when the password boxes are filled.
       clearedWhen: async () => !(await inlineAccountPending(page)),
     };
-    if (!(await pauseForHuman(applicationId, page, account))) return 'ABANDONED';
+    if (!(await pauseForHuman(applicationId, page, account))) {
+      logger.info({ applicationId }, '[wizard] User abandoned at inline account creation');
+      return 'ABANDONED';
+    }
   }
   const autofillResult = await handleAutofillPrompt({ applicationId, page, resume: context.resume }, state, signature);
   if (autofillResult.shouldContinue) {
+    logger.info(
+      { applicationId, step: state.step, decrementStep: autofillResult.shouldDecrementStep },
+      '[wizard] Autofill prompt handled',
+    );
     if (autofillResult.shouldDecrementStep) return 'REREAD';
     return 'CONTINUE';
   }
 
   const { fields, rowsDeferred } = await readStepFields(context, state, signature);
   const fileInputs = adapter.fileInputs(fields);
+  logger.info(
+    { applicationId, step: state.step, fields: fields.length, resumeInput: !!fileInputs.resume, coverLetterInput: !!fileInputs.coverLetter, rowsDeferred },
+    '[wizard] Read the step',
+  );
   await prepareCoverLetter(context, fields, fileInputs.coverLetter);
   // Files first, then answers. Microsoft parses an uploaded resume into the
   // contact block - its State and City, and blanks Address and Postal Code -
@@ -272,10 +327,12 @@ async function walkStep(context: WalkContext, state: WalkState): Promise<StepOut
   // back "Address cannot be left blank". Attach, let the parse land, and read
   // the step again so the profile's answers go in over it.
   if (await attachStepFiles(context, state, fileInputs)) {
+    logger.info({ applicationId, step: state.step }, '[wizard] Files attached; re-reading after the site parses them');
     await page.waitForLoadState('networkidle', { timeout: 10_000 }).catch(() => {});
     try {
       await adapter.settle?.(page);
     } catch (err) {
+      logger.warn({ applicationId, adapter: adapter.id, error: (err as Error).message }, '[wizard] Adapter settle after file attach failed; continuing');
       await bus.emitEvent(
         applicationId,
         'WARNING',
@@ -286,10 +343,15 @@ async function walkStep(context: WalkContext, state: WalkState): Promise<StepOut
   }
   // Nothing to attach after all; read the step again, this time adding rows.
   if (rowsDeferred) {
+    logger.debug({ applicationId, step: state.step }, '[wizard] Rows were deferred for files; re-reading');
     return 'REREAD';
   }
   const fillable = fields.filter((f) => f.kind !== 'FILE');
   const gaps = await resolveStepAnswers(context, state, fillable);
+  logger.info(
+    { applicationId, step: state.step, fillable: fillable.length, gaps: gaps.length, gapFields: gaps.slice(0, 10).map((g) => g.fieldId) },
+    '[wizard] Resolved answers for the step',
+  );
   const fillContext = {
     applicationId, page, adapter, answers: state.answers, plan: state.plan,
     afterHumanPause: state.afterHumanPause,
@@ -303,24 +365,37 @@ async function walkStep(context: WalkContext, state: WalkState): Promise<StepOut
     fillable.filter((f) => !unanswered.has(f.id)),
     fillContext,
   );
+  logger.info(
+    { applicationId, step: state.step, filled: fillable.length - unanswered.size, unfilledRequired: unfilledRequired.length },
+    '[wizard] Filled known fields',
+  );
   // SuccessFactors lists a dependent picklist's choices only once its parent
   // is picked: PayU's required "Details" under "How did you hear" had none
   // when the step was read, could not be answered, and stayed empty. Read the
   // step once more now the parents are set; boxes already filled are kept.
   if (state.cascadeRereadOn !== signature && (await awaitingParentPick(page, fillable))) {
     state.cascadeRereadOn = signature;
+    logger.info({ applicationId, step: state.step }, '[wizard] Dependent dropdowns became available; re-reading the step');
     await bus.emitEvent(applicationId, 'LOG', 'Some dropdowns depend on earlier answers; reading the page again for their choices.');
     return 'REREAD';
   }
   if (gaps.length) {
+    logger.info({ applicationId, step: state.step, gaps: gaps.length }, '[wizard] Asking the user about unanswered fields');
     const asked = await askAboutGaps(context, state, fillable, gaps);
+    logger.info({ applicationId, step: state.step, answered: asked.length }, '[wizard] User answered gaps; filling them');
     unfilledRequired.push(...(await fillApplicationFields(asked, fillContext)));
   }
   // What the run put there; anything different later is you.
   await context.edits.baseline(fillable);
   // Only the page just worked on; later pages start fresh.
   state.afterHumanPause = false;
-  if (unfilledRequired.length) return pauseForRequiredFields(context, state, unfilledRequired);
+  if (unfilledRequired.length) {
+    logger.warn(
+      { applicationId, step: state.step, unfilledRequired: unfilledRequired.length },
+      '[wizard] Required fields remain unfilled; pausing',
+    );
+    return pauseForRequiredFields(context, state, unfilledRequired);
+  }
 
   await prisma.application.update({
     where: { id: applicationId },
@@ -328,8 +403,10 @@ async function walkStep(context: WalkContext, state: WalkState): Promise<StepOut
   });
   if (adapter.beforeAdvance) {
     try {
+      logger.debug({ applicationId, adapter: adapter.id }, '[wizard] Running adapter beforeAdvance hook');
       await adapter.beforeAdvance(page);
     } catch (err) {
+      logger.warn({ applicationId, adapter: adapter.id, error: (err as Error).message }, '[wizard] Adapter beforeAdvance failed; continuing');
       await bus.emitEvent(
         applicationId,
         'WARNING',
@@ -339,5 +416,6 @@ async function walkStep(context: WalkContext, state: WalkState): Promise<StepOut
     // It changed the page itself; "did Next move us" is measured from here.
     return advanceStep(context, state, await pageSignature(page));
   }
+  logger.debug({ applicationId, step: state.step }, '[wizard] Step complete; advancing');
   return advanceStep(context, state, signature);
 }

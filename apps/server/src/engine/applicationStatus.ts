@@ -5,6 +5,7 @@ import { thisApplicationOnly } from './browserEdits.js';
 import { writeOutboxEvent } from './outbox.js';
 import { bestEffort } from '../lib/errorHandler.js';
 import { setStatus } from './runLog.js';
+import { logger } from '../lib/logger.js';
 
 export class SubmissionPersistenceError extends Error {
   constructor(cause: unknown) {
@@ -17,6 +18,7 @@ export class SubmissionPersistenceError extends Error {
  * (the runner leaves it) so you can finish it there by hand.
  */
 export async function setAside(applicationId: string, reason: string): Promise<void> {
+  logger.warn({ applicationId, reason }, '[status] Setting application aside for a human');
   await prisma.application.update({
     where: { id: applicationId },
     data: { status: 'NEEDS_HUMAN', blockedReason: `${reason} Autopilot moved on to the next job.` },
@@ -65,6 +67,10 @@ export async function markSubmitted(
           timeToSubmitMinutes,
         },
       });
+      logger.info(
+        { applicationId, profileId: app.profileId, jobId: app.jobId, confirmation, timeToSubmitMinutes },
+        '[status] Application marked SUBMITTED',
+      );
       await writeOutboxEvent('application.submitted', applicationId, 'application', {
         applicationId, profileId: app.profileId, jobId: app.jobId, confirmation,
         timestamp: new Date().toISOString(),
@@ -77,8 +83,10 @@ export async function markSubmitted(
           companyKey: learned.companyKey,
         } } : {}),
       }, tx);
+      logger.debug({ applicationId }, '[status] Submission outbox event written');
     });
   } catch (error) {
+    logger.error({ applicationId, error: (error as Error).message }, '[status] Failed to persist the submission');
     throw new SubmissionPersistenceError(error);
   }
   await bestEffort(() => bus.emitEvent(applicationId, 'STATUS', 'Submitted.', { status: 'SUBMITTED' }),
@@ -93,6 +101,7 @@ export async function markNeedsHuman(
   reason: string,
   handoff?: string,
 ): Promise<void> {
+  logger.warn({ applicationId, reason, handoff }, '[status] Marking application NEEDS_HUMAN');
   await prisma.application.update({
     where: { id: applicationId },
     data: { status: 'NEEDS_HUMAN', blockedReason: reason },
@@ -109,6 +118,7 @@ export async function markNeedsHuman(
  * Cancel an application with a reason.
  */
 export async function markCancelled(applicationId: string, reason: string): Promise<void> {
+  logger.info({ applicationId, reason }, '[status] Cancelling application');
   await setStatus(applicationId, 'CANCELLED', reason);
 }
 

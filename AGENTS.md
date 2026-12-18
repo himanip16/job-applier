@@ -147,6 +147,29 @@ If you still see 409 errors after the fix:
 4. **Reduce TTL temporarily** (if debugging):
    - Change `SEARCH_LOCK_TTL_MS` to a smaller value (e.g., 1 minute) in `findJobs.ts`
 
+## Screening Memory - `screened_postings`
+
+A catalog posting that is screened out never becomes a lead, so nothing in the
+queue remembers it. Without a marker, the recovery sweep (`admitUndecidedCatalog`)
+and ordinary re-reads screen the same posting again: wasted work, inflated
+rejection counts, and reports that look like more jobs were newly evaluated
+than really were.
+
+`ScreenedPosting` (one row per profile + catalog posting) records the rejection
+reason. It is per profile because the rules that rejected it - country, role
+titles, years - are per profile. Entries are honoured for 30 days
+(`SCREEN_MEMORY_DAYS` in `apps/server/src/discovery/screenMemory.ts`), matching
+the 30-day expiry of decided leads, then pruned at startup.
+
+- Skipped silently in `leadIntake.ts` (before the rules run) and in
+  `admitUndecidedCatalog` - they are not counted as rejections again.
+- Only merit rejections are stored: rule rejections and `scoreBelow40`.
+  `alreadySeen` is already covered by leads/decisions; `queueFull` may get a
+  slot on the next run.
+- To debug: `SELECT * FROM screened_postings WHERE "profileId" = '...'`.
+  Delete a row to force one posting through screening again. Changing the
+  profile's search country/titles does not clear markers; they expire.
+
 ## LLM Providers - Gemini, Anthropic, SubQ
 
 ### Where Providers Live

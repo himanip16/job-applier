@@ -4,11 +4,12 @@ import { planSearch, selectCompanies } from './findPlanning.js';
 import { admitUndecidedCatalog, queueFreshApplications } from './findIntake.js';
 import { readAllCompanies } from './findReading.js';
 import {
-  applyReportSummary,
   countTitleMatches,
   emptyReport,
   logRunRejections,
+  logRunSummary,
   sortBoardsByCompanyOrder,
+  summarizeRun,
 } from './findReport.js';
 import { scoreAndRescore } from './findScoring.js';
 import type { FindJobsOptions, JobSearchReport } from './findTypes.js';
@@ -140,8 +141,16 @@ async function runSearch(
   const settings = searchSettings(opts);
   const report = emptyReport();
 
-  const planned = await planSearch(profileId, opts, settings, report);
-  const selection = await selectCompanies(opts, settings, report);
+  const planned = await planSearch(profileId, opts, settings);
+  report.planSource = planned.plan.source;
+  report.roleTitles = planned.plan.roleTitles;
+  report.notes.push(...planned.plan.notes);
+  report.queries = planned.plan.roleTitles.map((query) => ({ query, hits: 0 }));
+
+  const selection = await selectCompanies(opts, settings);
+  report.noSource = selection.noSource;
+  report.recentlyCrawled = selection.recentlyCrawled;
+  report.notes.push(...selection.notes);
   if (opts.dryRun) return reportDryRun(report, selection.companies);
   if (!planned.plan.roleTitles.length) return reportNoRoleTitles(report);
 
@@ -155,7 +164,7 @@ async function runSearch(
 
   if (signal?.aborted) {
     log('search aborted; returning the partial report (leads admitted so far are saved)');
-    await queueFreshApplications(session);
+    if (opts.queueApplications !== false) await queueFreshApplications(session);
     return report;
   }
 
@@ -166,12 +175,30 @@ async function runSearch(
 
   logRunRejections(session.tally);
 
-  countTitleMatches(report, session.fetched, planned.plan, session.intake);
-  applyReportSummary(report, session.tally, selection.companies, planned.target);
-  await scoreAndRescore(profileId, settings.deepScoreTop, selection.companies, session.tally, report, session.progress);
-  // Queue new leads for auto-apply in fast mode (batches of 5, no tailoring),
-  // after deep scoring so the applications see the final scores.
-  await queueFreshApplications(session);
+  report.queries = countTitleMatches(session.fetched, planned.plan, session.intake);
+  const summary = summarizeRun(
+    session.tally,
+    report.boards,
+    selection.companies,
+    planned.target,
+    report.errors.length + session.tally.errors.length,
+  );
+  const { notes, ...fields } = summary;
+  Object.assign(report, fields);
+  report.notes.push(...notes);
+  report.errors.push(...session.tally.errors);
+  logRunSummary(report, session.tally);
+
+  const scoring = await scoreAndRescore(profileId, settings.deepScoreTop, selection.companies, session.tally);
+  report.deepScored = scoring.deepScored;
+  report.errors.push(...scoring.errors);
+  report.rerankedExisting = scoring.rerankedExisting;
+  session.progress.phase = 'done';
+
+  // Queue new leads for auto-apply (batches of 5, no tailoring), after deep
+  // scoring so the applications see the final scores.
+  if (opts.queueApplications !== false) await queueFreshApplications(session);
+  else log('application queuing disabled for this search; the caller creates applications');
 
   return report;
 }

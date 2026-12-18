@@ -5,6 +5,10 @@
  *  - the per-profile lock that stops two searches for one person at once,
  *  - the progress of the latest search, which the discover page polls.
  *
+ * The lock here is a same-process fast guard. The cross-process lock is the
+ * 'running' DiscoveryRun row (findRun.ts), which is what two server processes
+ * sharing a database contend on.
+ *
  * Keeping them out of findJobs.ts means the search logic no longer owns the
  * lifetime of these maps, and boot can clear a stale lock without importing
  * the whole search.

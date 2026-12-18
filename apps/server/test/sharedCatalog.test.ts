@@ -160,6 +160,28 @@ describe('shared catalog with real Postgres', () => {
     expect(await match(p.id, c, reopened)).toBe(0);
   });
 
+  it('remembers a screened-out posting per profile instead of evaluating and counting it again', async () => {
+    const c = await company(); const a = await profile(); const b = await profile();
+    const jobs = await collectSource(c, {}, { fetchJobs: async () => [job('amsterdam', { location: 'Amsterdam, Netherlands' })] });
+    const india = { country: countryByCode('IN') };
+
+    const first = emptyTally();
+    await admit(await openIntake(a.id, india, scoring), c, jobs, first, makeReject(first));
+    expect(first.rejected.otherCountry).toBe(1);
+    expect(await prisma.screenedPosting.count({ where: { profileId: a.id, postingId: jobs[0]!.catalogId! } })).toBe(1);
+
+    // Same profile, same posting: skipped silently, no second rejection.
+    const again = emptyTally();
+    await admit(await openIntake(a.id, india, scoring), c, jobs, again, makeReject(again));
+    expect(again.relevant).toBe(0);
+    expect(Object.values(again.rejected).reduce((sum, n) => sum + n, 0)).toBe(0);
+
+    // The marker is per profile: another person's rules still see the posting.
+    const other = emptyTally();
+    await admit(await openIntake(b.id, india, scoring), c, jobs, other, makeReject(other));
+    expect(other.rejected.otherCountry).toBe(1);
+  });
+
   it('registers an official careers link without fetching a single current vacancy', async () => {
     const slug = randomUUID();
     const read = vi.fn(async (url: string) => ({ url, html: url.endsWith('/careers') ? `<a href="https://jobs.ashbyhq.com/${slug}">Openings</a>` : '<a href="/careers">Careers</a>' }));

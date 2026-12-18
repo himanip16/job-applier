@@ -117,6 +117,7 @@ model Profile {
   matchDigests             MatchDigest[]
   outreachItems            OutreachItem[]
   postingExposures         PostingExposure[]
+  screenedPostings         ScreenedPosting[]
   facts                    ProfileFact[]
   user                     User?                    @relation(fields: [userId], references: [id], onDelete: Cascade)
   resumes                  ResumeFile[]
@@ -548,6 +549,7 @@ model CatalogPosting {
   digestItems        DigestItem[]
   leads              JobLead[]
   exposures          PostingExposure[]
+  screenedBy         ScreenedPosting[]
 
   @@unique([companyId, sourcePostingId])
   @@index([availability, lastSeenAt])
@@ -586,6 +588,29 @@ model PostingExposure {
 
   @@unique([profileId, postingId])
   @@map("posting_exposures")
+}
+
+/// A catalog posting this profile already screened and turned away.
+///
+/// Without it, recovery sweeps and re-reads evaluate the same rejected posting
+/// again, which wastes time and inflates the rejection counts in the report.
+/// Keyed per profile because the rules that rejected it (country, role titles,
+/// years of experience) are per profile - a posting rejected for one person may
+/// be a match for another. Removed (or allowed to expire) once it no longer
+/// applies: see discovery/screenMemory.ts.
+model ScreenedPosting {
+  id         String         @id @default(cuid())
+  profileId  String
+  postingId  String
+  /// The Rejection that turned it away: tooOld, wrongDomain, scoreBelow40, ...
+  reason     String
+  screenedAt DateTime       @default(now())
+  profile    Profile        @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  posting    CatalogPosting @relation(fields: [postingId], references: [id], onDelete: Cascade)
+
+  @@unique([profileId, postingId])
+  @@index([profileId, screenedAt])
+  @@map("screened_postings")
 }
 
 /// An in-app delivery, committed atomically with its items. One per UTC day.

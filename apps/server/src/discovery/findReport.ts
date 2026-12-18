@@ -69,15 +69,21 @@ export function sortBoardsByCompanyOrder(report: JobSearchReport, companies: Tar
  * specialists - so the plan's titles were the real gate; count what each
  * title caught.
  */
-export function countTitleMatches(report: JobSearchReport, fetched: FetchedCompany[], plan: SearchPlan, intake: Intake): void {
+export function countTitleMatches(
+  fetched: FetchedCompany[],
+  plan: SearchPlan,
+  intake: Intake,
+): { query: string; hits: number }[] {
+  const queries = plan.roleTitles.map((query) => ({ query, hits: 0 }));
   log(`counting which planned role matched each of ${fetched.reduce((sum, f) => sum + f.jobs.length, 0)} posting(s)`);
   for (const { jobs } of fetched) {
     for (const job of jobs) {
       if (screen(job, intake.rules)) continue;
-      for (const q of report.queries) if (jobMatchesPlan(job, [q.query], plan.targetSkills)) q.hits++;
+      for (const q of queries) if (jobMatchesPlan(job, [q.query], plan.targetSkills)) q.hits++;
     }
   }
-  log(`title match counts: ${report.queries.map((q) => `"${q.query}"=${q.hits}`).join(', ') || '(no planned roles)'}`);
+  log(`title match counts: ${queries.map((q) => `"${q.query}"=${q.hits}`).join(', ') || '(no planned roles)'}`);
+  return queries;
 }
 
 export const sortedRejections = (tally: IntakeTally): Rejection[] =>
@@ -96,7 +102,7 @@ export function logRunRejections(tally: IntakeTally): void {
 }
 
 /** The report fields that follow from a run's tally and board outcomes. */
-interface RunSummary {
+export interface RunSummary {
   jobsSeen: number;
   jobsFetched: number;
   newLeads: number;
@@ -210,13 +216,19 @@ function buildReport(
   };
 }
 
-/** Write the summary into the report, and log the funnel it describes. */
-export function applyReportSummary(report: JobSearchReport, tally: IntakeTally, companies: TargetCompany[], target?: Country): void {
-  const { notes, ...fields } = buildReport(tally, report.boards, companies, target, report.errors.length + tally.errors.length);
-  Object.assign(report, fields);
-  report.notes.push(...notes);
-  report.errors.push(...tally.errors);
+/** The summary a finished run's tally and board outcomes add up to. */
+export function summarizeRun(
+  tally: IntakeTally,
+  boards: BoardOutcome[],
+  companies: TargetCompany[],
+  target?: Country,
+  errorCount = 0,
+): RunSummary {
+  return buildReport(tally, boards, companies, target, errorCount);
+}
 
+/** Log the funnel the summary describes. */
+export function logRunSummary(report: JobSearchReport, tally: IntakeTally): void {
   log(`${report.newLeads} new lead(s) from ${report.jobsSeen} relevant posting(s)`);
   log(`dropped ${report.skippedOffPlan} not in plan, ${report.skippedWrongDomain} not engineering`);
   log(`  scores: <15=${tally.scoreBands.under15}, 15-24=${tally.scoreBands.from15to24}, 25-39=${tally.scoreBands.from25to39}, 40+=${tally.scoreBands.from40} (cutoff ${tally.scoreCutoff}, ${tally.nearMiss} near miss)`);

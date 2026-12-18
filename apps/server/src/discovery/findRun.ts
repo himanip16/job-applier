@@ -15,9 +15,9 @@ import {
  * live inside one HTTP request: a file save restarts tsx, the socket drops,
  * and the run dies with it. Instead the route starts a DiscoveryRun row and
  * returns immediately; the run writes its progress to that row after every
- * company, and the page polls it. A restart flips 'running' rows to
- * 'interrupted' on boot, and resuming re-reads only the companies that never
- * finished - the rest come back from the catalog.
+ * company, and the page polls it. The running row is the cross-process lock:
+ * a restart leaves it in place, and resuming re-reads only the companies that
+ * never finished - the rest come back from the catalog.
  */
 
 /** The serializable slice of FindJobsOptions a run is started with. */
@@ -34,6 +34,16 @@ export interface FindRunParams {
 const liveRuns = new Set<string>();
 /** Serializes progress writes per run so they land in order. */
 const persistChains = new Map<string, Promise<void>>();
+
+/**
+ * A 'running' row untouched for this long is leftovers from a dead process,
+ * not a live search: the search itself is capped at 20 minutes and progress is
+ * written as companies finish. Until then another process may own it.
+ */
+const RUN_STALE_MS = 25 * 60_000;
+
+const isStaleRun = (run: { updatedAt: Date }, now = Date.now()): boolean =>
+  now - run.updatedAt.getTime() > RUN_STALE_MS;
 
 const asParams = (value: unknown): FindRunParams => {
   const p = (value ?? {}) as Partial<FindRunParams>;
@@ -103,59 +113,72 @@ async function execute(runId: string, profileId: string, params: FindRunParams, 
  * Start a find run, or return the one already running for this profile.
  * With `resume`, the newest interrupted/failed run's finished boards are
  * reused and its stored params are what the new run executes.
+ *
+ * The running DiscoveryRun row is the lock. Check-then-create runs inside a
+ * transaction holding a per-profile advisory lock, so two server processes
+ * cannot both see "no running row" and start one each.
  */
 export async function startFindRun(
   profileId: string,
   body: { resume?: boolean } & FindRunParams,
 ) {
-  const running = await prisma.discoveryRun.findFirst({
-    where: { profileId, kind: 'find', status: 'running' },
-    orderBy: { createdAt: 'desc' },
-  });
-  if (running && liveRuns.has(running.id)) return running;
-  if (running) {
-    // A 'running' row this process does not own is a leftover from a restart.
-    await prisma.discoveryRun.update({
-      where: { id: running.id },
-      data: { status: 'interrupted', finishedAt: new Date() },
-    });
-  }
-
   let params = asParams(body);
   let completedBoards: BoardOutcome[] = [];
   let resumeOf: string | null = null;
 
-  if (body.resume) {
-    const prior = await prisma.discoveryRun.findFirst({
-      where: { profileId, kind: 'find', status: { in: ['interrupted', 'failed'] } },
+  const { run, started } = await prisma.$transaction(async (tx) => {
+    // Cast to text: the function returns void, which Prisma cannot deserialize.
+    await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${profileId})::bigint)::text`;
+    const running = await tx.discoveryRun.findFirst({
+      where: { profileId, kind: 'find', status: 'running' },
       orderBy: { createdAt: 'desc' },
     });
-    if (prior) {
-      params = asParams(prior.params);
-      completedBoards = boardsOf(prior.progress);
-      resumeOf = prior.id;
+    if (running) {
+      // Never interrupt a fresh run because this process has not seen it:
+      // another server may be executing it. Only a stale row is leftovers.
+      if (!isStaleRun(running)) return { run: running, started: false };
+      await tx.discoveryRun.update({
+        where: { id: running.id },
+        data: { status: 'interrupted', finishedAt: new Date() },
+      });
     }
-  }
 
-  const run = await prisma.discoveryRun.create({
-    data: { profileId, kind: 'find', status: 'running', params: params as unknown as Prisma.InputJsonValue, resumeOf },
+    if (body.resume) {
+      const prior = await tx.discoveryRun.findFirst({
+        where: { profileId, kind: 'find', status: { in: ['interrupted', 'failed'] } },
+        orderBy: { createdAt: 'desc' },
+      });
+      if (prior) {
+        params = asParams(prior.params);
+        completedBoards = boardsOf(prior.progress);
+        resumeOf = prior.id;
+      }
+    }
+
+    const created = await tx.discoveryRun.create({
+      data: { profileId, kind: 'find', status: 'running', params: params as unknown as Prisma.InputJsonValue, resumeOf },
+    });
+    return { run: created, started: true };
   });
-  // Background work is never awaited, so its rejection has no owner. Without
-  // this catch an unhandled rejection kills the process and every API call
-  // 500s until it restarts.
-  void execute(run.id, profileId, params, completedBoards).catch((error) => {
-    console.error('[find] run failed outside its own handler', error);
-  });
+
+  if (started) {
+    // Background work is never awaited, so its rejection has no owner. Without
+    // this catch an unhandled rejection kills the process and every API call
+    // 500s until it restarts.
+    void execute(run.id, profileId, params, completedBoards).catch((error) => {
+      console.error('[find] run failed outside its own handler', error);
+    });
+  }
   return run;
 }
 
-/** The newest run for this profile; a 'running' row nobody owns is interrupted. */
+/** The newest run for this profile; a stale 'running' row nobody owns is interrupted. */
 export async function latestFindRun(profileId: string) {
   const run = await prisma.discoveryRun.findFirst({
     where: { profileId, kind: 'find' },
     orderBy: { createdAt: 'desc' },
   });
-  if (run?.status === 'running' && !liveRuns.has(run.id)) {
+  if (run?.status === 'running' && !liveRuns.has(run.id) && isStaleRun(run)) {
     // Best effort: a status read should still answer if this opportunistic
     // status flip loses a race with another process (P2025) or the write
     // pool is busy under a running search.
@@ -171,10 +194,16 @@ export async function latestFindRun(profileId: string) {
   return run;
 }
 
-/** Boot: every 'running' row belongs to a process that no longer exists. */
+/**
+ * Boot: interrupt 'running' rows that are clearly dead.
+ *
+ * Only stale rows are touched. In a multi-process deployment another server may
+ * still be executing a fresh run, so "this process just started" is not proof
+ * that every running row is dead.
+ */
 export async function interruptStaleFindRuns(): Promise<void> {
   await prisma.discoveryRun.updateMany({
-    where: { kind: 'find', status: 'running' },
+    where: { kind: 'find', status: 'running', updatedAt: { lt: new Date(Date.now() - RUN_STALE_MS) } },
     data: { status: 'interrupted', finishedAt: new Date() },
   });
 }

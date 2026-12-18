@@ -14,8 +14,7 @@ class RunBus extends EventEmitter {
     message: string,
     data?: unknown,
   ): Promise<void> {
-    const at = new Date();
-    await prisma.applicationEvent.create({
+    const row = await prisma.applicationEvent.create({
       data: {
         applicationId,
         type,
@@ -23,12 +22,19 @@ class RunBus extends EventEmitter {
         data: (data ?? undefined) as never,
       },
     });
-    const evt: RunEvent = { applicationId, type, message, data, at: at.toISOString() };
+    const evt: RunEvent = {
+      id: row.id,
+      applicationId,
+      type,
+      message,
+      data,
+      at: row.createdAt.toISOString(),
+    };
     this.emit('event', evt);
     this.emit(`app:${applicationId}`, evt);
     // Mirror to stdout so the CLI path is usable without the UI.
     const tag = type.padEnd(16);
-    process.stdout.write(`[${at.toISOString()}] ${tag} ${message}\n`);
+    process.stdout.write(`[${evt.at}] ${tag} ${message}\n`);
   }
 }
 

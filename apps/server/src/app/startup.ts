@@ -9,6 +9,7 @@ import { startApplicationWorker } from '../automation/workerRuntime.js';
 import { initNotificationService } from '../engine/notificationService.js';
 import { interruptStaleFindRuns } from '../discovery/findRun.js';
 import { clearStaleSearchLocks } from '../discovery/searchRunState.js';
+import { pruneScreenedPostings } from '../discovery/screenMemory.js';
 
 /**
  * Load persistent state before accepting requests. In particular, saved keys
@@ -32,6 +33,13 @@ export async function prepareRuntime() {
 
   // Clear any stale in-memory search locks (though they should be cleared on process restart anyway)
   clearStaleSearchLocks();
+
+  // Screening memory only has to outlive the postings it describes; drop the rest.
+  const prunedScreens = await pruneScreenedPostings().catch((error) => {
+    logger.error({ error }, 'Pruning screening memory failed');
+    return 0;
+  });
+  if (prunedScreens) logger.info({ pruned: prunedScreens }, 'Pruned expired screening memory');
 }
 
 /** Start background work only after the process is listening. */

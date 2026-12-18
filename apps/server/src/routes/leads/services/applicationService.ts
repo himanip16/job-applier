@@ -11,7 +11,8 @@ import { validateApplicationEligibility } from '../../../engine/validation/index
 import { learnFromDecision } from '../../../discovery/scoring.js';
 import { adapterFor } from '../../../ats/registry.js';
 import { activeRuns } from '../../../engine/queue.js';
-import { enqueue } from '../../../engine/queue.js';
+import { logger } from '../../../lib/logger.js';
+import { autoApplyLeads } from '../../../automation/autoApply.js';
 
 export interface PrepareApplicationOptions {
   requiresReview?: boolean;
@@ -56,12 +57,17 @@ export async function prepareApplication(
   const { requiresReview, writeCoverLetter, manual = true, fastMode = false } = opts;
   // In fast mode, default to no review for speed
   const actualRequiresReview = requiresReview ?? !fastMode;
+  logger.info(
+    { profileId, leadId, requiresReview: actualRequiresReview, writeCoverLetter, manual, fastMode },
+    '[apply] Preparing application',
+  );
 
   // ========== READ-ONLY CHECKS (no side effects) ==========
 
   // 1. Validate profile before proceeding
   const validation = await validateProfile(profileId);
   if (!validation.valid) {
+    logger.warn({ profileId, leadId, missing: validation.missing }, '[apply] Profile incomplete; refusing to prepare');
     return { code: 400, error: `Profile incomplete: ${validation.missing.join(', ')}`, reasonCode: 'PROFILE_INCOMPLETE' };
   }
 
@@ -70,8 +76,13 @@ export async function prepareApplication(
     where: { id: leadId },
   });
   if (!lead || lead.profileId !== profileId) {
+    logger.warn({ profileId, leadId }, '[apply] Lead not found or not owned by this profile');
     return { code: 404, error: 'Not found', reasonCode: 'NOT_FOUND' };
   }
+  logger.info(
+    { profileId, leadId, title: lead.title, company: lead.companyName, score: lead.score, ats: lead.ats, url: lead.url },
+    '[apply] Lead loaded',
+  );
 
   // 3. Check for existing application (DB status guard against re-queueing)
   const existingApp = await prisma.application.findFirst({
@@ -83,8 +94,10 @@ export async function prepareApplication(
   });
 
   if (existingApp) {
+    logger.info({ profileId, leadId, applicationId: existingApp.id, status: existingApp.status, submittedAt: existingApp.submittedAt }, '[apply] An application already exists for this job');
     // Only allow reset from FAILED or CANCELLED to prevent double-submission
     if (existingApp.status === 'SUBMITTED') {
+      logger.warn({ profileId, applicationId: existingApp.id }, '[apply] Already applied; refusing');
       return {
         code: 409,
         error: 'You already applied to this job.',
@@ -98,9 +111,11 @@ export async function prepareApplication(
     if (ACTIVE_STATUSES.has(existingApp.status)) {
       // If it's actively running, return the existing application
       if (activeRuns().includes(existingApp.id)) {
+        logger.info({ profileId, applicationId: existingApp.id }, '[apply] Application is already running; returning it');
         return { applicationId: existingApp.id, alreadyRunning: true };
       }
       // Otherwise block re-queueing
+      logger.warn({ profileId, applicationId: existingApp.id, status: existingApp.status }, '[apply] Application is active but not running; refusing to re-queue');
       return {
         code: 409,
         error: `Application already exists with status: ${existingApp.status}. Only FAILED or CANCELLED applications can be retried.`,
@@ -115,11 +130,13 @@ export async function prepareApplication(
         applicationId: existingApp.id,
       };
     }
+    logger.info({ profileId, applicationId: existingApp.id, status: existingApp.status }, '[apply] Existing application is retryable; continuing');
   }
 
   // 4. Check for scheduled interviews at the same company
   const interviewCheck = await hasScheduledInterview(profileId, lead.companyName);
   if (interviewCheck.hasInterview) {
+    logger.info({ profileId, leadId, company: lead.companyName, applicationId: interviewCheck.applicationId }, '[apply] Interview already scheduled at this company; refusing');
     return {
       code: 409,
       error: 'You already have a scheduled interview at this company.',
@@ -130,6 +147,7 @@ export async function prepareApplication(
   }
 
   // 5. Run comprehensive validation checks (only enforced for bulk apply, manual can override)
+  logger.debug({ profileId, leadId, manual }, '[apply] Running eligibility validation');
   const eligibilityCheck = await validateApplicationEligibility(
     profileId,
     {
@@ -147,12 +165,17 @@ export async function prepareApplication(
 
   if (!eligibilityCheck.allPassed) {
     const failures = eligibilityCheck.results.filter((r) => !r.passed);
+    logger.warn(
+      { profileId, leadId, dryRun: eligibilityCheck.isDryRun, failures: failures.map((f) => ({ category: f.category, reason: f.reason })) },
+      '[apply] Eligibility validation failed; refusing',
+    );
     return {
       code: 400,
       error: `Application validation failed: ${failures.map((f) => f.reason).join('; ')}`,
       reasonCode: 'VALIDATION_FAILED',
     };
   }
+  logger.info({ profileId, leadId, dryRun: eligibilityCheck.isDryRun, checks: eligibilityCheck.results.length }, '[apply] Eligibility validation passed');
 
   // ========== TRANSACTIONAL WRITES (claim last, all atomic) ==========
 
@@ -167,6 +190,7 @@ export async function prepareApplication(
     // 6. Atomically claim the lead to prevent race conditions
     const claim = await claimLeadForApplication(profileId, leadId);
     if (!claim.success) {
+      logger.warn({ profileId, leadId, code: claim.code, reason: claim.reason }, '[apply] Could not claim the lead');
       if (claim.reason?.includes('Already applied')) {
         // Find the existing application (may have been created by another process)
         const existing = await tx.application.findFirst({
@@ -188,6 +212,7 @@ export async function prepareApplication(
       }
       return { code: 409, error: claim.reason || 'Cannot apply to this job', reasonCode: claim.code };
     }
+    logger.info({ profileId, leadId }, '[apply] Lead claimed');
 
     // 7. Create or update job record
     const adapter = adapterFor(lead.url);
@@ -203,6 +228,7 @@ export async function prepareApplication(
       },
       update: { descriptionText: lead.descriptionText ?? undefined },
     });
+    logger.info({ profileId, leadId, jobId: job.id, ats: adapter.id }, '[apply] Job record ready');
 
     // 8. Create or update application (only reset from FAILED/CANCELLED)
     const application = await tx.application.upsert({
@@ -216,6 +242,10 @@ export async function prepareApplication(
         writeCoverLetter,
       },
     });
+    logger.info(
+      { profileId, leadId, applicationId: application.id, jobId: job.id, requiresReview: actualRequiresReview, writeCoverLetter },
+      '[apply] Application created/reset to QUEUED',
+    );
 
     // 9. Update lead status
     await tx.jobLead.update({
@@ -224,14 +254,22 @@ export async function prepareApplication(
       // started. syncLead moves it on when the run ends.
       data: { status: 'SHORTLISTED', applicationId: application.id, decidedAt: new Date() },
     });
+    logger.debug({ profileId, leadId, applicationId: application.id }, '[apply] Lead marked SHORTLISTED');
 
     // 10. Learn from decision (after commit, so it doesn't block the transaction)
     // Note: learnFromDecision is called outside the transaction to avoid blocking
     return { applicationId: application.id };
   });
 
+  if ('code' in result) {
+    logger.warn({ profileId, leadId, code: result.code, reasonCode: 'reasonCode' in result ? result.reasonCode : undefined }, '[apply] Preparation failed');
+  } else {
+    logger.info({ profileId, leadId, applicationId: result.applicationId }, '[apply] Application prepared successfully');
+  }
+
   // Learn from decision after successful transaction (fire and forget to not block response)
   if (!('code' in result)) {
+    logger.debug({ profileId, leadId }, '[apply] Recording decision feedback');
     void learnFromDecision({
       profileId,
       job: leadData,
@@ -265,12 +303,17 @@ export async function autoApply(
   const BATCH_SIZE = 5;
   let queued = 0;
   let failed = 0;
+  logger.info({ profileId, leads: leadIds.length, batchSize: BATCH_SIZE }, '[apply] Auto-apply starting');
 
   // Process in batches of ~5 for parallelism
   for (let i = 0; i < leadIds.length; i += BATCH_SIZE) {
     const batch = leadIds.slice(i, i + BATCH_SIZE);
+    const batchNumber = Math.floor(i / BATCH_SIZE) + 1;
+    const batchCount = Math.ceil(leadIds.length / BATCH_SIZE);
+    logger.info({ profileId, batch: batchNumber, batchCount, size: batch.length, queued, failed }, '[apply] Processing auto-apply batch');
     const results = await Promise.allSettled(
       batch.map(async (leadId) => {
+        logger.debug({ profileId, leadId }, '[apply] Auto-apply preparing lead');
         const prepared = await prepareApplication(profileId, leadId, {
           requiresReview: false,
           writeCoverLetter: false,
@@ -280,24 +323,38 @@ export async function autoApply(
 
         // Skip if error or already running
         if ('code' in prepared || prepared.alreadyRunning) {
+          logger.info(
+            { profileId, leadId, code: 'code' in prepared ? prepared.code : undefined, reasonCode: 'code' in prepared ? prepared.reasonCode : undefined, alreadyRunning: 'code' in prepared ? undefined : prepared.alreadyRunning },
+            '[apply] Auto-apply skipped lead',
+          );
           return { success: false };
         }
 
         // Enqueue without tailoring for speed
+        logger.info({ profileId, leadId, applicationId: prepared.applicationId }, '[apply] Auto-apply enqueuing application');
         await enqueue(prepared.applicationId, { tailor: false });
         return { success: true };
       }),
     );
 
     // Count results
+    let batchQueued = 0;
+    let batchFailed = 0;
     for (const result of results) {
       if (result.status === 'fulfilled' && result.value.success) {
         queued++;
+        batchQueued++;
       } else {
         failed++;
+        batchFailed++;
+        if (result.status === 'rejected') {
+          logger.error({ profileId, error: result.reason }, '[apply] Auto-apply batch item rejected');
+        }
       }
     }
+    logger.info({ profileId, batch: batchNumber, batchQueued, batchFailed, queued, failed }, '[apply] Auto-apply batch finished');
   }
 
+  logger.info({ profileId, queued, failed, total: leadIds.length }, '[apply] Auto-apply finished');
   return { queued, failed };
 }

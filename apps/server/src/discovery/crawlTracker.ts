@@ -23,6 +23,7 @@ const RECRAWL_MS: Record<string, number> = {
   greenhouse: 5 * 60_000,
   lever: 5 * 60_000,
   ashby: 5 * 60_000,
+  workable: 5 * 60_000,
   workday: 30 * 60_000,
   oracle: 15 * 60_000,
 };

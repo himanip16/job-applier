@@ -1,4 +1,4 @@
-import { prisma, type AppStatus } from '../lib/db.js';
+import { prisma, type AppStatus, type Prisma } from '../lib/db.js';
 import { config } from '../lib/config.js';
 import { validateApplicationEligibility } from './validation/index.js';
 import { isEmergencyKillSwitchActive } from './killSwitch.js';
@@ -122,7 +122,21 @@ export async function claimLeadForApplication(
   profileId: string,
   leadId: string,
 ): Promise<{ success: boolean; reason?: string; code?: string; applicationId?: string }> {
-  return prisma.$transaction(async (tx) => {
+  return prisma.$transaction((tx) => claimLeadInTransaction(tx, profileId, leadId));
+}
+
+/**
+ * The claim itself, on a caller's transaction.
+ *
+ * Auto-apply needs the claim to happen under the same row lock as the daily
+ * and per-run limit checks; opening a second transaction inside that one would
+ * both break the guarantee and risk a lock-order cycle.
+ */
+export async function claimLeadInTransaction(
+  tx: Prisma.TransactionClient,
+  profileId: string,
+  leadId: string,
+): Promise<{ success: boolean; reason?: string; code?: string; applicationId?: string }> {
     const lead = await tx.jobLead.findUnique({
       where: { id: leadId },
       select: {
@@ -223,7 +237,6 @@ export async function claimLeadForApplication(
     }
 
     return { success: true };
-  });
 }
 
 /**

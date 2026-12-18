@@ -138,6 +138,9 @@ export async function admitUndecidedCatalog(session: RunSession, targets: Target
   const byCompany = new Map<string, { company: { id: string; name: string }; jobs: DiscoveredJob[] }>();
   for (const row of postings) {
     if (state.offeredCatalogIds.has(row.id)) continue;
+    // Already screened and rejected for this profile: admitting it again only
+    // burns time and adds phantom rejections to the report.
+    if (intake.screened.has(row.id)) continue;
     const company = companyById.get(row.companyId)!;
     const job = fromCatalog(row, company);
     const urlKey = postingUrlKey(job.url);

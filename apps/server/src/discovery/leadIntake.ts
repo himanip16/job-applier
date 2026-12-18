@@ -4,6 +4,7 @@ import type { DeepScoreEntry } from './deepScore.js';
 import { canonicalUrl } from './jobSearchUtils.js';
 import { postingUrlKey } from './postingIdentity.js';
 import { type IntakeRules, noteExample, type Rejection, screen } from './screening.js';
+import { rememberScreenedPostings, screenedPostingIds } from './screenMemory.js';
 import { locationPenalty } from './leadCleanup.js';
 import { type ScoringContext, scoreLexically, serialiseReasons } from './scoring.js';
 import type { DiscoveredJob } from './sources/index.js';
@@ -109,17 +110,24 @@ export interface Intake {
   knownPostings: Set<string>;
   /** postingUrlKey and sameJobKey of postings dismissed, saved or applied to, under whatever URL. */
   decidedJobs: Set<string>;
+  /**
+   * Catalog posting ids this profile already screened and rejected. Skipped
+   * silently: counting them as rejections again is exactly the inflated report
+   * this exists to prevent. Grows as this run rejects postings.
+   */
+  screened: Set<string>;
 }
 
 export async function openIntake(profileId: string, rules: IntakeRules, scoring: ScoringContext): Promise<Intake> {
-  const [rows, decided] = await Promise.all([
+  const [rows, decided, screened] = await Promise.all([
     prisma.jobLead.findMany({ where: { profileId }, select: { url: true, postingId: true } }),
     decidedPostings(profileId),
+    screenedPostingIds(profileId),
   ]);
   const known = new Set(rows.map((l) => postingUrlKey(l.url)));
   // Includes runs started from a pasted URL, which never had a lead.
   for (const url of decided.urls) known.add(postingUrlKey(url));
-  return { profileId, rules: { ...rules, candidateYears: scoring.candidateYears }, scoring, known, knownPostings: new Set(rows.flatMap(r => r.postingId ? [r.postingId] : [])), decidedJobs: decided.jobs };
+  return { profileId, rules: { ...rules, candidateYears: scoring.candidateYears }, scoring, known, knownPostings: new Set(rows.flatMap(r => r.postingId ? [r.postingId] : [])), decidedJobs: decided.jobs, screened };
 }
 
 /** Rows per insert: 14 columns a row keeps this far under Postgres's 65,535 bind parameters. */
@@ -145,10 +153,15 @@ export async function admit(
   reject: RejectFn,
 ): Promise<number> {
   const pending: PendingLead[] = [];
+  const screenedOut: Array<{ postingId: string; reason: string }> = [];
   for (const job of jobs) {
+    // Already evaluated and turned away for this profile: skip before the
+    // rules run, and without counting it as a rejection again.
+    if (job.catalogId && intake.screened.has(job.catalogId)) continue;
     const rejection = screen(job, intake.rules);
     if (rejection) {
       reject(rejection, company, job.title);
+      if (job.catalogId) screenedOut.push({ postingId: job.catalogId, reason: rejection });
       continue;
     }
     tally.relevant++;
@@ -208,6 +221,11 @@ export async function admit(
     });
   }
 
+  if (screenedOut.length) {
+    await rememberScreenedPostings(intake.profileId, screenedOut);
+    for (const p of screenedOut) intake.screened.add(p.postingId);
+  }
+
   let saved = 0;
   for (let i = 0; i < pending.length; i += INSERT_BATCH) {
     saved += await insertLeads(pending.slice(i, i + INSERT_BATCH), tally, company, reject);
@@ -249,12 +267,18 @@ export async function admitRanked(
   // queue short while other candidates waited.
   const seenUrls = new Set<string>();
   const seenPostings = new Set<string>();
+  // Rejections worth remembering: a posting's merits, not the queue's state.
+  // alreadySeen is covered by leads and decidedJobs; queueFull may get a slot next run.
+  const screenedOut: Array<{ postingId: string; reason: string }> = [];
 
   for (const item of allItems) {
+    // Screened and rejected for this profile already: do not evaluate or count it again.
+    if (item.job.catalogId && intake.screened.has(item.job.catalogId)) continue;
     const rejection = screen(item.job, intake.rules);
     if (rejection) {
       reject(rejection, item.company, item.job.title);
       rejected.push({ company: item.company, job: item.job, reason: rejection });
+      if (item.job.catalogId) screenedOut.push({ postingId: item.job.catalogId, reason: rejection });
       continue;
     }
     const urlKey = postingUrlKey(item.job.url);
@@ -278,6 +302,7 @@ export async function admitRanked(
     if (score < scoreThreshold) {
       reject('scoreBelow40', item.company, item.job.title);
       rejected.push({ company: item.company, job: item.job, reason: 'scoreBelow40' });
+      if (item.job.catalogId) screenedOut.push({ postingId: item.job.catalogId, reason: 'scoreBelow40' });
       continue;
     }
     if (seenUrls.has(urlKey) || (item.job.catalogId && seenPostings.has(item.job.catalogId))) {
@@ -288,6 +313,11 @@ export async function admitRanked(
     seenUrls.add(urlKey);
     if (item.job.catalogId) seenPostings.add(item.job.catalogId);
     candidates.push({ ...item, score });
+  }
+
+  if (screenedOut.length) {
+    await rememberScreenedPostings(intake.profileId, screenedOut);
+    for (const p of screenedOut) intake.screened.add(p.postingId);
   }
 
   // Sort candidates: by newest in fast mode, by score otherwise

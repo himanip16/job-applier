@@ -112,6 +112,11 @@ export interface ReadTools {
 /** The search-scoped browser: one page, one crawl at a time, closed with the run. */
 export interface SearchBrowser {
   fetch(company: TargetCompany, hints: FetchHints): Promise<DiscoveredJob[]>;
+  /** HTTP from inside the page, for sites that challenge plain fetch (Cloudflare). */
+  fetchJson(
+    url: string,
+    init?: { method?: string; headers?: Record<string, string>; body?: string },
+  ): Promise<{ status: number; text: string; retryAfter: string | null }>;
   statsFor(handle: string): CareersPageStats | undefined;
   close(): Promise<void>;
 }
@@ -137,6 +142,33 @@ function createSearchBrowser(): SearchBrowser {
     return run;
   };
 
+  /**
+   * Run an HTTP request from inside the page, sharing the one-page queue with
+   * the careers crawl. The API is same-origin with the careers site, so the
+   * page is first put on that tenant's site: that is where the browser picks
+   * up Cloudflare clearance and the site cookies a bare fetch never has.
+   */
+  const fetchJson = async (
+    url: string,
+    init?: { method?: string; headers?: Record<string, string>; body?: string },
+  ): Promise<{ status: number; text: string; retryAfter: string | null }> => {
+    const run = pageQueue.then(async () => {
+      searchPage ??= await newPage();
+      const target = new URL(url);
+      if (new URL(searchPage.url()).origin !== target.origin) {
+        // /wday/cxs/<tenant>/<site>/... - the site path is what the careers URL uses.
+        const site = target.pathname.split('/')[4];
+        await searchPage.goto(site ? `${target.origin}/${site}` : target.origin, { waitUntil: 'domcontentloaded' });
+      }
+      return searchPage.evaluate(async ({ url, init }) => {
+        const res = await fetch(url, init);
+        return { status: res.status, text: await res.text(), retryAfter: res.headers.get('retry-after') };
+      }, { url, init });
+    });
+    pageQueue = run.catch(() => {});
+    return run;
+  };
+
   return {
     fetch: async (company, hints) => {
       if (company.source === 'careers-page') return crawlWithBrowser(company.handle);
@@ -144,6 +176,7 @@ function createSearchBrowser(): SearchBrowser {
       if (!source) throw new Error(`No crawler registered for "${company.source}"`);
       return source.fetchJobs(company.handle, hints);
     },
+    fetchJson,
     statsFor: (handle) => careersStats.get(handle),
     close: async () => {
       if (!searchPage) return;
@@ -232,6 +265,7 @@ async function readOneCompany(run: ReadRun, tools: ReadTools, company: TargetCom
     const hints: FetchHints = {
       queries: boardSearchTitles(run.plan.roleTitles),
       country: run.target,
+      browserFetch: tools.browser.fetchJson,
       onWarning: (message) => {
         outcome.warnings ??= [];
         if (!outcome.warnings.includes(message)) outcome.warnings.push(message);

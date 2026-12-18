@@ -20,7 +20,7 @@ describe('distributedLock', () => {
     // Clean up any existing leases
     await prisma.schedulerLease.deleteMany();
     // Release any advisory locks
-    await prisma.$queryRaw`SELECT pg_advisory_unlock_all()`;
+    await prisma.$queryRaw`SELECT pg_advisory_unlock_all()::text`;
   });
 
   afterAll(async () => {

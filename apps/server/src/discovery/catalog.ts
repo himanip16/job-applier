@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { prisma, Prisma, type CatalogPosting } from '../lib/db.js';
 import { crawlCompany } from './crawlCompany.js';
+import { recrawlAfter } from './crawlTracker.js';
 import { wrongDomain } from './leadCleanup.js';
 import { extractEvidence } from './evidence.js';
 import { sourcePostingId } from './postingIdentity.js';
@@ -8,9 +9,6 @@ import { sourceById, type DiscoveredJob, type FetchHints } from './sources/index
 import type { WorkMode } from './sources/text.js';
 
 export interface CatalogCompany { id: string; name: string; source: string; handle: string }
-export const CATALOG_TTL = 4 * 3_600_000;
-/** Fast TTL for API sources (Greenhouse, Lever, Ashby, Workable) - 5 minutes */
-export const FAST_CATALOG_TTL = 5 * 60_000;
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const date = (value?: Date) => value && Number.isFinite(value.getTime()) ? value : null;
 const json = (value: unknown): Prisma.InputJsonValue => JSON.parse(JSON.stringify(value));
@@ -76,9 +74,9 @@ async function collect(
   await prisma.sourceSnapshot.upsert({ where, create: { companyId: company.id, scopeKey: scope.key, scope: json(scope.scope) }, update: {} });
   const token = randomUUID();
   // Database lease coalesces requests from separate server processes as well.
-  // Use fast TTL for API sources (Greenhouse, Lever, Ashby, Workable)
-  const isApiSource = ['greenhouse', 'lever', 'ashby', 'workable'].includes(company.source);
-  const ttl = isApiSource ? FAST_CATALOG_TTL : CATALOG_TTL;
+  // The recrawl window is the single freshness rule: selectCompanies already
+  // skips a company read within it, so the snapshot must never outlive it.
+  const ttl = recrawlAfter(company.source);
   for (;;) {
     const snapshot = await prisma.sourceSnapshot.findUniqueOrThrow({ where });
     if (snapshot.fetchedAt && ((!opts.force && Date.now() - snapshot.fetchedAt.getTime() < ttl) || snapshot.fetchedAt >= started)) {

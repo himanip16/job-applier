@@ -150,8 +150,13 @@ async function autoApplyToHighScoringJobs(profileId: string, email: string): Pro
   );
 
   let appliedCount = 0;
+  let skippedCount = 0;
   for (const lead of leads) {
     const appLogger = createApplicationLogger(undefined, undefined, lead.companyName, lead.ats);
+    appLogger.info(
+      { title: lead.title, score: lead.score, location: lead.location },
+      '[scheduler] Evaluating lead for auto-apply',
+    );
     try {
       // Run comprehensive validation checks before auto-apply
       const eligibilityCheck = await validateApplicationEligibility(
@@ -169,6 +174,7 @@ async function autoApplyToHighScoringJobs(profileId: string, email: string): Pro
 
       if (!eligibilityCheck.allPassed) {
         const failures = eligibilityCheck.results.filter((r) => !r.passed);
+        skippedCount++;
         appLogger.warn(
           { title: lead.title, failures: failures.map((f) => ({ category: f.category, reason: f.reason })) },
           '[scheduler] Skipping lead - validation failed',
@@ -190,16 +196,19 @@ async function autoApplyToHighScoringJobs(profileId: string, email: string): Pro
 
         continue;
       }
+      appLogger.info({ title: lead.title, dryRun: eligibilityCheck.isDryRun }, '[scheduler] Lead passed validation');
 
       // Atomically claim the lead to prevent race conditions
       const claim = await claimLeadForApplication(profileId, lead.id);
       if (!claim.success) {
+        skippedCount++;
         appLogger.warn(
           { title: lead.title, reason: claim.reason },
           '[scheduler] Skipping lead - claim failed',
         );
         continue;
       }
+      appLogger.info({ title: lead.title }, '[scheduler] Lead claimed');
 
       // Create or update job record
       const adapter = adapterFor(lead.url);
@@ -215,10 +224,12 @@ async function autoApplyToHighScoringJobs(profileId: string, email: string): Pro
         },
         update: { descriptionText: lead.descriptionText ?? undefined },
       });
+      appLogger.info({ title: lead.title, jobId: job.id, ats: adapter.id }, '[scheduler] Job record ready');
 
       // Check for scheduled interviews at the same company
       const interviewCheck = await hasScheduledInterview(profileId, job.company);
       if (interviewCheck.hasInterview) {
+        skippedCount++;
         appLogger.info(
           { title: lead.title, company: job.company, existingApplicationId: interviewCheck.applicationId },
           '[scheduler] Skipping lead - already has scheduled interview at this company',
@@ -250,6 +261,10 @@ async function autoApplyToHighScoringJobs(profileId: string, email: string): Pro
           nextRetryAt: null,
         },
       });
+      appLogger.info(
+        { title: lead.title, applicationId: application.id, dryRun: eligibilityCheck.isDryRun },
+        '[scheduler] Application created and marked executable',
+      );
 
       // Update lead status
       await prisma.jobLead.update({
@@ -297,6 +312,7 @@ async function autoApplyToHighScoringJobs(profileId: string, email: string): Pro
         '[scheduler] Auto-applied to lead',
       );
     } catch (err) {
+      skippedCount++;
       appLogger.error(
         { err, title: lead.title },
         '[scheduler] Failed to auto-apply to lead',
@@ -304,7 +320,7 @@ async function autoApplyToHighScoringJobs(profileId: string, email: string): Pro
     }
   }
 
-  profileLogger.info({ appliedCount }, '[scheduler] Auto-apply completed');
+  profileLogger.info({ appliedCount, skippedCount, considered: leads.length }, '[scheduler] Auto-apply completed');
 }
 
 /**

@@ -70,7 +70,7 @@ async function gatherInventory(userId: string, profileId: string | null) {
     sessions, passwordResets, applications, answers, facts, resumes,
     automationRuns, automationSchedule, applicationBudgets, autoApplyDecisions,
     companyExclusions, interviewPrepBanks, conversations, linkedinSyncs,
-    matchDigests, postingExposures, validationResults,
+    matchDigests, postingExposures, screenedPostings, validationResults,
     jobLeads, preferenceSignals, tailoredResumes, contacts, outreachItems,
     outreachMessages, lLMUsage, digestItems, personalSettings,
   ] = await Promise.all([
@@ -90,6 +90,7 @@ async function gatherInventory(userId: string, profileId: string | null) {
     pid ? prisma.linkedInSync.count({ where: { profileId: pid } }) : 0,
     pid ? prisma.matchDigest.count({ where: { profileId: pid } }) : 0,
     pid ? prisma.postingExposure.count({ where: { profileId: pid } }) : 0,
+    pid ? prisma.screenedPosting.count({ where: { profileId: pid } }) : 0,
     pid ? prisma.validationResult.count({ where: { profileId: pid } }) : 0,
     pid ? prisma.jobLead.count({ where: { profileId: pid } }) : 0,
     pid ? prisma.preferenceSignal.count({ where: { profileId: pid } }) : 0,
@@ -126,7 +127,7 @@ async function gatherInventory(userId: string, profileId: string | null) {
     companyExclusions, interviewPrepBanks, conversations, linkedinSyncs,
     matchDigests, postingExposures, validationResults,
     jobLeads, preferenceSignals, tailoredResumes, contacts, outreachItems,
-    outreachMessages, lLMUsage, digestItems, personalSettings,
+    outreachMessages, lLMUsage, digestItems, personalSettings, screenedPostings,
     activeApplications, runningAutomation, scheduleEnabled,
   };
 }
@@ -236,7 +237,7 @@ export async function deleteAccount(email: string, opts: { yes?: boolean } = {})
   console.log(`Profile data: ${inventory.applications} applications, ${inventory.answers} answers, ` +
     `${inventory.facts} facts, ${inventory.resumes} resumes`);
   console.log(`Discovery/outreach: ${inventory.jobLeads} leads, ${inventory.matchDigests} digests, ` +
-    `${inventory.postingExposures} exposures, ${inventory.contacts} contacts, ` +
+    `${inventory.postingExposures} exposures, ${inventory.screenedPostings} screened, ${inventory.contacts} contacts, ` +
     `${inventory.outreachItems} outreach items, ${inventory.outreachMessages} outreach messages, ` +
     `${inventory.conversations} conversations, ${inventory.linkedinSyncs} LinkedIn syncs`);
   console.log(`Automation: ${inventory.automationRuns} runs, ${inventory.automationSchedule} schedule, ` +
