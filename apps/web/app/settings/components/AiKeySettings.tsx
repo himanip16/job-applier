@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api } from '../../../lib/api';
+import { friendlyError } from '../../../lib/errors';
 import s from '../settings.module.css';
 import type { KeyRow, Provider, SettingsResponse } from '../types';
 import { detectProvider, PROVIDERS } from '../utils';
@@ -33,7 +34,7 @@ export function AiKeySettings({
       if (done) setMessage({ ok: true, text: done });
       await onChange();
     } catch (error) {
-      setMessage({ ok: false, text: (error as Error).message });
+      setMessage({ ok: false, text: friendlyError(error, { title: "Couldn't update the key" }) });
     } finally {
       setBusy(null);
     }
@@ -73,7 +74,7 @@ export function AiKeySettings({
         setMessage({ ok: false, text: `${row.name} failed: ${result.reason}` });
       }
     } catch (error) {
-      setMessage({ ok: false, text: (error as Error).message });
+      setMessage({ ok: false, text: friendlyError(error, { title: `Couldn't test ${row.name}` }) });
     } finally {
       setBusy(null);
     }
@@ -196,7 +197,7 @@ function AddKey({ existing, onCancel, onSaved }: { existing: KeyRow[]; onCancel:
       });
       if (seq === testSeq.current) setValidation(result);
     } catch (reason) {
-      if (seq === testSeq.current) setValidation({ valid: false, reason: (reason as Error).message });
+      if (seq === testSeq.current) setValidation({ valid: false, reason: friendlyError(reason, { title: "Couldn't test that key" }) });
     } finally {
       if (seq === testSeq.current) setTesting(false);
     }
@@ -229,7 +230,7 @@ function AddKey({ existing, onCancel, onSaved }: { existing: KeyRow[]; onCancel:
         setMessage({ ok: false, text: 'Key saved but not activated. It failed validation. Activate another key or delete and re-add this one.' });
       }
     } catch (reason) {
-      setError((reason as Error).message);
+      setError(friendlyError(reason, { title: "Couldn't save that key" }));
     } finally {
       setBusy(false);
     }

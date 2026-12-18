@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { api } from '../../lib/api';
+import { friendlyError } from '../../lib/errors';
 import { Icon } from '../../components/Icon';
 import s from './profile.module.css';
 
@@ -93,7 +94,7 @@ export function JobSearchFocus({ facts, onError }: { facts: Fact[]; onError: (me
       setSaved(next);
       setStatus('Saved — your next search will use this focus.');
     } catch (error) {
-      onError((error as Error).message);
+      onError(friendlyError(error, { title: "Couldn't save your job-search focus" }));
     } finally {
       setSaving(false);
     }

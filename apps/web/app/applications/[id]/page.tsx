@@ -3,6 +3,7 @@
 import { use, useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { API, api } from '../../../lib/api';
+import { friendlyError } from '../../../lib/errors';
 import { Loading } from '../../../components/Loading';
 import {
   QuestionField,
@@ -91,7 +92,7 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
       // Once the page has loaded, a failed refresh (the API restarting, say)
       // keeps what is on screen; only a first load with nothing to show errors.
       .catch((e) => setDetail((cur) => {
-        if (!cur) setError(e.message);
+        if (!cur) setError(friendlyError(e, { title: "Couldn't load this application" }));
         return cur;
       })),
     [id],
@@ -312,7 +313,7 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
                     });
                     await refresh();
                   } catch (e) {
-                    setActionError(`Could not mark it as submitted: ${(e as Error).message}. Try again in a moment.`);
+                    setActionError(friendlyError(e, { title: 'Could not mark it as submitted' }));
                   }
                 }}
                 style={{ fontSize: '.9rem', padding: '.5rem 1rem' }}
@@ -330,7 +331,7 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
                     await api(`/api/applications/${id}/start`, { method: 'POST' });
                     await refresh();
                   } catch (e) {
-                    setActionError(`Could not start: ${(e as Error).message}. Try again in a moment.`);
+                    setActionError(friendlyError(e, { title: 'Could not start this run' }));
                   }
                 }}
                 style={{ fontSize: '.9rem', padding: '.5rem 1rem' }}
@@ -351,7 +352,7 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
                     });
                     await refresh();
                   } catch (e) {
-                    setActionError(`Could not cancel: ${(e as Error).message}. Try again in a moment.`);
+                    setActionError(friendlyError(e, { title: 'Could not cancel this run' }));
                   }
                 }}
                 style={{ fontSize: '.9rem', padding: '.5rem 1rem' }}
@@ -370,7 +371,7 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
                     await api(`/api/applications/${id}/restart`, { method: 'POST' });
                     await refresh();
                   } catch (e) {
-                    setActionError(`Could not restart: ${(e as Error).message}. Try again in a moment.`);
+                    setActionError(friendlyError(e, { title: 'Could not restart this run' }));
                   }
                 }}
                 style={{ fontSize: '.9rem', padding: '.5rem 1rem' }}
@@ -546,7 +547,7 @@ function QuestionModal({
       });
       onDone();
     } catch (e) {
-      setErr((e as Error).message);
+      setErr(friendlyError(e));
     } finally {
       setBusy(false);
     }
@@ -622,7 +623,7 @@ function WallPanel({
       });
       onDone();
     } catch (e) {
-      setError((e as Error).message);
+      setError(friendlyError(e));
     } finally {
       setBusy(null);
     }
@@ -683,7 +684,7 @@ function OutcomePanel({
       });
       onDone();
     } catch (e) {
-      setError((e as Error).message);
+      setError(friendlyError(e));
     } finally {
       setBusy(null);
     }
@@ -772,7 +773,7 @@ function StoppedPanel({
         });
       onDone();
     } catch (e) {
-      setError((e as Error).message);
+      setError(friendlyError(e));
     } finally {
       setBusy(null);
     }
@@ -834,7 +835,7 @@ function ReviewPanel({
       });
       onDone();
     } catch (e) {
-      setErr((e as Error).message);
+      setErr(friendlyError(e));
     } finally {
       setBusy(false);
     }

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { API, api } from '../../lib/api';
+import { friendlyError } from '../../lib/errors';
 import Link from 'next/link';
 
 interface Insertion { keyword: string; evidence: string; sourceField: string; line: string }
@@ -66,7 +67,7 @@ export default function ResumeLab() {
       if (r.warning) setWarning(r.warning);
       loadHistory();
     } catch (err) {
-      setError((err as Error).message);
+      setError(friendlyError(err, { title: "Couldn't tailor your resume" }));
     } finally {
       setBusy(false);
     }

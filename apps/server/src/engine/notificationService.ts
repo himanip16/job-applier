@@ -35,8 +35,16 @@ export function initNotificationService(): void {
     if (evt.type === 'BLOCKED') {
       await sendNotification(evt.applicationId, 'BLOCKED', evt.message);
     }
+
+    // An application the sweep parked after waiting too long for a human.
+    if (evt.type === 'PARKED') {
+      await sendNotification(evt.applicationId, 'NEEDS_HUMAN', evt.message);
+    }
   });
 }
+
+/** Escape for an AppleScript string literal. */
+const appleScriptString = (s: string) => s.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/[\r\n]+/g, ' ');
 
 /**
  * Send a notification about a stuck application.
@@ -50,26 +58,14 @@ async function sendNotification(applicationId: string, reason: string, message: 
 
   // Try to send desktop notification if available
   try {
-    // Check if we're in a terminal that supports desktop notifications
-    if (process.env.DISPLAY || process.platform === 'darwin') {
-      // On macOS, use osascript for desktop notifications
-      if (process.platform === 'darwin') {
-        const { exec } = await import('child_process');
-        exec(`osascript -e 'display notification "${message}" with title "Job Application ${reason}"'`, (err) => {
-          if (err) {
-            // Silently fail if osascript is not available
-          }
-        });
-      }
-      // On Linux, try notify-send
-      else if (process.platform === 'linux') {
-        const { exec } = await import('child_process');
-        exec(`notify-send "Job Application ${reason}" "${message}"`, (err) => {
-          if (err) {
-            // Silently fail if notify-send is not available
-          }
-        });
-      }
+    const { execFile } = await import('child_process');
+    // Arguments, never a shell string: the reason can contain quotes or text
+    // copied from an employer's page.
+    if (process.platform === 'darwin') {
+      const script = `display notification "${appleScriptString(message)}" with title "Job Application ${appleScriptString(reason)}"`;
+      execFile('osascript', ['-e', script], () => {});
+    } else if (process.platform === 'linux' && process.env.DISPLAY) {
+      execFile('notify-send', [`Job Application ${reason}`, message], () => {});
     }
   } catch (err) {
     // Silently fail if desktop notifications are not available

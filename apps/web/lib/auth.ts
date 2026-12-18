@@ -3,6 +3,7 @@
 import { createContext, createElement, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { usePathname } from 'next/navigation';
 import { api, ApiError } from './api';
+import { friendlyError } from './errors';
 
 export type AuthStatus = 'loading' | 'authenticated' | 'unauthenticated' | 'error';
 
@@ -80,7 +81,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           user: null,
           profile: null,
           hasAccounts: false,
-          error: err.message || 'Failed to check authentication',
+          error: friendlyError(err, { title: "Couldn't check your sign-in" }),
         });
       });
 

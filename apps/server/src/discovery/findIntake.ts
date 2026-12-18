@@ -33,8 +33,8 @@ const INTAKE_BATCH_COMPANIES = 5;
 
 const rejectionLabels: Record<string, string> = {
   tooOld: 'too old', wrongDomain: 'wrong domain', tooSenior: 'too senior', tooJunior: 'too junior',
-  otherCountry: 'location/country', offPlan: 'title mismatch', alreadySeen: 'already seen',
-  scoreBelow40: 'score < 40', queueFull: 'queue full',
+  otherCountry: 'location/country', offPlan: 'title mismatch', notAJob: 'not a job',
+  alreadySeen: 'already seen', scoreBelow40: 'score < 40', queueFull: 'queue full',
 };
 
 /** Merge one admitRanked result into the run totals and its board outcomes. */

@@ -3,6 +3,7 @@
 import { Suspense, useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { api } from '../../lib/api';
+import { friendlyError } from '../../lib/errors';
 import { useAuth } from '../../lib/auth';
 
 /**
@@ -85,7 +86,7 @@ function SignInForm() {
       // that carries the new cookie.
       window.location.href = next;
     } catch (err) {
-      setError((err as Error).message);
+      setError(friendlyError(err, { title: mode === 'register' ? "Couldn't create your account" : "Couldn't sign you in" }));
       setBusy(false);
     }
   }

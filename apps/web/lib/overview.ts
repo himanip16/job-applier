@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { api, ApiError } from './api';
+import { friendlyError } from './errors';
 
 /**
  * One poller for /api/overview, however many components want it.
@@ -104,7 +105,7 @@ function refresh(): Promise<void> {
   // Never two at once: a slow response must not stack up behind itself.
   inFlight ??= api<Overview>('/api/overview')
     .then((data) => publish({ data, error: null }))
-    .catch((e: unknown) => publish({ data: latest.data, error: e instanceof ApiError ? e : new ApiError((e as Error).message || 'Unknown error', undefined, undefined, 'network') }))
+    .catch((e: unknown) => publish({ data: latest.data, error: e instanceof ApiError ? e : new ApiError(friendlyError(e), undefined, undefined, 'network') }))
     .finally(() => {
       inFlight = null;
     });

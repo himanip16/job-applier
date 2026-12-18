@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../../lib/api';
+import { friendlyError } from '../../lib/errors';
 import { Icon } from '../../components/Icon';
 import s from './profile.module.css';
 import { EducationSection, type School } from './EducationSection';
@@ -126,7 +127,7 @@ export function History({ facts, onError, kind }: { facts: Fact[]; onError: (msg
       setTimeout(() => window.location.reload(), 1000);
     } catch (e) {
       setStatus(null);
-      onError((e as Error).message);
+      onError(friendlyError(e, { title: "Couldn't re-read your resume" }));
     } finally {
       setExtracting(false);
     }
@@ -154,7 +155,7 @@ export function History({ facts, onError, kind }: { facts: Fact[]; onError: (msg
       setStatus('Saved');
     } catch (e) {
       setStatus(null);
-      onError((e as Error).message);
+      onError(friendlyError(e, { title: "Couldn't save your history" }));
     }
   }
 

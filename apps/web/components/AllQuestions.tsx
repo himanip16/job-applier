@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useRef, type ReactNode } from 'react';
 import { api } from '../lib/api';
+import { friendlyError } from '../lib/errors';
 import { QuestionnaireFlow, Application, Question, QuestionType } from './QuestionnaireFlow';
 import s from './questionnaire.module.css';
 
@@ -141,13 +142,13 @@ export function AllQuestions({ onClose, onNavigateToLibrary, auto = false }: {
         if (r.resumeFailed.length) setError('Saved answers were applied, but some applications could not resume. Reopen this queue to retry.');
         else if (r.reused) setNote(`${r.reused} saved answers reused automatically.`);
       })
-      .catch(e => { if (mounted) setError(e.message); })
+      .catch(e => { if (mounted) setError(friendlyError(e, { title: "Couldn't reuse saved answers" })); })
       .then(async () => {
         if (!mounted) return;
         const next = await load();
         if (auto && !next.groups.length) onClose();
       })
-      .catch(e => { if (mounted) setError(e.message); })
+      .catch(e => { if (mounted) setError(friendlyError(e, { title: "Couldn't load questions" })); })
       .finally(() => { if (mounted) setBusy(false); });
     return () => { mounted = false; loadVersion.current++; };
   }, []);
@@ -190,10 +191,10 @@ export function AllQuestions({ onClose, onNavigateToLibrary, auto = false }: {
         setError(result.results[0]?.error || 'Failed to save answer');
       }
     } catch (e) {
-      setError((e as Error).message);
+      setError(friendlyError(e, { title: "Couldn't save that answer" }));
     } finally {
       setBusy(false);
-      void load().catch(e => setError(`Could not refresh questions: ${(e as Error).message}`));
+      void load().catch(e => setError(friendlyError(e, { title: 'Could not refresh questions' })));
     }
   }
 
@@ -222,7 +223,7 @@ export function AllQuestions({ onClose, onNavigateToLibrary, auto = false }: {
         await load();
       }
     } catch (e) {
-      setError((e as Error).message);
+      setError(friendlyError(e, { title: "Couldn't update the priority" }));
     } finally {
       setPriorityBusy(null);
     }
@@ -251,9 +252,9 @@ export function AllQuestions({ onClose, onNavigateToLibrary, auto = false }: {
           .filter(g => g.applications.length > 0),
       });
       setNote('Application removed. Its questions are gone.');
-      void load().catch(e => setError((e as Error).message));
+      void load().catch(e => setError(friendlyError(e, { title: "Couldn't refresh questions" })));
     } catch (e) {
-      setError((e as Error).message);
+      setError(friendlyError(e, { title: "Couldn't remove that application" }));
     } finally {
       setPriorityBusy(null);
     }

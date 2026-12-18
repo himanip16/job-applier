@@ -52,8 +52,8 @@ export const emptyTally = (): IntakeTally => ({
   saved: 0,
   relevant: 0,
   unknownLocation: 0,
-  rejected: { tooOld: 0, wrongDomain: 0, tooSenior: 0, tooJunior: 0, otherCountry: 0, offPlan: 0, alreadySeen: 0, scoreBelow40: 0, queueFull: 0 },
-  examples: { tooOld: [], wrongDomain: [], tooSenior: [], tooJunior: [], otherCountry: [], offPlan: [], alreadySeen: [], scoreBelow40: [], queueFull: [] },
+  rejected: { tooOld: 0, wrongDomain: 0, tooSenior: 0, tooJunior: 0, otherCountry: 0, offPlan: 0, notAJob: 0, alreadySeen: 0, scoreBelow40: 0, queueFull: 0 },
+  examples: { tooOld: [], wrongDomain: [], tooSenior: [], tooJunior: [], otherCountry: [], offPlan: [], notAJob: [], alreadySeen: [], scoreBelow40: [], queueFull: [] },
   scoreBands: emptyScoreBands(),
   nearMiss: 0,
   scoreCutoff: 40,
@@ -74,8 +74,8 @@ export interface CompanyRejectionBreakdown {
 export const emptyCompanyRejectionBreakdown = (companyId: string, companyName: string): CompanyRejectionBreakdown => ({
   companyId,
   companyName,
-  rejected: { tooOld: 0, wrongDomain: 0, tooSenior: 0, tooJunior: 0, otherCountry: 0, offPlan: 0, alreadySeen: 0, scoreBelow40: 0, queueFull: 0 },
-  examples: { tooOld: [], wrongDomain: [], tooSenior: [], tooJunior: [], otherCountry: [], offPlan: [], alreadySeen: [], scoreBelow40: [], queueFull: [] },
+  rejected: { tooOld: 0, wrongDomain: 0, tooSenior: 0, tooJunior: 0, otherCountry: 0, offPlan: 0, notAJob: 0, alreadySeen: 0, scoreBelow40: 0, queueFull: 0 },
+  examples: { tooOld: [], wrongDomain: [], tooSenior: [], tooJunior: [], otherCountry: [], offPlan: [], notAJob: [], alreadySeen: [], scoreBelow40: [], queueFull: [] },
 });
 
 /**

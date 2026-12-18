@@ -174,6 +174,7 @@ async function analyzeCompanyRejections() {
       tooJunior: 'Too junior (internship/new-grad)',
       otherCountry: 'Wrong location/country',
       offPlan: 'Title mismatch (not in role plan)',
+      notAJob: 'Not a job (page heading/portal)',
       alreadySeen: 'Already seen',
       scoreBelow40: 'Score below 40',
       queueFull: 'Queue full',

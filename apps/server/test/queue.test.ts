@@ -2,17 +2,18 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   candidates: vi.fn(), update: vi.fn(), result: vi.fn(), run: vi.fn(),
-  assert: vi.fn(), tailor: vi.fn(), retry: vi.fn(), sync: vi.fn(), error: vi.fn(),
+  assert: vi.fn(), tailor: vi.fn(), retry: vi.fn(), sync: vi.fn(), error: vi.fn(), killSwitch: vi.fn(),
 }));
-vi.mock('../src/lib/db.js', () => ({ prisma: { application: {
-  findMany: mocks.candidates, updateMany: mocks.update, findUnique: mocks.result,
-} } }));
+vi.mock('../src/lib/db.js', () => ({ prisma: {
+  application: { findMany: mocks.candidates, updateMany: mocks.update, findUnique: mocks.result },
+  emergencyKillSwitch: { findFirst: mocks.killSwitch },
+} }));
 vi.mock('../src/engine/runner.js', () => ({ runApplication: mocks.run }));
 vi.mock('../src/engine/leadSync.js', () => ({ syncLead: mocks.sync }));
 vi.mock('../src/engine/tailorForApplication.js', () => ({ tailorForApplication: mocks.tailor }));
 vi.mock('../src/engine/applicationReliability.js', () => ({ scheduleRetry: mocks.retry }));
 vi.mock('../src/automation/workerLease.js', () => ({ assertWorker: mocks.assert, workerId: 'worker' }));
-vi.mock('../src/lib/logger.js', () => ({ logger: { error: mocks.error } }));
+vi.mock('../src/lib/logger.js', () => ({ logger: { error: mocks.error, info: vi.fn(), warn: vi.fn(), debug: vi.fn() } }));
 
 // Use real slot accounting: leaked slots must prevent the next application
 // from starting for these tests to detect the regression.
@@ -31,7 +32,7 @@ async function expectNextApplicationToRun() {
   mocks.candidates.mockResolvedValue([application('next')]);
   await pumpQueue();
   await vi.waitFor(() => {
-    expect(mocks.run).toHaveBeenCalledWith('next');
+    expect(mocks.run).toHaveBeenCalledWith('next', expect.any(AbortSignal));
     expect(activeRuns()).toEqual([]);
     expect(runningIds()).toEqual([]);
   });
@@ -45,8 +46,10 @@ describe('application queue capacity', () => {
     mocks.candidates.mockResolvedValue(Array.from({ length: CONCURRENCY + 2 }, (_, i) => application(`job-${i}`)));
     try {
       await pumpQueue();
-      expect(mocks.run).toHaveBeenCalledTimes(CONCURRENCY);
-      expect(runningIds()).toHaveLength(CONCURRENCY);
+      await vi.waitFor(() => {
+        expect(mocks.run).toHaveBeenCalledTimes(CONCURRENCY);
+        expect(runningIds()).toHaveLength(CONCURRENCY);
+      });
       await pumpQueue();
       expect(mocks.run).toHaveBeenCalledTimes(CONCURRENCY);
     } finally {
@@ -63,11 +66,11 @@ describe('application queue capacity', () => {
     try {
       await pumpQueue();
       await vi.waitFor(() => expect(activeRuns()).toHaveLength(CONCURRENCY));
-      expect(runningIds()).toEqual([]);
+      await vi.waitFor(() => expect(runningIds()).toEqual([]));
       mocks.run.mockResolvedValue(undefined);
       mocks.candidates.mockResolvedValue([application('next')]);
       await pumpQueue();
-      await vi.waitFor(() => expect(mocks.run).toHaveBeenCalledWith('next'));
+      await vi.waitFor(() => expect(mocks.run).toHaveBeenCalledWith('next', expect.any(AbortSignal)));
     } finally {
       answer();
       await vi.waitFor(() => expect(activeRuns()).toEqual([]));

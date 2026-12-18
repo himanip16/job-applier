@@ -10,7 +10,22 @@ import { jobMatchesPlan } from './titleMatch.js';
  */
 
 /** Why a posting was turned away, for the run's report. */
-export type Rejection = 'tooOld' | 'wrongDomain' | 'tooSenior' | 'tooJunior' | 'otherCountry' | 'offPlan' | 'alreadySeen' | 'scoreBelow40' | 'queueFull';
+export type Rejection = 'tooOld' | 'wrongDomain' | 'tooSenior' | 'tooJunior' | 'otherCountry' | 'offPlan' | 'notAJob' | 'alreadySeen' | 'scoreBelow40' | 'queueFull';
+
+/**
+ * Headings a careers page shows where a job should be: navigation, a login
+ * wall, a job-title label, a candidate portal. Saved as a job, they send a run
+ * to a form that will never submit.
+ */
+const JUNK_TITLE = /^(apply|sign in|career opportunities.*|job title:.*|.*candidate experience.*)$/i;
+/** Company names that are page furniture, not employers. */
+const JUNK_COMPANY = new Set(['careers', 'jobs', 'apply']);
+
+/** Whether this is a real posting rather than a page heading or portal. */
+export function looksLikeRealJob(company: string, title: string): boolean {
+  const t = title.trim();
+  return t.length > 6 && !JUNK_TITLE.test(t) && !JUNK_COMPANY.has(company.trim().toLowerCase());
+}
 
 export interface IntakeRules {
   /** Only postings in this country (or remote and open to it). */
@@ -28,6 +43,8 @@ export interface IntakeRules {
 
 /** The first rule a posting breaks, or null if it may be saved. */
 export function screen(job: DiscoveredJob, rules: IntakeRules): Exclude<Rejection, 'alreadySeen'> | null {
+  // A heading or a login page is not a job, whatever the page around it says.
+  if (!looksLikeRealJob(job.companyName, job.title)) return 'notAJob';
   if (isStale(job.postedAt, { lastSeenAt: job.lastSeenAt })) return 'tooOld';
   // Sales engineers, recruiters, Workday configurators: not this job, whatever the keywords say.
   if (wrongDomain(job.title)) return 'wrongDomain';

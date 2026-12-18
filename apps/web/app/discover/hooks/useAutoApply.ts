@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { api, ApiError } from '../../../lib/api';
+import { describeError } from '../../../lib/errors';
 import type { ApplyPrefs } from '../components/ApplyPreferences';
 import type { NoticeData } from '../components/Notice';
 import type { ApplyBulkFailure, Lead } from '../types';
@@ -104,11 +105,8 @@ export function useAutoApply({
         setConfirmAuto({ ids: allIds, which, leads: r.leads });
       })
       .catch((e) => {
-        const err = e as Error & { requestId?: string };
-        const raw = err.requestId
-          ? `Request ID: ${err.requestId}\n${err.message}`
-          : err.message;
-        setNotice({ type: 'bad', text: err.message, raw });
+        const described = describeError(e);
+        setNotice({ type: 'bad', title: described.title, text: described.detail, raw: described.raw });
       })
       .finally(() => setBusyAction(null));
   }
@@ -164,11 +162,8 @@ export function useAutoApply({
       leadsToApply = Array.from(uniqueLeads.values()).slice(0, BULK_APPLY_CAP);
     } catch (e) {
       setBusyAction(null);
-      const err = e as Error & { requestId?: string };
-      const raw = err.requestId
-        ? `Request ID: ${err.requestId}\n${err.message}`
-        : err.message;
-      setNotice({ type: 'bad', text: err.message, raw });
+      const described = describeError(e);
+      setNotice({ type: 'bad', title: described.title, text: described.detail, raw: described.raw });
       return;
     }
     setBusyAction(null);
@@ -230,17 +225,15 @@ export function useAutoApply({
       alreadyInProgress = r.waiting;
     } catch (e) {
       setApplying(null);
-      const err = e as Error & { requestId?: string };
-      const raw = err.requestId
-        ? `Request ID: ${err.requestId}\n${err.message}`
-        : err.message;
+      const described = describeError(e);
       setNotice({
         type: 'bad',
+        title: described.title,
         text:
           e instanceof ApiError && e.status === 404
-            ? 'Bulk apply endpoint not available. Please update the server.'
-            : err.message,
-        raw,
+            ? 'Bulk apply is not available on this server. Update it and try again.'
+            : described.detail,
+        raw: described.raw,
       });
       return;
     }
@@ -270,11 +263,8 @@ export function useAutoApply({
     try {
       await reload();
     } catch (e) {
-      const err = e as Error & { requestId?: string };
-      const raw = err.requestId
-        ? `Request ID: ${err.requestId}\n${err.message}`
-        : err.message;
-      setNotice({ type: 'bad', title: 'Queued, but the list could not refresh', text: err.message, raw });
+      const described = describeError(e);
+      setNotice({ type: 'bad', title: 'Queued, but the list could not refresh', text: described.detail, raw: described.raw });
     }
   }
 

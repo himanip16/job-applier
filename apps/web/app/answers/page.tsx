@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { api } from '../../lib/api';
+import { friendlyError } from '../../lib/errors';
 import { Icon } from '../../components/Icon';
 import { CommonQuestions } from '../../components/CommonQuestions';
 import { renderInput, isAnswered, type AnswerValue } from '../../components/QuestionField';
@@ -46,7 +47,7 @@ export default function AnswersPage() {
   const load = () =>
     api<{ answers: Answer[] }>('/api/answers')
       .then((d) => setAnswers(d.answers))
-      .catch((e) => setError(e.message));
+      .catch((e) => setError(friendlyError(e, { title: "Couldn't load your answers" })));
 
   useEffect(() => {
     load();
@@ -65,7 +66,7 @@ export default function AnswersPage() {
       setNote(`Answer updated for ${result.affected.queued} queued and ${result.affected.waiting} waiting applications. Future matching forms will use it automatically.`);
       await load();
     } catch (e) {
-      setError((e as Error).message);
+      setError(friendlyError(e, { title: "Couldn't save that answer" }));
     } finally { setSaving(false); }
   }
 
@@ -73,7 +74,7 @@ export default function AnswersPage() {
     setEditing(a.id); setDraft(a.value ?? a.displayValue); setDraftLabel(a.rawLabel);
     setImpact(null); setError(null); setNote(null);
     try { setImpact(await api(`/api/answers/${a.id}/impact`)); }
-    catch (e) { setError((e as Error).message); }
+    catch (e) { setError(friendlyError(e, { title: "Couldn't check that answer" })); }
   }
 
   async function add() {
@@ -89,7 +90,7 @@ export default function AnswersPage() {
       setError(null);
       await load();
     } catch (e) {
-      setError((e as Error).message);
+      setError(friendlyError(e, { title: "Couldn't add that question" }));
     }
   }
 

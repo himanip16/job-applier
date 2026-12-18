@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { API, api } from '../../lib/api';
+import { friendlyError } from '../../lib/errors';
 
 function useMutation<T = void>(
   fn: () => Promise<T>,
@@ -25,7 +26,7 @@ function useMutation<T = void, P = any>(
       await fn(arg);
       onSuccess?.();
     } catch (e) {
-      setError((e as Error).message);
+      setError(friendlyError(e));
     } finally {
       setPending(false);
     }
@@ -96,7 +97,7 @@ export default function TrackerPage() {
       setStats(d.stats);
       setError(null);
     } catch (e) {
-      if (id === latest.current) setError((e as Error).message);
+      if (id === latest.current) setError(friendlyError(e, { title: "Couldn't load your applications" }));
     } finally {
       if (id === latest.current) setLoading(false);
     }

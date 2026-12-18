@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { api } from '../lib/api';
+import { friendlyError } from '../lib/errors';
 
 interface NamedKey {
   id: string;
@@ -59,7 +60,7 @@ export function RateLimitModal({ isOpen, onClose, provider }: RateLimitModalProp
       setMessage('Key switched successfully');
       setTimeout(() => onClose(), 1000);
     } catch (err) {
-      setMessage((err as Error).message);
+      setMessage(friendlyError(err));
     } finally {
       setBusy(false);
     }
@@ -81,7 +82,7 @@ export function RateLimitModal({ isOpen, onClose, provider }: RateLimitModalProp
       setMessage('Key added successfully');
       setTimeout(() => onClose(), 1000);
     } catch (err) {
-      setMessage((err as Error).message);
+      setMessage(friendlyError(err));
     } finally {
       setBusy(false);
     }

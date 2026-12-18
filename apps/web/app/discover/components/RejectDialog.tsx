@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { api } from '../../../lib/api';
+import { friendlyError } from '../../../lib/errors';
 import { Icon } from '../../../components/Icon';
 import type { Lead } from '../types';
 
@@ -49,7 +50,7 @@ export function RejectDialog({
       onDone(r.message);
     } catch (e) {
       console.error('Reject failed:', e);
-      setError((e as Error).message);
+      setError(friendlyError(e, { title: "Couldn't dismiss that job" }));
     } finally {
       setBusy(false);
     }

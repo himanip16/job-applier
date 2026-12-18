@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { API, api } from '../../lib/api';
+import { friendlyError, rawError } from '../../lib/errors';
 import { Icon, type IconName } from '../../components/Icon';
 import s from './profile.module.css';
 import { History } from './History';
@@ -91,7 +92,7 @@ export default function ProfilePage() {
     setLoaded(true);
   }, []);
 
-  useEffect(() => { load().catch((e) => setNotice({ ok: false, text: e.message })); }, [load]);
+  useEffect(() => { load().catch((e) => setNotice({ ok: false, text: friendlyError(e, { title: "Couldn't load your profile" }) })); }, [load]);
 
   // Intersection Observer for scroll highlighting
   useEffect(() => {
@@ -158,8 +159,13 @@ export default function ProfilePage() {
       // A first save creates the profile: pick up its id so resume and answers unlock.
       if (!p.id) await load();
     } catch (e) {
-      const msg = (e as Error).message;
-      setSave({ kind: 'error', reason: /invalid input/i.test(msg) ? 'Check the email and links — one of them is not valid' : msg });
+      const msg = rawError(e) ?? '';
+      setSave({
+        kind: 'error',
+        reason: /invalid input/i.test(msg)
+          ? 'Check the email and links - one of them is not valid.'
+          : friendlyError(e, { title: "Couldn't save your profile" }),
+      });
     }
   }, [load]);
 
@@ -200,7 +206,7 @@ export default function ProfilePage() {
             : 'Resume added.',
       });
     } catch (e) {
-      setNotice({ ok: false, text: (e as Error).message });
+      setNotice({ ok: false, text: friendlyError(e, { title: "Couldn't upload your resume" }) });
     } finally {
       setUploading(false);
     }
@@ -221,7 +227,7 @@ export default function ProfilePage() {
         setNotice({ ok: true, text: `Filled ${empty.map(([k]) => labelOf(k)).join(', ')} from your resume.` });
       }
     } catch (e) {
-      setNotice({ ok: false, text: (e as Error).message });
+      setNotice({ ok: false, text: friendlyError(e, { title: "Couldn't fill from your resume" }) });
     } finally {
       setFilling(false);
     }
@@ -236,7 +242,7 @@ export default function ProfilePage() {
       setNotice({ ok: true, text: 'Extracted! Refreshing…' });
       setTimeout(() => window.location.reload(), 1000);
     } catch (e) {
-      setNotice({ ok: false, text: (e as Error).message });
+      setNotice({ ok: false, text: friendlyError(e, { title: "Couldn't re-read your education" }) });
     } finally {
       setExtractingEducation(false);
     }
@@ -251,7 +257,7 @@ export default function ProfilePage() {
       setNotice({ ok: true, text: 'Extracted! Refreshing…' });
       setTimeout(() => window.location.reload(), 1000);
     } catch (e) {
-      setNotice({ ok: false, text: (e as Error).message });
+      setNotice({ ok: false, text: friendlyError(e, { title: "Couldn't re-read your experience" }) });
     } finally {
       setExtractingJobs(false);
     }
@@ -282,7 +288,7 @@ export default function ProfilePage() {
       // Reload to pick up the new facts
       await load();
     } catch (e) {
-      setNotice({ ok: false, text: (e as Error).message });
+      setNotice({ ok: false, text: friendlyError(e, { title: "Couldn't save your education" }) });
     }
   }
 
@@ -311,7 +317,7 @@ export default function ProfilePage() {
       // Reload to pick up the new facts
       await load();
     } catch (e) {
-      setNotice({ ok: false, text: (e as Error).message });
+      setNotice({ ok: false, text: friendlyError(e, { title: "Couldn't save your experience" }) });
     }
   }
 

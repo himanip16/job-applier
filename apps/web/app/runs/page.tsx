@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { api } from '../../lib/api';
+import { friendlyError } from '../../lib/errors';
 import type { QuestionQueue } from '../../components/AllQuestions';
 import { Icon } from '../../components/Icon';
 import { Pager } from '../discover/components/Pager';
@@ -137,7 +138,7 @@ export default function RunsPage() {
         setActive(apps.value.active ?? []);
         setLoadError(null);
       } else {
-        setLoadError(apps.reason.message);
+        setLoadError(friendlyError(apps.reason, { title: "Couldn't load your applications" }));
       }
       if (questions.status === 'fulfilled') setQuestionQueue(questions.value);
     } finally {
@@ -194,7 +195,7 @@ export default function RunsPage() {
   async function act(id: string, fn: () => Promise<unknown>) {
     setWorking(id);
     setError(null);
-    try { await fn(); await load(); } catch (e) { setError((e as Error).message); } finally { setWorking(null); }
+    try { await fn(); await load(); } catch (e) { setError(friendlyError(e)); } finally { setWorking(null); }
   }
   const retry = (id: string) => act(id, () => api(`/api/applications/${id}/start`, { method: 'POST' }));
   const restart = (id: string) => act(id, () => api(`/api/applications/${id}/restart`, { method: 'POST' }));
@@ -226,7 +227,7 @@ export default function RunsPage() {
       setBusy(false);
       router.push(`/applications/${r.applicationId}`);
     } catch (err) {
-      setError((err as Error).message);
+      setError(friendlyError(err, { title: "Couldn't add that application" }));
       setBusy(false);
     }
   }

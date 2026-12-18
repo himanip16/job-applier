@@ -1,5 +1,6 @@
-import { prisma, type AppStatus, type Prisma } from '../lib/db.js';
+import { prisma, type AppStatus } from '../lib/db.js';
 import { config } from '../lib/config.js';
+import { bus } from '../lib/events.js';
 import { validateApplicationEligibility } from './validation/index.js';
 import { isEmergencyKillSwitchActive } from './killSwitch.js';
 import { logger } from '../lib/logger.js';
@@ -132,8 +133,10 @@ export async function claimLeadForApplication(
  * and per-run limit checks; opening a second transaction inside that one would
  * both break the guarantee and risk a lock-order cycle.
  */
+type Tx = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
+
 export async function claimLeadInTransaction(
-  tx: Prisma.TransactionClient,
+  tx: Tx,
   profileId: string,
   leadId: string,
 ): Promise<{ success: boolean; reason?: string; code?: string; applicationId?: string }> {
@@ -411,13 +414,14 @@ export async function getExcludedCompanies(profileId: string): Promise<Array<{ c
  * - PREPARING, FILLING: Minutes (e.g., 30). On expiry: FAILED with retry (nothing submitted)
  * - NEEDS_INPUT, REVIEW: Days (e.g., 3-7). On expiry: release back to NEW and notify
  * - SUBMITTING: Short (e.g., 10 min). On expiry: NEEDS_HUMAN with reconciliationRequired
- * - NEEDS_HUMAN: Long (e.g., 24h). On expiry: notify, then park. Never auto-requeue
+ * - NEEDS_HUMAN: Long (e.g., 24h). On expiry: notify once, then park. Never auto-requeue
  *
  * Returns statistics about what was swept.
  */
 export async function sweepExpiredApplications(): Promise<{
   applicationsProcessed: number;
   leadsReleased: number;
+  leadsDismissed: number;
   byState: Record<string, number>;
 }> {
   const now = new Date();
@@ -426,6 +430,7 @@ export async function sweepExpiredApplications(): Promise<{
   const byState: Record<string, number> = {};
   let applicationsProcessed = 0;
   let leadsReleased = 0;
+  let leadsDismissed = 0;
 
   // Process each state with its specific TTL policy
   for (const [status, ttlMs] of Object.entries(config.ttlByState)) {
@@ -463,13 +468,12 @@ export async function sweepExpiredApplications(): Promise<{
         id: true,
         profileId: true,
         status: true,
+        blockedReason: true,
         job: { select: { url: true, company: true, title: true } },
       },
     });
 
     if (expiredApps.length === 0) continue;
-
-    byState[status] = (byState[status] || 0) + expiredApps.length;
 
     for (const app of expiredApps) {
       // Determine the action based on state
@@ -477,6 +481,27 @@ export async function sweepExpiredApplications(): Promise<{
       let blockedReason: string;
       let reconciliationRequired = false;
       let releaseLead = false;
+
+      // NEEDS_HUMAN is parked, not processed: the run stopped and only a
+      // human can move it on. The row is left exactly as it is - updating it
+      // every sweep used to overwrite the original reason and reset
+      // reconciliationRequired. The user is told once; the PARKED event is
+      // the record that it happened.
+      if (status === 'NEEDS_HUMAN') {
+        const alreadyParked = await prisma.applicationEvent.findFirst({
+          where: { applicationId: app.id, type: 'PARKED' },
+          select: { id: true },
+        });
+        if (alreadyParked) continue;
+        const reason = app.blockedReason?.trim() || 'The run stopped and did not say why.';
+        await bus.emitEvent(app.id, 'PARKED', reason, { status: 'NEEDS_HUMAN' });
+        byState[status] = (byState[status] || 0) + 1;
+        logger.warn(
+          { applicationId: app.id, company: app.job.company, title: app.job.title, reason },
+          '[sweep] Application parked; waiting for a human',
+        );
+        continue;
+      }
 
       switch (status) {
         case 'QUEUED':
@@ -509,13 +534,6 @@ export async function sweepExpiredApplications(): Promise<{
           reconciliationRequired = true;
           break;
 
-        case 'NEEDS_HUMAN':
-          // Already needs human - just log and park
-          newStatus = 'NEEDS_HUMAN';
-          blockedReason = 'Application has been waiting for human intervention for too long. Notify the user.';
-          // Don't change status, just log
-          break;
-
         default:
           continue;
       }
@@ -542,6 +560,7 @@ export async function sweepExpiredApplications(): Promise<{
       }
 
       applicationsProcessed++;
+      byState[status] = (byState[status] || 0) + 1;
 
       // Log the expiry
       logger.info(
@@ -575,11 +594,13 @@ export async function sweepExpiredApplications(): Promise<{
     }
   }
 
-  // Total age ceiling - applications older than maxApplicationAgeMs regardless of state
+  // Total age ceiling - applications older than maxApplicationAgeMs regardless
+  // of state. NEEDS_HUMAN is excluded: it may have reached the employer, and
+  // releasing its lead would re-apply to the same job. It stays parked.
   const ancientApps = await prisma.application.findMany({
     where: {
       createdAt: { lte: maxAgeDate },
-      status: { notIn: ['SUBMITTED', 'FAILED', 'CANCELLED'] },
+      status: { notIn: ['SUBMITTED', 'FAILED', 'CANCELLED', 'NEEDS_HUMAN'] },
       deadLettered: false,
     },
     select: {
@@ -619,7 +640,10 @@ export async function sweepExpiredApplications(): Promise<{
         '[sweep] Application exceeded maximum age',
       );
 
-      // Release lead
+      // Dismiss, do not release: the run had its chance and aged out.
+      // Releasing puts the lead back in For you, where auto-apply recreates
+      // the same doomed application. The Auto-dismissed prefix keeps this out
+      // of the scorer's training data.
       const leadUpdate = await prisma.jobLead.updateMany({
         where: {
           profileId: app.profileId,
@@ -627,23 +651,25 @@ export async function sweepExpiredApplications(): Promise<{
           applicationId: app.id,
         },
         data: {
-          status: 'NEW',
+          status: 'REJECTED',
           applicationId: null,
           decidedAt: new Date(),
+          rejectReason: 'Auto-dismissed: application exceeded maximum age.',
+          rejectCategory: 'stale',
         },
       });
-      leadsReleased += leadUpdate.count;
+      leadsDismissed += leadUpdate.count;
     }
   }
 
   if (applicationsProcessed > 0) {
     logger.info(
-      { applicationsProcessed, leadsReleased, byState },
+      { applicationsProcessed, leadsReleased, leadsDismissed, byState },
       '[sweep] Completed application sweep',
     );
   }
 
-  return { applicationsProcessed, leadsReleased, byState };
+  return { applicationsProcessed, leadsReleased, leadsDismissed, byState };
 }
 
 /**

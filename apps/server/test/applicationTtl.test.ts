@@ -410,15 +410,35 @@ describe('Application TTL and Lease System', () => {
         updatedAt: new Date(Date.now() - config.ttlByState.NEEDS_HUMAN - 60_000),
         withLead: true,
       });
+      // The reason a run parked, and the flag that says a submit may have
+      // happened. The sweep must not lose either of them.
+      await prisma.application.update({
+        where: { id: application.id },
+        data: {
+          blockedReason: 'CAPTCHA: the form wants a human.',
+          reconciliationRequired: true,
+          // The update above bumps updatedAt; put it back past the TTL.
+          updatedAt: new Date(Date.now() - config.ttlByState.NEEDS_HUMAN - 60_000),
+        },
+      });
 
+      await sweepExpiredApplications();
+      // A second sweep must not notify again.
       await sweepExpiredApplications();
 
       const updatedApp = await prisma.application.findUnique({
         where: { id: application.id },
-        select: { status: true },
+        select: { status: true, blockedReason: true, reconciliationRequired: true },
       });
 
       expect(updatedApp?.status).toBe('NEEDS_HUMAN');
+      expect(updatedApp?.blockedReason).toBe('CAPTCHA: the form wants a human.');
+      expect(updatedApp?.reconciliationRequired).toBe(true);
+
+      const parkedEvents = await prisma.applicationEvent.count({
+        where: { applicationId: application.id, type: 'PARKED' },
+      });
+      expect(parkedEvents).toBe(1);
 
       const updatedLead = await prisma.jobLead.findUnique({
         where: { id: lead!.id },
@@ -496,11 +516,40 @@ describe('Application TTL and Lease System', () => {
 
       const updatedLead = await prisma.jobLead.findUnique({
         where: { id: lead!.id },
+        select: { status: true, applicationId: true, rejectReason: true },
+      });
+
+      // Dismissed, not released: the job must not come back around.
+      expect(updatedLead?.status).toBe('REJECTED');
+      expect(updatedLead?.applicationId).toBeNull();
+      expect(updatedLead?.rejectReason).toContain('Auto-dismissed');
+    });
+
+    it('leaves NEEDS_HUMAN applications parked past the maximum age', async () => {
+      const { application, lead } = await makeApp({
+        status: 'NEEDS_HUMAN',
+        createdAt: new Date(Date.now() - config.maxApplicationAgeMs - 60_000),
+        withLead: true,
+      });
+
+      await sweepExpiredApplications();
+
+      const updatedApp = await prisma.application.findUnique({
+        where: { id: application.id },
+        select: { status: true },
+      });
+
+      expect(updatedApp?.status).toBe('NEEDS_HUMAN');
+
+      const updatedLead = await prisma.jobLead.findUnique({
+        where: { id: lead!.id },
         select: { status: true, applicationId: true },
       });
 
-      expect(updatedLead?.status).toBe('NEW');
-      expect(updatedLead?.applicationId).toBeNull();
+      // The run may have reached the employer; re-offering the job would
+      // duplicate the application.
+      expect(updatedLead?.status).toBe('SHORTLISTED');
+      expect(updatedLead?.applicationId).toBe(application.id);
     });
   });
 

@@ -3,6 +3,7 @@
 import { Suspense, useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { api } from '../../lib/api';
+import { friendlyError } from '../../lib/errors';
 
 /**
  * Complete a password reset using a token from the email link.
@@ -65,7 +66,7 @@ function ResetCompleteForm() {
       if (errorMessage.includes('invalid') || errorMessage.includes('expired') || errorMessage.includes('token')) {
         setTokenError(true);
       } else {
-        setError(errorMessage);
+        setError(friendlyError(err, { title: "Couldn't reset your password" }));
       }
       setBusy(false);
     }

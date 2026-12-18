@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState, useRef, type ReactNode } from 'react'
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { api } from '../../../lib/api';
+import { friendlyError } from '../../../lib/errors';
 import Header from '../components/Header';
 import { Loading } from '../../../components/Loading';
 import { Icon } from '../../../components/Icon';
@@ -55,14 +56,14 @@ export default function JobPage() {
     try {
       await api(`/api/leads/${leadId}/rescore`, { method: 'POST' });
     } catch (e) {
-      setRescoreError((e as Error).message);
+      setRescoreError(friendlyError(e, { title: "Couldn't rescore this job" }));
       setRescoreBusy(false);
       return;
     }
     try {
       await reload();
     } catch (e) {
-      setRefreshError(`Rescored, but could not refresh the page: ${(e as Error).message}`);
+      setRefreshError(friendlyError(e, { title: 'Rescored, but could not refresh the page' }));
     } finally {
       setRescoreBusy(false);
     }
@@ -77,7 +78,7 @@ export default function JobPage() {
     });
     setRejecting(false); // rejected for sure, close now
     reload().catch((e) =>
-      setRefreshError(`Rejected, but could not refresh the page: ${(e as Error).message}`));
+      setRefreshError(friendlyError(e, { title: 'Rejected, but could not refresh the page' })));
   }, [leadId, reload]);
 
   // Start a run, the same way Find work and Runs do. A job reached from the
@@ -100,7 +101,7 @@ export default function JobPage() {
           });
       router.push(`/applications/${r.applicationId}`);
     } catch (e) {
-      setApplyError((e as Error).message);
+      setApplyError(friendlyError(e, { title: "Couldn't start this application" }));
       setApplying(false);
       applyingRef.current = false;
     }
@@ -116,7 +117,7 @@ export default function JobPage() {
     setRefreshError(null);
     api<Detail>(`/api/jobs/${params.id}`)
       .then((r) => alive && setD(r))
-      .catch((e) => alive && setError((e as Error).message));
+      .catch((e) => alive && setError(friendlyError(e, { title: "Couldn't load this job" })));
     return () => { alive = false; };
   }, [params.id]);
 
@@ -200,7 +201,7 @@ function RejectDialog({
     try {
       await onDone(skip ? undefined : selectedCategories[0], skip ? undefined : reason.trim() || undefined);
     } catch (e) {
-      setError((e as Error).message);
+      setError(friendlyError(e, { title: "Couldn't dismiss this job" }));
     } finally {
       setBusy(false);
     }

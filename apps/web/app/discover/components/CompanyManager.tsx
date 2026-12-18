@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { api } from '../../../lib/api';
+import { friendlyError } from '../../../lib/errors';
 import { Icon } from '../../../components/Icon';
 import type { Company } from '../types';
 
@@ -37,7 +38,7 @@ export function CompanyManager({
       setHandle('');
       onChange();
     } catch (err) {
-      setError((err as Error).message);
+      setError(friendlyError(err, { title: "Couldn't add that company" }));
     }
   }
 

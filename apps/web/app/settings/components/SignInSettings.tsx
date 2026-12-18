@@ -2,6 +2,7 @@
 
 import { useState, type FormEvent } from 'react';
 import { api } from '../../../lib/api';
+import { friendlyError } from '../../../lib/errors';
 import s from '../settings.module.css';
 import type { Setting, SignInCopy } from '../types';
 import { CheckIcon } from './CheckIcon';
@@ -20,7 +21,7 @@ export function SignInProvider({ setting, onChange }: { setting: Setting; onChan
       else await api(`/api/settings/${setting.key}`, { method: 'DELETE' });
       await onChange();
     } catch (reason) {
-      setError((reason as Error).message);
+      setError(friendlyError(reason, { title: "Couldn't save that sign-in choice" }));
     } finally { setBusy(false); }
   }
   return (
@@ -48,7 +49,7 @@ export function SavedSignIn({ copy, accountId, password, onChange }: { copy: Sig
       if (accountId) await api('/api/settings', { method: 'PUT', body: JSON.stringify({ key: accountId.key, value: id, verify: false }) });
       await api('/api/settings', { method: 'PUT', body: JSON.stringify({ key: password.key, value, verify: false }) });
       setValue(''); setEditing(false); setResult({ ok: true, detail: copy.saved }); await onChange();
-    } catch (error) { setResult({ ok: false, detail: (error as Error).message }); }
+    } catch (error) { setResult({ ok: false, detail: friendlyError(error, { title: "Couldn't save that sign-in" }) }); }
     finally { setBusy(false); }
   }
   async function clear() {
@@ -58,7 +59,7 @@ export function SavedSignIn({ copy, accountId, password, onChange }: { copy: Sig
       await api(`/api/settings/${password.key}`, { method: 'DELETE' });
       if (accountId?.origin === 'saved') await api(`/api/settings/${accountId.key}`, { method: 'DELETE' });
       setId(''); await onChange(); setEditing(true);
-    } catch (error) { setResult({ ok: false, detail: (error as Error).message }); }
+    } catch (error) { setResult({ ok: false, detail: friendlyError(error, { title: "Couldn't remove that sign-in" }) }); }
     finally { setBusy(false); }
   }
   return (

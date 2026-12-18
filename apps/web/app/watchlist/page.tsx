@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { api } from '../../lib/api';
+import { describeError, friendlyError, rawError } from '../../lib/errors';
 import { Icon } from '../../components/Icon';
 import { ErrorNotice } from '../../components/ErrorNotice';
 import type { Company } from '../discover/types';
@@ -49,7 +50,7 @@ function AddCompanyModal({ isOpen, onClose, onAdd, sources }: AddCompanyModalPro
       onAdd();
       onClose();
     } catch (err) {
-      setError((err as Error).message);
+      setError(friendlyError(err, { title: "Couldn't add that company" }));
     } finally {
       setBusy(false);
     }
@@ -69,7 +70,7 @@ function AddCompanyModal({ isOpen, onClose, onAdd, sources }: AddCompanyModalPro
       onAdd();
       onClose();
     } catch (err) {
-      setError((err as Error).message);
+      setError(friendlyError(err, { title: "Couldn't add that company" }));
     } finally {
       setBusy(false);
     }
@@ -255,8 +256,8 @@ export default function WatchlistPage() {
       } catch (e) {
         setError({
           title: "Couldn't load your watchlist",
-          detail: 'Showing your last list.',
-          raw: (e as Error).message,
+          detail: 'Showing your last list. Check your connection and try again.',
+          raw: rawError(e) ?? 'No further details.',
           retry: load,
         });
       }
@@ -281,17 +282,18 @@ export default function WatchlistPage() {
       if (r?.errors?.length) {
         setError({
           title: `${r.errors.length} source${r.errors.length === 1 ? '' : 's'} could not be completed`,
-          detail: r.errors[0],
+          detail: 'Some company boards did not answer. They will be retried next time.',
           raw: r.errors.join('\n'),
         });
       }
       setLastDiscovered(new Date().toISOString());
       await load();
     } catch (e) {
+      const described = describeError(e);
       setError({
         title: "Couldn't discover employers",
-        detail: 'Your watchlist is unchanged.',
-        raw: (e as Error).message,
+        detail: `${described.detail} Your watchlist is unchanged.`,
+        raw: described.raw ?? 'No further details.',
         retry: runDiscover,
       });
     } finally {
@@ -310,17 +312,18 @@ export default function WatchlistPage() {
       if (r?.errors?.length) {
         setError({
           title: `${r.errors.length} source${r.errors.length === 1 ? '' : 's'} could not be completed`,
-          detail: r.errors[0],
+          detail: 'Some company boards did not answer. They will be retried next time.',
           raw: r.errors.join('\n'),
         });
       }
       setLastRefreshed(new Date().toISOString());
       await load();
     } catch (e) {
+      const described = describeError(e);
       setError({
         title: "Couldn't refresh boards",
-        detail: 'Showing your last list.',
-        raw: (e as Error).message,
+        detail: `${described.detail} Showing your last list.`,
+        raw: described.raw ?? 'No further details.',
         retry: runRefresh,
       });
     } finally {

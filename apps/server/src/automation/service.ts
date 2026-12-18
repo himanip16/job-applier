@@ -73,8 +73,6 @@ export async function enqueueDueSchedules(now = new Date()) {
   }
 }
 
-const boards = new Set(API_SOURCES.map(source => source.id));
-
 /** Discovery and selection are shared by Run now and cadence. Never retry an old application here. */
 export async function processAutomationRun(runId: string) {
   await assertWorker();

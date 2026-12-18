@@ -6,6 +6,7 @@ import { adapterFor } from '../ats/registry.js';
 import { enqueue } from '../engine/queue.js';
 import { researchForJob } from '../research/service.js';
 import { learnFromDecision } from '../discovery/scoring.js';
+import { API_SOURCES } from '../discovery/sources/index.js';
 import { localDay } from './policy.js';
 
 /**
@@ -75,6 +76,13 @@ export async function reservedDailyCount(tx: Tx, profileId: string, timezone: st
 /** Statuses where an application already exists and must not be reset. */
 const ACTIVE_STATUSES = new Set(['QUEUED', 'PREPARING', 'FILLING', 'NEEDS_INPUT', 'REVIEW', 'SUBMITTING', 'NEEDS_HUMAN']);
 
+/**
+ * Boards with a real form adapter, where a run can actually reach submit.
+ * Careers pages, Workday and LinkedIn still park on the wizard's unknowns, so
+ * they are left for a human until their adapters catch up.
+ */
+const AUTO_APPLY_SOURCES = new Set(API_SOURCES.map((source) => source.id));
+
 export async function autoApplyLeads(
   profileId: string,
   leadIds: string[],
@@ -110,6 +118,13 @@ export async function autoApplyLeads(
     const lead = await prisma.jobLead.findUnique({ where: { id: leadId } });
     if (!lead || lead.profileId !== profileId) {
       skip('not-found', { leadId });
+      continue;
+    }
+    // The URL decides the adapter, not lead.ats: catalog-backed leads leave
+    // ats empty because their details live on the shared posting.
+    const leadAdapter = adapterFor(lead.url);
+    if (!AUTO_APPLY_SOURCES.has(leadAdapter.id)) {
+      skip('unsupported-ats', { leadId, ats: leadAdapter.id, title: lead.title, company: lead.companyName });
       continue;
     }
     if (lead.applicationId) {

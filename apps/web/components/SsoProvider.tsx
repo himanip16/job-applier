@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { api } from '../lib/api';
+import { friendlyError } from '../lib/errors';
 
 interface Waiting {
   id: string;
@@ -65,7 +66,7 @@ export function SsoProvider({ waiting }: { waiting: Waiting | null }) {
       });
       setSaved(true);
     } catch (error) {
-      setErr((error as Error).message);
+      setErr(friendlyError(error, { title: "Couldn't save that sign-in choice" }));
     } finally {
       setBusy(false);
     }

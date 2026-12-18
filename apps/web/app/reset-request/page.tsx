@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { api } from '../../lib/api';
+import { friendlyError } from '../../lib/errors';
 
 /**
  * Request a password reset.
@@ -48,7 +49,7 @@ export default function ResetRequestPage() {
         setDevToken(response.token);
       }
     } catch (err) {
-      setError((err as Error).message);
+      setError(friendlyError(err, { title: "Couldn't send the reset link" }));
     } finally {
       setBusy(false);
     }
@@ -68,7 +69,7 @@ export default function ResetRequestPage() {
       }
       setResendCooldown(60); // 60 second cooldown
     } catch (err) {
-      setError((err as Error).message);
+      setError(friendlyError(err, { title: "Couldn't resend the reset link" }));
     } finally {
       setResending(false);
     }

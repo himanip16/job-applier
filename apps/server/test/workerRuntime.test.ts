@@ -3,9 +3,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   acquire: vi.fn(), renew: vi.fn(), assert: vi.fn(), recover: vi.fn(), pump: vi.fn(),
   due: vi.fn(), process: vi.fn(), finish: vi.fn(), outbox: vi.fn(), findRun: vi.fn(), queued: vi.fn(),
+  staleSubmits: vi.fn(),
 }));
-vi.mock('../src/lib/db.js', () => ({ prisma: { automationRun: { findFirst: mocks.findRun } } }));
-vi.mock('../src/lib/logger.js', () => ({ logger: { info: vi.fn(), error: vi.fn() } }));
+vi.mock('../src/lib/db.js', () => ({ prisma: {
+  automationRun: { findFirst: mocks.findRun },
+  application: { updateMany: mocks.staleSubmits },
+} }));
+vi.mock('../src/lib/logger.js', () => ({ logger: { info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() } }));
 vi.mock('../src/automation/workerLease.js', () => ({ acquireWorker: mocks.acquire, renewWorker: mocks.renew, assertWorker: mocks.assert }));
 vi.mock('../src/engine/queue.js', () => ({ pumpQueue: mocks.pump, recoverInterruptedRuns: mocks.recover, onApplicationQueued: mocks.queued }));
 vi.mock('../src/engine/outbox.js', () => ({ deliverOutboxEvents: mocks.outbox }));
@@ -20,6 +24,7 @@ beforeEach(() => {
   mocks.acquire.mockResolvedValue(true);
   mocks.renew.mockResolvedValue(true);
   mocks.recover.mockResolvedValue(0);
+  mocks.staleSubmits.mockResolvedValue({ count: 0 });
   mocks.findRun.mockResolvedValue({ id: 'run-1' });
   mocks.queued.mockReturnValue(vi.fn());
 });

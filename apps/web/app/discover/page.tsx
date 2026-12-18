@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { countryByCode, countryFromText } from '@ja/shared/countries';
 import { api, ApiError, needsProfile } from '../../lib/api';
+import { describeError, friendlyError, isAbortError } from '../../lib/errors';
 import { Icon, type IconName } from '../../components/Icon';
 import { ApplyPreferences, useApplyPrefs } from './components/ApplyPreferences';
 import { AttentionBanner } from './components/AttentionBanner';
@@ -160,11 +161,8 @@ export default function DiscoverPage() {
     if (needsProfile(e)) {
       setNoProfile(true);
     } else {
-      const err = e as Error & { requestId?: string };
-      const raw = err.requestId
-        ? `Request ID: ${err.requestId}\n${err.message}`
-        : err.message;
-      setNotice({ type: 'bad', title: LIST_ERROR_TITLE, text: err.message, raw });
+      const { detail: text, raw } = describeError(e);
+      setNotice({ type: 'bad', title: LIST_ERROR_TITLE, text, raw });
     }
   }, []);
 
@@ -419,18 +417,15 @@ export default function DiscoverPage() {
         // action failing - say so instead of reporting the whole thing as lost.
         await load().catch((e) => {
           console.error('[discover] could not refresh the list after the action', e);
-          const err = e as Error & { requestId?: string };
-          const raw = err.requestId
-            ? `Request ID: ${err.requestId}\n${err.message}`
-            : err.message;
-          setNotice({ type: 'bad', title: 'Finished, but the list could not refresh', text: err.message, raw });
+          const described = describeError(e);
+          setNotice({ type: 'bad', title: 'Finished, but the list could not refresh', text: described.detail, raw: described.raw });
         });
       }
     } catch (e) {
-      const err = e as Error;
       // If aborted, return quietly without showing an error
-      if (abortController.signal.aborted || err.message === 'Cancelled') return;
-      console.error(`[discover] "${action}" failed`, err);
+      if (abortController.signal.aborted || isAbortError(e)) return;
+      console.error(`[discover] "${action}" failed`, e);
+      const described = describeError(e);
       setNotice({
         type: 'bad',
         title:
@@ -441,10 +436,8 @@ export default function DiscoverPage() {
               : action === 'crawl'
                 ? "Couldn't search your watch list."
                 : "Couldn't clean up old jobs.",
-        text: 'Showing results from your last update.',
-        raw: err instanceof ApiError
-          ? `[${err.kind}${err.status ? ` · ${err.status}` : ''}] ${err.message}${err.requestId ? `\nRequest ID: ${err.requestId}` : ''}`
-          : err.message,
+        text: `${described.detail} Showing results from your last update.`,
+        raw: described.raw,
         onRetry: retryLastRun,
       });
     } finally {
@@ -489,15 +482,14 @@ export default function DiscoverPage() {
           await load().catch(() => {});
         } catch (e) {
           if (!abortController.signal.aborted) {
-            const err = e as Error & { requestId?: string };
-            const raw = err.requestId
-              ? `Request ID: ${err.requestId}\n${err.message}`
-              : err.message;
+            const described = describeError(e);
             setNotice({
               type: 'bad',
               title: "Couldn't refresh new jobs.",
-              text: 'Showing results from your last update.',
-              raw,
+              text: e instanceof ApiError && e.kind === 'network'
+                ? described.detail
+                : 'Showing results from your last update.',
+              raw: described.raw,
             });
           }
         } finally {
@@ -562,7 +554,7 @@ export default function DiscoverPage() {
       await load();
     } catch (e) {
       if (!applied) tab?.close();
-      setLeadErrors((prev) => ({ ...prev, [lead.id]: (e as Error).message }));
+      setLeadErrors((prev) => ({ ...prev, [lead.id]: friendlyError(e) }));
     } finally {
       setBusyLeadId(null);
     }
@@ -598,11 +590,8 @@ export default function DiscoverPage() {
       });
       await load();
     } catch (e) {
-      const err = e as Error & { requestId?: string };
-      const raw = err.requestId
-        ? `Request ID: ${err.requestId}\n${err.message}`
-        : err.message;
-      setNotice({ type: 'bad', text: err.message, raw });
+      const { detail: text, raw } = describeError(e);
+      setNotice({ type: 'bad', text, raw });
     } finally {
       setBusyAction(null);
     }
@@ -625,11 +614,8 @@ export default function DiscoverPage() {
       setNotice({ type: 'good', text: r.message });
       await load();
     } catch (e) {
-      const err = e as Error & { requestId?: string };
-      const raw = err.requestId
-        ? `Request ID: ${err.requestId}\n${err.message}`
-        : err.message;
-      setNotice({ type: 'bad', text: err.message, raw });
+      const { detail: text, raw } = describeError(e);
+      setNotice({ type: 'bad', text, raw });
     } finally {
       setBusyAction(null);
     }
@@ -821,11 +807,8 @@ export default function DiscoverPage() {
               <button type="button" onClick={() => {
                 setNotice(null);
                 void load().catch((e) => {
-                  const err = e as Error & { requestId?: string };
-                  const raw = err.requestId
-                    ? `Request ID: ${err.requestId}\n${err.message}`
-                    : err.message;
-                  setNotice({ type: 'bad', text: err.message, raw });
+                  const { detail: text, raw } = describeError(e);
+                  setNotice({ type: 'bad', text, raw });
                 });
               }}>Try again</button>
             ) : (
@@ -911,11 +894,8 @@ export default function DiscoverPage() {
             setCleaning(false);
             setNotice({ type: 'good', text: message });
             await load().catch((e) => {
-              const err = e as Error & { requestId?: string };
-              const raw = err.requestId
-                ? `Request ID: ${err.requestId}\n${err.message}`
-                : err.message;
-              setNotice({ type: 'bad', title: 'Cleanup finished, but the list could not refresh', text: err.message, raw });
+              const { detail: text, raw } = describeError(e);
+              setNotice({ type: 'bad', title: 'Cleanup finished, but the list could not refresh', text, raw });
             });
           }}
         />
@@ -950,11 +930,8 @@ export default function DiscoverPage() {
               ? rows.map((row) => (row.id === rejectedId ? { ...row, status: 'REJECTED' } : row))
               : rows.filter((row) => row.id !== rejectedId));
             void refresh().catch((e) => {
-              const err = e as Error & { requestId?: string };
-              const raw = err.requestId
-                ? `Request ID: ${err.requestId}\n${err.message}`
-                : err.message;
-              setNotice({ type: 'bad', title: 'Dismissed the job, but could not refresh the list', text: err.message, raw });
+              const { detail: text, raw } = describeError(e);
+              setNotice({ type: 'bad', title: 'Dismissed the job, but could not refresh the list', text, raw });
             });
           }}
         />

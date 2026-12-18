@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError } from '../../lib/api';
+import { friendlyError } from '../../lib/errors';
 import s from './settings.module.css';
 import { AiKeySettings } from './components/AiKeySettings';
 import { SecretSettingCard } from './components/SecretSettingCard';
@@ -96,7 +97,7 @@ export default function SettingsPage() {
       if (err instanceof ApiError && err.kind === 'auth') {
         setError('You need to sign in to access settings.');
       } else {
-        setError((err as Error).message);
+        setError(friendlyError(err, { title: "Couldn't load settings" }));
       }
     }
   }, []);

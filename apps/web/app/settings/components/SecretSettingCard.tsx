@@ -2,6 +2,7 @@
 
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { api } from '../../../lib/api';
+import { friendlyError } from '../../../lib/errors';
 import s from '../settings.module.css';
 import type { Setting } from '../types';
 import { CheckIcon } from './CheckIcon';
@@ -65,7 +66,7 @@ export function SecretSettingCard({
       setResult(response.check ?? { ok: true, detail: 'Saved.' });
       await onChange();
     } catch (error) {
-      setResult({ ok: false, detail: (error as Error).message });
+      setResult({ ok: false, detail: friendlyError(error, { title: "Couldn't save that setting" }) });
     } finally {
       setBusy(false);
     }
@@ -80,7 +81,7 @@ export function SecretSettingCard({
       await onChange();
       setEditing(true);
     } catch (error) {
-      setResult({ ok: false, detail: (error as Error).message });
+      setResult({ ok: false, detail: friendlyError(error, { title: "Couldn't remove that setting" }) });
     } finally {
       setBusy(false);
     }

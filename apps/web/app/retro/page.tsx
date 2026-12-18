@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { api } from '../../lib/api';
+import { friendlyError } from '../../lib/errors';
 import { Loading } from '../../components/Loading';
 
 interface Retro {
@@ -23,7 +24,7 @@ export default function RetroPage() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    api<Retro>('/api/retrospective').then(setData).catch((e) => setError(e.message));
+    api<Retro>('/api/retrospective').then(setData).catch((e) => setError(friendlyError(e, { title: "Couldn't load your retrospective" })));
   }, []);
 
   if (error) return <div className="panel"><div className="notice bad">{error}</div></div>;

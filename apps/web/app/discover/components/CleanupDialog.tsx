@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { api } from '../../../lib/api';
+import { friendlyError } from '../../../lib/errors';
 
 type Status = 'ALL' | 'NEW' | 'SHORTLISTED' | 'REJECTED' | 'APPLIED' | 'EXPIRED';
 type AppStatus = 'ALL' | 'QUEUED' | 'PREPARING' | 'FILLING' | 'NEEDS_INPUT' | 'NEEDS_HUMAN' | 'REVIEW' | 'SUBMITTING' | 'SUBMITTED' | 'FAILED' | 'CANCELLED';
@@ -77,7 +78,7 @@ export function CleanupDialog({ onClose, onDone }: { onClose: () => void; onDone
         else onDone(`Deleted ${result.deleted} job${result.deleted === 1 ? '' : 's'}.`);
       }
     } catch (e) {
-      setError((e as Error).message);
+      setError(friendlyError(e, { title: "Couldn't clean up" }));
     } finally {
       setBusy(false);
     }

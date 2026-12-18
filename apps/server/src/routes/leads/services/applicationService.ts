@@ -283,14 +283,9 @@ export async function prepareApplication(
 /**
  * Fast auto-apply for new leads from the poller.
  *
- * This bypasses HTTP routes and uses optimized settings for speed:
- * - requiresReview: false (no review step)
- * - writeCoverLetter: false (no cover letter generation)
- * - manual: false (enforce eligibility rules)
- * - fastMode: true (loose validation for optional fields)
- * - tailor: false (skip resume tailoring - use base resume)
- *
- * Runs ~5 applications in parallel for throughput.
+ * Thin wrapper over the shared auto-apply service: the same score, interview,
+ * daily and per-run gates as the scheduler and policy automation. Speed comes
+ * from skipping tailoring and cover-letter generation, not from skipping checks.
  *
  * @param profileId - The profile ID
  * @param leadIds - Array of lead IDs to apply to
@@ -300,61 +295,9 @@ export async function autoApply(
   profileId: string,
   leadIds: string[],
 ): Promise<{ queued: number; failed: number }> {
-  const BATCH_SIZE = 5;
-  let queued = 0;
-  let failed = 0;
-  logger.info({ profileId, leads: leadIds.length, batchSize: BATCH_SIZE }, '[apply] Auto-apply starting');
-
-  // Process in batches of ~5 for parallelism
-  for (let i = 0; i < leadIds.length; i += BATCH_SIZE) {
-    const batch = leadIds.slice(i, i + BATCH_SIZE);
-    const batchNumber = Math.floor(i / BATCH_SIZE) + 1;
-    const batchCount = Math.ceil(leadIds.length / BATCH_SIZE);
-    logger.info({ profileId, batch: batchNumber, batchCount, size: batch.length, queued, failed }, '[apply] Processing auto-apply batch');
-    const results = await Promise.allSettled(
-      batch.map(async (leadId) => {
-        logger.debug({ profileId, leadId }, '[apply] Auto-apply preparing lead');
-        const prepared = await prepareApplication(profileId, leadId, {
-          requiresReview: false,
-          writeCoverLetter: false,
-          manual: false,
-          fastMode: true,
-        });
-
-        // Skip if error or already running
-        if ('code' in prepared || prepared.alreadyRunning) {
-          logger.info(
-            { profileId, leadId, code: 'code' in prepared ? prepared.code : undefined, reasonCode: 'code' in prepared ? prepared.reasonCode : undefined, alreadyRunning: 'code' in prepared ? undefined : prepared.alreadyRunning },
-            '[apply] Auto-apply skipped lead',
-          );
-          return { success: false };
-        }
-
-        // Enqueue without tailoring for speed
-        logger.info({ profileId, leadId, applicationId: prepared.applicationId }, '[apply] Auto-apply enqueuing application');
-        await enqueue(prepared.applicationId, { tailor: false });
-        return { success: true };
-      }),
-    );
-
-    // Count results
-    let batchQueued = 0;
-    let batchFailed = 0;
-    for (const result of results) {
-      if (result.status === 'fulfilled' && result.value.success) {
-        queued++;
-        batchQueued++;
-      } else {
-        failed++;
-        batchFailed++;
-        if (result.status === 'rejected') {
-          logger.error({ profileId, error: result.reason }, '[apply] Auto-apply batch item rejected');
-        }
-      }
-    }
-    logger.info({ profileId, batch: batchNumber, batchQueued, batchFailed, queued, failed }, '[apply] Auto-apply batch finished');
-  }
-
-  logger.info({ profileId, queued, failed, total: leadIds.length }, '[apply] Auto-apply finished');
-  return { queued, failed };
+  logger.info({ profileId, leads: leadIds.length }, '[apply] Auto-apply starting');
+  const outcome = await autoApplyLeads(profileId, leadIds, { source: 'DISCOVERY', tailor: false });
+  const result = { queued: outcome.created, failed: outcome.skipped };
+  logger.info({ profileId, ...result, stopped: outcome.stopped, byReason: outcome.byReason }, '[apply] Auto-apply finished');
+  return result;
 }

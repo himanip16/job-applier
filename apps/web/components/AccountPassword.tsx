@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useRef } from 'react';
 import { api } from '../lib/api';
+import { friendlyError } from '../lib/errors';
 
 interface Waiting {
   id: string;
@@ -53,7 +54,7 @@ export function AccountPassword({ waiting }: { waiting: Waiting | null }) {
       })
       .catch((error) => {
         if (!cancelled) {
-          setCheckError((error as Error).message || 'Failed to check password status');
+          setCheckError(friendlyError(error, { title: "Couldn't check your password" }));
           setLoading(false);
         }
       });
@@ -108,7 +109,7 @@ export function AccountPassword({ waiting }: { waiting: Waiting | null }) {
       setConfirmValue('');
       setSaved(true);
     } catch (error) {
-      setErr((error as Error).message);
+      setErr(friendlyError(error, { title: "Couldn't save that password" }));
     } finally {
       setBusy(false);
     }
