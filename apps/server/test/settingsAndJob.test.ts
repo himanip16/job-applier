@@ -81,7 +81,7 @@ describe('keys saved from the UI', () => {
   });
 
   it('shows enough of a key to recognise and not enough to use', () => {
-    expect(maskSecret('fc-abcdefghijklmnop')).toBe('fc-a••••mnop');
+    expect(maskSecret('fc-abcdefghijklmnop')).toBe('fc••••op');
     expect(maskSecret('fc-abcdefghijklmnop')).not.toContain('efghijkl');
     expect(maskSecret('short')).toBe('••••');
     expect(maskSecret('')).toBe('');

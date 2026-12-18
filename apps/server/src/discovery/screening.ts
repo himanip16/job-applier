@@ -1,6 +1,6 @@
 import { locatedIn, type Country } from '@ja/shared';
 import { isSeniorLevel, isStale, requiredExperience } from './jobFilters.js';
-import { isJuniorRole, openToIndia, wrongDomain } from './leadCleanup.js';
+import { isJuniorRole, locationVerdict, wrongDomain } from './leadCleanup.js';
 import type { DiscoveredJob } from './sources/index.js';
 import { jobMatchesPlan } from './titleMatch.js';
 
@@ -28,16 +28,21 @@ export interface IntakeRules {
 
 /** The first rule a posting breaks, or null if it may be saved. */
 export function screen(job: DiscoveredJob, rules: IntakeRules): Exclude<Rejection, 'alreadySeen'> | null {
-  if (isStale(job.postedAt)) return 'tooOld';
+  if (isStale(job.postedAt, { lastSeenAt: job.lastSeenAt })) return 'tooOld';
   // Sales engineers, recruiters, Workday configurators: not this job, whatever the keywords say.
   if (wrongDomain(job.title)) return 'wrongDomain';
-  if (rules.candidateYears != null && (requiredExperience(job.descriptionText)?.min ?? 0) > rules.candidateYears + 1) return 'tooSenior';
+  if (
+    rules.candidateYears != null &&
+    (isSeniorLevel(job.title) || (requiredExperience(job.descriptionText)?.min ?? 0) > rules.candidateYears + 2)
+  ) return 'tooSenior';
   // Internships and graduate schemes: years past them.
   if (isJuniorRole(job.title)) return 'tooJunior';
   if (rules.roleTitles && !jobMatchesPlan(job, rules.roleTitles, rules.targetSkills)) return 'offPlan';
   // A board lists every office. You asked for one country.
   if (rules.country && !locatedIn(job.location, job.remote === 'remote', rules.country)) return 'otherCountry';
-  if (!rules.country && rules.openToIndia && !openToIndia(job.location, job.remote, job.descriptionText)) return 'otherCountry';
+  // A seat abroad with nothing said either way is not a rejection any more:
+  // it is ranked down (locationPenalty) and the score cutoff decides.
+  if (!rules.country && rules.openToIndia && locationVerdict(job.location, job.remote, job.descriptionText) === 'no') return 'otherCountry';
   return null;
 }
 

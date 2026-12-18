@@ -81,7 +81,10 @@ const TITLE_VOCABULARY: [RegExp, string][] = [
   // Normalize technology variations
   [/\b(software ?)?development ?engineer\b/g, 'software engineer'],
   [/\b(cloud ?)?platform ?engineer\b/g, 'platform engineer'],
-  [/\b(application ?)?engineer\b/g, 'software engineer'],
+  // "Application Engineer" is the same job; a bare "Engineer" is not.
+  // Making the word optional here turned "QA Engineer", "iOS Engineer" and
+  // "Machine Learning Engineer" into software engineers.
+  [/\bapplication engineer\b/g, 'software engineer'],
 ];
 
 export function normalizeTitle(title: string): string {
@@ -90,9 +93,14 @@ export function normalizeTitle(title: string): string {
   return s.replace(/\s+/g, ' ').trim();
 }
 
-export const withoutLevel = (title: string) => title
-  .replace(/\b(senior|junior|staff|principal|lead|associate|mid|level|i|ii|iii|iv|[1-5]|vp|vice president|manager|head of|director|chief|cto|cio|ciso|cpo|coo|ceo|president|partner|founding)\b/g, ' ')
-  .replace(/\s+/g, ' ').trim();
+export const withoutLevel = (title: string) =>
+  title
+    .replace(/\b(senior|junior|staff|principal|lead|associate|mid|level|i|ii|iii|iv|[1-5]|vp|vice president|manager|head of|director|chief|cto|cio|ciso|cpo|coo|ceo|president|partner|founding)\b/g, ' ')
+    // A removed level can leave its separator behind ("Software Engineer-1"
+    // becomes "software engineer-"), which is a different kind to dedupe on.
+    .replace(/[-–—]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
 
 /** Additional board searches, while the original roles remain the intake gate. */
 export function boardSearchTitles(roles: string[]): string[] {

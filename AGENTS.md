@@ -146,3 +146,60 @@ If you still see 409 errors after the fix:
 
 4. **Reduce TTL temporarily** (if debugging):
    - Change `SEARCH_LOCK_TTL_MS` to a smaller value (e.g., 1 minute) in `findJobs.ts`
+
+## LLM Providers - Gemini, Anthropic, SubQ
+
+### Where Providers Live
+
+The provider seam is one method wide: `LlmProvider.generate()` in
+`apps/server/src/llm/provider.ts` returns an object matching a Zod schema, or
+`null` (meaning "ask the human", never an error).
+
+| Provider | File | Transport |
+|---|---|---|
+| Gemini | `apps/server/src/llm/geminiProvider.ts` | `@google/genai` SDK |
+| Anthropic | `apps/server/src/llm/anthropicProvider.ts` | `@anthropic-ai/sdk` |
+| SubQ | `apps/server/src/llm/subqProvider.ts` | `fetch` (OpenAI-compatible REST) |
+
+SubQ is OpenAI-compatible: base URL `https://api.subq.ai/v1` (override with
+`SUBQ_BASE_URL`), bearer auth, `POST /chat/completions` and `GET /models`.
+Savant (`subq-savant-1.4`) generates text; Snap (`subq-snap-1.3`) is the
+Decisions API and is not used here.
+
+SubQ-specific rules that will bite if forgotten:
+
+- `temperature` is fixed at 1 - omit it, anything else is a 400.
+- `reasoning_effort` is `low` | `high` | `max`; reasoning cannot be disabled.
+- `max_tokens` covers reasoning **and** answer, so a response can come back
+  with `content: null` and `finish_reason: "length"`.
+- Structured output requires a root object, every property in `required`, and
+  `additionalProperties: false`. `toSubqSchema()` normalises Zod output for
+  this, and the reply is still re-validated against the Zod schema.
+
+### Selecting a Provider
+
+`apps/server/src/llm/client.ts` → `chooseProvider()`:
+
+1. `LLM_PROVIDER` if set (`gemini`, `anthropic` or `subq`).
+2. Otherwise the first key present: Gemini → SubQ → Anthropic.
+
+`config.ts` mirrors this in `activeProvider()`, which `models.ts` uses to pick
+model slots (`GEMINI_MODEL`, `ANTHROPIC_MODEL`, `SUBQ_MODEL`, and the `_CHEAP`
+variants).
+
+### Adding or Debugging a Provider
+
+1. Implement `LlmProvider` in `apps/server/src/llm/` (lazy client, `listModels`
+   returning `[]` on failure, `describeError` never leaking the key).
+2. Extend the unions: `provider.ts` (`id`), `config.ts` (`llmProvider`,
+   `activeProvider`), `secrets.ts` (`ApiProvider`, `EDITABLE_SETTINGS`,
+   `NAMED_API_KEY_KEYS`, `NAMED_API_KEY_ACTIVE_KEYS`, `secretOrigin`), the
+   `z.enum` in `routes/settings.ts`, and the web `Provider` type.
+3. Add `modelFor()`/`RATES` in `models.ts` and pricing in `usageTracker.ts`.
+4. Redact the key in `logger.ts`.
+5. Update `.env.example`, `README.md` and this file.
+
+Keys are resolved through `secrets.ts` (named key → saved setting → env), so a
+key saved in the UI takes effect after `resetProvider()` without a restart.
+Rotate a stuck "search already running"-style lock with the same 409 routine
+above; a bad model id shows up as a 404 from `GET /api/models`.

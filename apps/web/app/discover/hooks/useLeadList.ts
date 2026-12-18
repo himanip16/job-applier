@@ -1,13 +1,26 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api } from '../../../lib/api';
+import { api, ApiError } from '../../../lib/api';
 import type { Lead, LeadPage } from '../types';
 import { queryString, type View } from '../view';
 
 const EMPTY_FACETS: LeadPage['facets'] = { companies: [], cities: [], tiers: [] };
 const CACHE_TTL_MS = 30_000;
 const CACHE_MAX = 12;
+/**
+ * A list request has to end, even when the server never answers. Without this
+ * the fetch promise can stay pending forever and `loading` never leaves true,
+ * which is exactly the "Loading opportunities…" spinner that never resolves.
+ */
+const REQUEST_TIMEOUT_MS = 20_000;
+/**
+ * The API server restarts whenever server code is saved, so a refused
+ * connection is often gone a second later. Retry those; an HTTP error (bad
+ * request, auth, server error) is an answer and is not retried.
+ */
+const NETWORK_ATTEMPTS = 3;
+const RETRY_DELAY_MS = 1000;
 
 export interface LeadList {
   leads: Lead[];
@@ -74,15 +87,18 @@ export function useLeadList(
     async (background = false) => {
       const key = queryString(view, page);
       // A mutation can finish after the user has switched tabs. Its old callback
-      // must not fetch or replace the newly selected tab.
-      if (visibleListKey.current !== key) {
-        setLoading(false);
-        return;
-      }
+      // must not fetch or replace the newly selected tab - and must not touch
+      // `loading`, which belongs to the fetch the new tab started.
+      if (visibleListKey.current !== key) return;
       const version = ++listVersion.current;
       listRequest.current?.abort();
       const controller = new AbortController();
       listRequest.current = controller;
+      let timedOut = false;
+      const timeout = setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+      }, REQUEST_TIMEOUT_MS);
       const apply = (l: LeadPage, isCached = false) => {
         const keepCurrentRows = isCached && displayedListKey.current !== key;
         if (!keepCurrentRows) displayedListKey.current = key;
@@ -99,18 +115,39 @@ export function useLeadList(
       if (cacheHit) apply(cached.data, true);
       setLoading(cacheHit ? false : !background && displayedListKey.current !== key);
       try {
-        const l = await api<LeadPage>(`/api/leads?${key}`, { signal: controller.signal });
-        if (controller.signal.aborted || version !== listVersion.current || visibleListKey.current !== key) return;
-        listCache.current.delete(key);
-        listCache.current.set(key, { data: l, at: Date.now() });
-        if (listCache.current.size > CACHE_MAX) listCache.current.delete(listCache.current.keys().next().value!);
-        apply(l);
+        for (let attempt = 1; ; attempt++) {
+          try {
+            const l = await api<LeadPage>(`/api/leads?${key}`, { signal: controller.signal });
+            if (controller.signal.aborted || version !== listVersion.current || visibleListKey.current !== key) return;
+            listCache.current.delete(key);
+            listCache.current.set(key, { data: l, at: Date.now() });
+            if (listCache.current.size > CACHE_MAX) listCache.current.delete(listCache.current.keys().next().value!);
+            apply(l);
+            return;
+          } catch (error) {
+            const retryable = error instanceof ApiError && error.kind === 'network';
+            if (!retryable || attempt >= NETWORK_ATTEMPTS || controller.signal.aborted || timedOut) throw error;
+            if (version !== listVersion.current || visibleListKey.current !== key) return;
+            await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS * attempt));
+            // A newer view, an unmount or the timeout may have intervened;
+            // a superseded request must not fetch again.
+            if (version !== listVersion.current || visibleListKey.current !== key) return;
+          }
+        }
       } catch (error) {
-        if (!controller.signal.aborted && version === listVersion.current && visibleListKey.current === key) {
+        const current = version === listVersion.current && visibleListKey.current === key;
+        if (timedOut && current) {
+          if (displayedListKey.current !== key) setLoadFailed(true);
+          throw new Error(
+            `The job list took longer than ${REQUEST_TIMEOUT_MS / 1000} seconds to answer. Check that the API server is running, then try again.`,
+          );
+        }
+        if (!controller.signal.aborted && current) {
           if (displayedListKey.current !== key) setLoadFailed(true);
           throw error;
         }
       } finally {
+        clearTimeout(timeout);
         if (version === listVersion.current && visibleListKey.current === key) setLoading(false);
       }
     },

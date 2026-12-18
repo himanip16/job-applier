@@ -23,6 +23,15 @@ export const PROVIDERS = {
     domain: 'console.anthropic.com',
     prefixes: [/^sk-ant-/],
   },
+  subq: {
+    name: 'SubQ',
+    envVar: 'SUBQ_API_KEY',
+    keyUrl: 'https://console.subq.ai/api-keys',
+    domain: 'console.subq.ai',
+    // SubQ does not document a key prefix, so it cannot be auto-detected;
+    // pick SubQ from the provider list instead.
+    prefixes: [],
+  },
 } as const satisfies Record<string, ProviderConfig>;
 
 export type Provider = keyof typeof PROVIDERS;

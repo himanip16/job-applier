@@ -81,7 +81,7 @@ export function FilterBar({
   }, [open]);
 
   return (
-    <section className={styles.panel} aria-label="Search and filter jobs">
+    <section className={`${styles.panel} ${styles.filterBar}`} aria-label="Search and filter jobs">
       <div className={styles.searchRow}>
         <label className={styles.search}>
           <Icon name="search" size={17} />
@@ -198,7 +198,13 @@ export function FilterBar({
         <label className={`${styles.sort} ${styles.sortEnd}`} title={sort.hint}>
           <Icon name="sort" size={14} />
           <span className={styles.sortCap}>Sort</span>
-          <select value={view.sort} onChange={(e) => onChange({ sort: e.target.value as View['sort'] })}>
+          <select
+            value={view.sort}
+            onChange={(e) => {
+              const next = SORTS.find((s) => s.value === e.target.value);
+              onChange({ sort: e.target.value as View['sort'], dir: next?.firstDir ?? 'desc' });
+            }}
+          >
             {SORTS.map((s) => (
               <option key={s.value} value={s.value}>{s.label}</option>
             ))}

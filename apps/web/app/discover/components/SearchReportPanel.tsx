@@ -28,6 +28,9 @@ export function SearchReportPanel({ report, onClose }: { report: SearchReport; o
   const recentlyCrawled = report.recentlyCrawled ?? [];
   const unknownLocation = report.keptUnknownLocation ?? 0;
   const search = report.openSearch;
+  // The post-screening drops only exist in the summed funnel; the named
+  // counters above cover the screening rules.
+  const byRule = new Map((report.rejectionsByRule ?? []).map((r) => [r.rule, r.count]));
   const dropped = [
     { label: 'Not in your roles', count: report.skippedOffPlan ?? 0, examples: report.droppedExamples?.offPlan ?? [] },
     { label: 'Not engineering', count: report.skippedWrongDomain ?? 0, examples: report.droppedExamples?.wrongDomain ?? [] },
@@ -35,6 +38,8 @@ export function SearchReportPanel({ report, onClose }: { report: SearchReport; o
     { label: 'Internship or new-grad', count: report.skippedTooJunior ?? 0, examples: report.droppedExamples?.tooJunior ?? [] },
     { label: 'Outside the chosen country', count: report.skippedOtherCountry ?? 0, examples: report.droppedExamples?.otherCountry ?? [] },
     { label: 'Older than 90 days', count: report.skippedTooOld ?? 0, examples: report.droppedExamples?.tooOld ?? [] },
+    { label: 'Below the score cutoff', count: byRule.get('scoreBelow40') ?? 0, examples: [] },
+    { label: 'Queue full', count: byRule.get('queueFull') ?? 0, examples: [] },
   ].filter((d) => d.count > 0);
 
   const single = report.boards.length === 1 ? report.boards[0]!.company : null;
@@ -86,20 +91,24 @@ export function SearchReportPanel({ report, onClose }: { report: SearchReport; o
           <h3 className={styles.sectionTitle}>{single ? 'Where it looked' : 'Companies'}</h3>
           <div className={styles.rows}>
             {rows.map((b) => {
-              const tone = b.status ? 'Warn' : b.error ? 'Bad' : b.kept > 0 ? 'Good' : b.warnings?.length ? 'Warn' : '';
+              const tone = b.status === 'parsed-empty' ? '' : b.status ? 'Warn' : b.error ? 'Bad' : b.kept > 0 ? 'Good' : b.warnings?.length ? 'Warn' : '';
               const status = dryRun
                 ? 'Not read'
                 : b.status === 'rate-limited'
                   ? 'Rate limited'
-                  : b.status === 'needs-page'
-                    ? 'Needs a page'
-                    : b.error
-                      ? 'Couldn’t read'
-                      : b.kept > 0
-                        ? `${b.kept} new`
-                        : b.openings === 0
-                          ? 'No openings'
-                          : 'Nothing new';
+                  : b.status === 'fetch-failed'
+                    ? 'Couldn’t load'
+                    : b.status === 'parse-failed'
+                      ? 'Couldn’t parse'
+                      : b.status === 'parsed-empty'
+                        ? 'No openings'
+                        : b.error
+                          ? 'Couldn’t read'
+                          : b.kept > 0
+                            ? `${b.kept} new`
+                            : b.openings === 0
+                              ? 'No openings'
+                              : 'Nothing new';
               // Build detail line with rejection breakdown
               let detail = b.error ?? (dryRun ? '' : plural(b.openings, 'opening') + ' read');
               if (!dryRun && !b.error && b.rejections && Object.keys(b.rejections).length > 0) {
@@ -119,7 +128,7 @@ export function SearchReportPanel({ report, onClose }: { report: SearchReport; o
                   <div className={styles.rowMain}>
                     <div className={styles.rowName}>
                       {b.company}
-                      <span className={styles.source}>{b.ats === 'linkedin-company' ? b.ats : b.ats}</span>
+                      <span className={styles.source}>{b.ats}</span>
                     </div>
                     {detail && <div className={styles.rowDetail}>{detail}</div>}
                   </div>
@@ -220,10 +229,10 @@ export function SearchReportPanel({ report, onClose }: { report: SearchReport; o
               </div>
             )}
 
-            {/* Read in the last 4 hours; their postings are already in the list from that read. */}
+            {/* Read recently (the window depends on the source); their postings are already in the list from that read. */}
             {recentlyCrawled.length > 0 && (
               <div className={styles.section}>
-                <h3 className={styles.sectionTitle}>Skipped, read in the last 4 hours</h3>
+                <h3 className={styles.sectionTitle}>Skipped, read recently</h3>
                 <p className={styles.hint}>
                   {recentlyCrawled
                     .map((r) => `${r.company} (${new Date(r.crawledAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })})`)

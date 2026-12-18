@@ -133,7 +133,10 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
   const isRunning = ['QUEUED', 'PREPARING', 'FILLING', 'SUBMITTING', 'NEEDS_INPUT', 'REVIEW'].includes(detail.status);
   const isSubmitted = detail.status === 'SUBMITTED';
   const canStart = ['FAILED', 'CANCELLED', 'QUEUED'].includes(detail.status) && !isSubmitted;
-  const canCancel = ['QUEUED', 'PREPARING', 'FILLING', 'SUBMITTING', 'NEEDS_INPUT', 'REVIEW'].includes(detail.status) && !isSubmitted;
+  // Only a queued run can be stopped from here without racing the worker; a
+  // running one is stopped from its own prompt, and one in NEEDS_HUMAN has a
+  // panel below with the actions that actually apply to it.
+  const canCancel = detail.status === 'QUEUED';
 
   // Format salary if available
   const formatSalary = (min?: number | null, max?: number | null) => {
@@ -238,8 +241,10 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
               <span className={`pill ${detail.status}`}>{detail.status.replace('_', ' ')}</span>
             )}
 
-            {/* Action buttons */}
-            {!isSubmitted && (
+            {/* Marking as submitted is reconciliation: the API only accepts it
+                for a run parked in NEEDS_HUMAN. Everywhere else the panel below
+                (or the run prompt) is the action that applies. */}
+            {detail.status === 'NEEDS_HUMAN' && (
               <button
                 className="primary"
                 onClick={async () => {
@@ -286,9 +291,8 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
                   if (!window.confirm('Cancel this application?')) return;
                   try {
                     setActionError(null);
-                    await api(`/api/applications/${id}/outcome`, {
+                    await api(`/api/applications/${id}/cancel`, {
                       method: 'POST',
-                      body: JSON.stringify({ submitted: false }),
                     });
                     await refresh();
                   } catch (e) {

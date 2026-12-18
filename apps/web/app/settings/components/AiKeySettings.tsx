@@ -102,7 +102,10 @@ export function AiKeySettings({
           const hasProblem = row.status === 'quota_reached' || row.status === 'invalid';
           return (
             <div key={`${row.provider}:${row.id}`} className={`${s.row} ${active ? s.rowActive : ''}`}>
-              <span className={`${s.dot} ${row.provider === 'gemini' ? s.dotGemini : s.dotAnthropic}`} aria-hidden />
+              <span
+                className={`${s.dot} ${row.provider === 'gemini' ? s.dotGemini : row.provider === 'subq' ? s.dotSubq : s.dotAnthropic}`}
+                aria-hidden
+              />
               <div className={s.rowMain}>
                 <span className={s.rowName}>{row.name}</span>
                 <span className={s.rowMeta}>{PROVIDERS[row.provider].name} · <code>{row.masked}</code>{row.fromEnv && ' · from .env'}</span>

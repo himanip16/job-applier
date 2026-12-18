@@ -375,7 +375,7 @@ function RoundCard({ round, onChange }: { round: Round; onChange: () => void }) 
     onChange
   );
 
-  const addQuestionMutation = useMutation<void, void>(
+  const addQuestionMutation = useMutation(
     async () => {
       await api(`/api/rounds/${round.id}/questions`, {
         method: 'POST',
@@ -567,7 +567,7 @@ function LessonsBlock({ row, onChange }: { row: Row; onChange: () => void }) {
     onChange
   );
 
-  const addLessonMutation = useMutation<void, void>(
+  const addLessonMutation = useMutation(
     async () => {
       await api(`/api/tracker/${row.id}/lessons`, {
         method: 'POST',

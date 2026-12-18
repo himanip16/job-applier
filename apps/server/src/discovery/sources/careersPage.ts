@@ -9,6 +9,24 @@ const JOB_URL_HINTS =
 const NON_JOB = /\.(pdf|png|jpe?g|gif|svg|zip|css|js)(\?|$)|\/(privacy|cookie|legal|terms|blog|news|press)\b/i;
 
 /**
+ * What the crawl saw, so an empty result can be told apart from a broken one:
+ * a page with no openings is not the same as a page that would not load or one
+ * whose markup no longer parses.
+ */
+export interface CareersPageStats {
+  /** Pages taken off the queue. */
+  pagesVisited: number;
+  /** Pages that answered. */
+  pagesLoaded: number;
+  /** Pages that errored or timed out. */
+  pagesFailed: number;
+  /** Links that looked like postings, across every page read. */
+  jobLinksSeen: number;
+  /** Postings actually extracted. */
+  postingsFound: number;
+}
+
+/**
  * Breadth-first crawl of a company's own careers site.
  *
  * Deliberately conservative: same origin only (plus the three ATS hosts a
@@ -23,11 +41,12 @@ const NON_JOB = /\.(pdf|png|jpe?g|gif|svg|zip|css|js)(\?|$)|\/(privacy|cookie|le
 export async function crawlCareersPage(
   page: Page,
   startUrl: string,
-  opts: { maxPages?: number; maxDepth?: number; delayMs?: number } = {},
+  opts: { maxPages?: number; maxDepth?: number; delayMs?: number; stats?: CareersPageStats } = {},
 ): Promise<DiscoveredJob[]> {
   const maxPages = opts.maxPages ?? 40;
   const maxDepth = opts.maxDepth ?? 10;
   const delayMs = opts.delayMs ?? 400;
+  const stats = opts.stats;
 
   const start = new URL(startUrl);
   const ibmSearch = start.hostname === 'www.ibm.com' && start.pathname === '/careers/search' &&
@@ -50,6 +69,7 @@ export async function crawlCareersPage(
   while (queue.length && fetched < maxPages) {
     const { url, depth } = queue.shift()!;
     fetched++;
+    if (stats) stats.pagesVisited++;
     try {
       const response = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 25_000 });
       if (ibmSearch && depth === 0) {
@@ -58,7 +78,9 @@ export async function crawlCareersPage(
       } else {
         await page.waitForTimeout(delayMs);
       }
+      if (stats) stats.pagesLoaded++;
     } catch (error) {
+      if (stats) stats.pagesFailed++;
       if (ibmSearch && depth === 0) throw error;
       continue;
     }
@@ -158,11 +180,13 @@ export async function crawlCareersPage(
       // Follow links that either look like postings or look like an index page
       // that would contain them.
       if (!JOB_URL_HINTS.test(href) && !/careers?|jobs?|openings?/i.test(href)) continue;
+      if (stats && JOB_URL_HINTS.test(href)) stats.jobLinksSeen++;
       seen.add(href);
       queue.push({ url: href, depth: depth + 1 });
     }
   }
 
+  if (stats) stats.postingsFound = found.size;
   return [...found.values()];
 }
 

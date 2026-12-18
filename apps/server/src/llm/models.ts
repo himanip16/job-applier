@@ -51,13 +51,14 @@ const CHEAP: Task[] = ['answerInference', 'fitScoring', 'searchPlanning', 'resum
  */
 export function modelFor(task: Task): string {
   const cheap = CHEAP.includes(task);
-  return activeProvider() === 'gemini'
-    ? cheap
-      ? config.geminiModelCheap
-      : config.geminiModel
-    : cheap
-      ? config.anthropicModelCheap
-      : config.anthropicModel;
+  switch (activeProvider()) {
+    case 'gemini':
+      return cheap ? config.geminiModelCheap : config.geminiModel;
+    case 'subq':
+      return cheap ? config.subqModelCheap : config.subqModel;
+    default:
+      return cheap ? config.anthropicModelCheap : config.anthropicModel;
+  }
 }
 
 /** The two slots in use, for display. */
@@ -98,6 +99,8 @@ export function effortFor(task: Task): 'low' | 'medium' | 'high' {
  * real figure is always on your Anthropic console.
  */
 const RATES: Record<string, { input: number; output: number }> = {
+  'subq-savant-1.4': { input: 0.1, output: 0.5 },
+  'subq-snap-1.3': { input: 0.1, output: 0.5 },
   'claude-opus-5': { input: 5, output: 25 },
   'claude-opus-4-8': { input: 5, output: 25 },
   'claude-sonnet-5': { input: 3, output: 15 },

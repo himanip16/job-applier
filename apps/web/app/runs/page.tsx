@@ -387,7 +387,9 @@ export default function RunsPage() {
               Start over
             </button>
           )}
-          {menuRow.status !== 'SUBMITTED' && (
+          {/* Reconciliation only: the API resolves NEEDS_HUMAN, not a run that
+              is still queued or in progress. */}
+          {menuRow.status === 'NEEDS_HUMAN' && (
             <button role="menuitem" onClick={() => { setMenu(null); markSubmitted(menuRow); }}>Mark as submitted</button>
           )}
         </div>

@@ -36,6 +36,8 @@ export interface LeadRow {
   discoveredAt: Date;
   descriptionText: string | null;
   ats: string;
+  /** When the board last listed it, for the staleness rule. */
+  posting?: { lastSeenAt: Date } | null;
 }
 
 /**
@@ -59,7 +61,7 @@ export function filterLeads(
     // before intake checked for that): not something waiting on a decision.
     if (options.decided && isDecided(options.decided, r)) return false;
     const remote = r.remote ? 'remote' : 'onsite';
-    if (options.waiting && screen({ ...r, url: '', ats: '', location: r.location ?? undefined, remote, descriptionText: r.descriptionText ?? '', postedAt: r.postedAt ?? undefined }, {})) return false;
+    if (options.waiting && screen({ ...r, url: '', ats: '', location: r.location ?? undefined, remote, descriptionText: r.descriptionText ?? '', postedAt: r.postedAt ?? undefined, lastSeenAt: r.posting?.lastSeenAt }, {})) return false;
     if (options.maxYears !== undefined && (requiredExperience(r.descriptionText)?.min ?? 0) > options.maxYears) return false;
     const f = facts(r.companyName);
     if (options.country && !locatedIn(r.location, r.remote, options.country)) return false;

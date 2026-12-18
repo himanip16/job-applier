@@ -24,7 +24,7 @@ describe('resume service', () => {
     });
 
     const file = {
-      filename: '../../../etc/passwd',
+      filename: '../../../etc/passwd.pdf',
       mimetype: 'application/pdf',
       toBuffer: async () => Buffer.from('fake pdf content'),
     };
@@ -36,7 +36,7 @@ describe('resume service', () => {
     expect(result.resume.path).toMatch(/[a-f0-9]{32}\.pdf$/);
     
     // Stored filename should still be the original for display purposes
-    expect(result.resume.filename).toBe('../../../etc/passwd');
+    expect(result.resume.filename).toBe('../../../etc/passwd.pdf');
   });
 
   it('uses file extension from original filename', async () => {
@@ -60,7 +60,7 @@ describe('resume service', () => {
     expect(result.resume.path).toMatch(/[a-f0-9]{32}\.docx$/);
   });
 
-  it('defaults to .pdf if no extension', async () => {
+  it('rejects a file with no extension', async () => {
     const profile = await prisma.profile.create({
       data: {
         email: 'test@example.com',
@@ -76,9 +76,7 @@ describe('resume service', () => {
       toBuffer: async () => Buffer.from('fake pdf content'),
     };
 
-    const result = await uploadResume(profile.id, file, 'Test Resume');
-
-    expect(result.resume.path).toMatch(/[a-f0-9]{32}\.pdf$/);
+    await expect(uploadResume(profile.id, file, 'Test Resume')).rejects.toThrow(/Invalid file extension/);
   });
 
   it('sets first resume as default within transaction', async () => {
@@ -141,15 +139,15 @@ describe('resume service', () => {
     });
 
     const file = {
-      filename: 'resume.pdf',
-      mimetype: 'application/pdf',
-      toBuffer: async () => Buffer.from('fake pdf content'),
+      filename: 'resume.txt',
+      mimetype: 'text/plain',
+      toBuffer: async () => Buffer.from('Himani Prasad - backend engineer in Bangalore'),
     };
 
     await uploadResume(profile.id, file, 'Test Resume');
 
     const updatedProfile = await prisma.profile.findUnique({ where: { id: profile.id } });
-    expect(updatedProfile?.resumeText).toBe('fake pdf content');
+    expect(updatedProfile?.resumeText).toBe('Himani Prasad - backend engineer in Bangalore');
   });
 
   it('verifies profile ownership before setting default resume', async () => {
@@ -230,14 +228,14 @@ describe('resume service', () => {
     });
 
     const file1 = {
-      filename: 'resume1.pdf',
-      mimetype: 'application/pdf',
+      filename: 'resume1.txt',
+      mimetype: 'text/plain',
       toBuffer: async () => Buffer.from('content1'),
     };
 
     const file2 = {
-      filename: 'resume2.pdf',
-      mimetype: 'application/pdf',
+      filename: 'resume2.txt',
+      mimetype: 'text/plain',
       toBuffer: async () => Buffer.from('content2'),
     };
 

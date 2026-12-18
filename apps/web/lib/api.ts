@@ -3,9 +3,9 @@
 export const API = process.env.NEXT_PUBLIC_API_URL ?? '';
 
 // Rate limit modal trigger - will be set by the ErrorProvider
-let showRateLimitModal: ((provider: 'anthropic' | 'gemini' | null, message: string) => void) | null = null;
+let showRateLimitModal: ((provider: 'anthropic' | 'gemini' | 'subq' | null, message: string) => void) | null = null;
 
-export function setRateLimitModalHandler(handler: (provider: 'anthropic' | 'gemini' | null, message: string) => void) {
+export function setRateLimitModalHandler(handler: (provider: 'anthropic' | 'gemini' | 'subq' | null, message: string) => void) {
   showRateLimitModal = handler;
 }
 
@@ -94,13 +94,15 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
     // Check for rate limit errors (429) and trigger modal
     if (res.status === 429 && showRateLimitModal) {
       // Determine which provider based on error message
-      let provider: 'anthropic' | 'gemini' | null = null;
+      let provider: 'anthropic' | 'gemini' | 'subq' | null = null;
       const errorMessage = body.error ?? body.message ?? '';
 
       if (errorMessage.toLowerCase().includes('anthropic')) {
         provider = 'anthropic';
       } else if (errorMessage.toLowerCase().includes('gemini')) {
         provider = 'gemini';
+      } else if (errorMessage.toLowerCase().includes('subq')) {
+        provider = 'subq';
       }
 
       showRateLimitModal(provider, errorMessage);

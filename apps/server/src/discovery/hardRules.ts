@@ -388,6 +388,8 @@ export function candidateConstraints(profile: {
   expectedCTC?: string | null;
   summary?: string | null;
   resumeText?: string | null;
+  yearsOfExperience?: number | null;
+  extractedExperience?: unknown;
   facts?: { key: string; value: string }[];
 }): { candidateYears: number | null; needsSponsorship: boolean; salaryExpectations: { min: number | null; max: number | null }; currentCTC: number | null } {
   const stated = profile.facts?.find((f) => /experience.*years|years.*experience|yoe/i.test(f.key));
@@ -395,7 +397,14 @@ export function candidateConstraints(profile: {
   // is read as one before falling back to the prose patterns.
   const statedYears = stated ? (bareNumber(stated.value) ?? parseYears(stated.value)) : null;
   const candidateYears =
+    (typeof profile.yearsOfExperience === 'number' && profile.yearsOfExperience > 0
+      ? profile.yearsOfExperience
+      : null) ??
     statedYears ??
+    // The resume upload already extracted dated roles. Reading them beats a
+    // regex over the prose, which finds nothing in a resume that never writes
+    // "N years" - and the years-based rules then silently never fire.
+    yearsFromExperience(profile.extractedExperience) ??
     parseYears(normalizeLabel(profile.summary ?? '')) ??
     parseYears(normalizeLabel((profile.resumeText ?? '').slice(0, 1500)));
 
@@ -423,6 +432,46 @@ export function candidateConstraints(profile: {
 }
 
 const round1 = (n: number) => Math.round(n * 10) / 10;
+
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+
+/** "Oct 2025", "2025-10", "10/2025" or "2025" as a timestamp, else null. */
+function monthYear(value: unknown): number | null {
+  if (typeof value !== 'string') return null;
+  const s = value.trim().toLowerCase();
+  let m = /^([a-z]{3,9})\.?\s+(\d{4})$/.exec(s);
+  if (m) {
+    const month = MONTHS.indexOf(m[1]!.slice(0, 3));
+    if (month >= 0) return Date.UTC(Number(m[2]), month, 1);
+  }
+  m = /^(\d{4})-(\d{1,2})/.exec(s);
+  if (m) return Date.UTC(Number(m[1]), Number(m[2]) - 1, 1);
+  m = /^(\d{1,2})\/(\d{4})$/.exec(s);
+  if (m) return Date.UTC(Number(m[2]), Number(m[1]) - 1, 1);
+  m = /^(\d{4})$/.exec(s);
+  if (m) return Date.UTC(Number(m[1]), 0, 1);
+  return null;
+}
+
+/**
+ * Years in the workforce, from the earliest dated role to today.
+ *
+ * Deliberately measured from the first role rather than summing durations:
+ * a career break should not make someone look junior, and erring high only
+ * makes the seniority rules more forgiving, which is the side to err on.
+ */
+function yearsFromExperience(experience: unknown): number | null {
+  if (!Array.isArray(experience)) return null;
+  const starts: number[] = [];
+  for (const entry of experience) {
+    if (!entry || typeof entry !== 'object') continue;
+    const start = monthYear((entry as Record<string, unknown>).startDate);
+    if (start !== null) starts.push(start);
+  }
+  if (!starts.length) return null;
+  const years = (Date.now() - Math.min(...starts)) / (365.25 * 24 * 60 * 60 * 1000);
+  return years > 0 && years < 60 ? round1(years) : null;
+}
 
 function bareNumber(value: string): number | null {
   const n = Number(value.trim());

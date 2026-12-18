@@ -4,8 +4,12 @@ import { tailorResume } from '../resume/tailor.js';
 import { renderCandidateContext } from '../llm/candidateContext.js';
 import { renderResume } from '../resume/render.js';
 
-/** How long an application waits on resume tailoring before starting without it. */
-const TAILOR_TIMEOUT_MS = 90_000;
+/**
+ * How long an application waits on resume tailoring before starting without
+ * it. A tailoring is two reasoning-heavy model calls back to back, so the old
+ * 90 seconds cut off work that would have finished.
+ */
+const TAILOR_TIMEOUT_MS = 180_000;
 
 /**
  * Logged when a bulk run is queued to tailor once it starts. The queue is in
@@ -35,6 +39,7 @@ export async function tailorForApplication(applicationId: string): Promise<strin
     // The run does not start until this is done, so say so - otherwise
     // the page just reads "waiting" for as long as the model takes.
     await bus.emitEvent(applicationId, 'LOG', 'Tailoring your resume for this job before starting…');
+    const controller = new AbortController();
     let timer: NodeJS.Timeout | undefined;
     const result = await Promise.race([
       tailorResume({
@@ -43,9 +48,15 @@ export async function tailorForApplication(applicationId: string): Promise<strin
         jobTitle: job.title,
         companyName: job.company,
         jobDescription: job.descriptionText,
+        signal: controller.signal,
       }),
       new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error('took longer than 90 seconds')), TAILOR_TIMEOUT_MS);
+        timer = setTimeout(() => {
+          // Losing the race must also stop the model call, or it keeps
+          // running (and billing) after the application has moved on.
+          controller.abort();
+          reject(new Error('took longer than 3 minutes'));
+        }, TAILOR_TIMEOUT_MS);
       }),
     ]).finally(() => clearTimeout(timer));
 

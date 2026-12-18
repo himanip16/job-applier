@@ -4,11 +4,24 @@
  * and the request can never disagree about what "filtered" means.
  */
 
-export type Sort = 'recommended' | 'score' | 'pay' | 'hiring' | 'posted' | 'discovered';
+export type Sort =
+  | 'recommended'
+  | 'score'
+  | 'pay'
+  | 'hiring'
+  | 'posted'
+  | 'discovered'
+  | 'title'
+  | 'company'
+  | 'location';
+
+/** Which way a sort runs. `desc` is best/newest/highest first. */
+export type SortDir = 'asc' | 'desc';
 
 export interface View {
   status: string;
   sort: Sort;
+  dir: SortDir;
   q: string;
   minScore: string;
   postedWithin: string;
@@ -31,6 +44,7 @@ export interface View {
 export const DEFAULT_VIEW: View = {
   status: 'NEW',
   sort: 'score',
+  dir: 'desc',
   q: '',
   minScore: '',
   postedWithin: '',
@@ -50,7 +64,7 @@ export const DEFAULT_VIEW: View = {
   limit: 25,
 };
 
-export const SORTS: { value: Sort; label: string; hint: string }[] = [
+export const SORTS: { value: Sort; label: string; hint: string; firstDir?: SortDir }[] = [
   {
     value: 'recommended',
     label: 'Recommended',
@@ -61,6 +75,9 @@ export const SORTS: { value: Sort; label: string; hint: string }[] = [
   { value: 'hiring', label: 'Most hiring activity', hint: 'Interview-experience posts naming the company on LeetCode in the last 90 days.' },
   { value: 'posted', label: 'Newest posted', hint: 'By posting date; jobs with no date go last.' },
   { value: 'discovered', label: 'Recently found', hint: 'When Job Applier found it.' },
+  { value: 'title', label: 'Role', hint: 'Job title A to Z, then company.', firstDir: 'asc' },
+  { value: 'company', label: 'Company', hint: 'Company A to Z, then job title.', firstDir: 'asc' },
+  { value: 'location', label: 'Location', hint: 'Location A to Z, then company.', firstDir: 'asc' },
 ];
 
 export const MATCH_OPTIONS = [
@@ -114,7 +131,13 @@ export const isDefault = (view: View, key: (typeof FILTER_KEYS)[number]) => {
 };
 
 export function queryString(view: View, page: number): string {
-  const params = new URLSearchParams({ status: view.status, sort: view.sort, limit: String(view.limit), page: String(page) });
+  const params = new URLSearchParams({
+    status: view.status,
+    sort: view.sort,
+    dir: view.dir,
+    limit: String(view.limit),
+    page: String(page),
+  });
   for (const key of FILTER_KEYS) {
     if (isDefault(view, key)) continue;
     const v = view[key];
@@ -136,6 +159,7 @@ export function viewFromQuery(search: string): Partial<View> {
   const str = (k: keyof View) => p.get(k) ?? undefined;
   if (str('status')) out.status = str('status')!;
   if (SORTS.some((s) => s.value === p.get('sort'))) out.sort = p.get('sort') as Sort;
+  if (p.get('dir') === 'asc' || p.get('dir') === 'desc') out.dir = p.get('dir') as SortDir;
   for (const k of ['q', 'minScore', 'postedWithin', 'country', 'city', 'minPay', 'maxYears', 'tier', 'company'] as const) {
     if (p.has(k)) out[k] = p.get(k)!;
   }

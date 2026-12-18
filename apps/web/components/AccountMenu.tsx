@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
@@ -115,18 +116,26 @@ export function AccountMenu() {
 
   return (
     <div ref={box} className="account">
+      <Link
+        href="/profile"
+        className="account-btn"
+        aria-label="Open profile"
+        title={fullName ?? email}
+      >
+        <span className="account-avatar" aria-hidden="true">
+          {getAvatarInitials()}
+        </span>
+        <span className="sr-only">Profile: {fullName ?? email}</span>
+      </Link>
       <button
         ref={triggerRef}
-        className="account-btn"
+        className="account-caret-btn"
         onClick={() => setOpen((v) => !v)}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label="Open account menu"
         title={email}
       >
-        <span className="account-avatar" aria-hidden="true">
-          {getAvatarInitials()}
-        </span>
         <span className="account-caret" aria-hidden="true" />
         <span className="sr-only">Account: {email}</span>
       </button>

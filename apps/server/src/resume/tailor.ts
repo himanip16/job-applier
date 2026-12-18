@@ -133,10 +133,12 @@ export async function analyseKeywords(args: {
   jobTitle: string;
   companyName: string;
   jobDescription: string;
+  signal?: AbortSignal;
 }): Promise<KeywordAnalysis> {
   try {
     const parsed = await generate({
       task: 'keywordAnalysis',
+      signal: args.signal,
       system: ANALYSIS_SYSTEM,
       prompt: `${args.candidateContext}
 
@@ -216,6 +218,7 @@ export async function tailorResume(args: {
   jobTitle: string;
   companyName: string;
   jobDescription: string;
+  signal?: AbortSignal;
 }): Promise<TailorResult> {
   const analysis = await analyseKeywords(args);
 
@@ -230,6 +233,7 @@ export async function tailorResume(args: {
     try {
       const parsed = await generate({
         task: 'resumeRewrite',
+        signal: args.signal,
         system: REWRITE_SYSTEM,
         prompt: `<original_resume>
 ${args.resumeText.slice(0, 20000)}

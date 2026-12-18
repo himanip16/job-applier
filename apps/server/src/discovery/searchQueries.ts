@@ -156,8 +156,10 @@ export async function buildSearchPlan(
       if (primaryRole && !roleTitles.some((r) => r.toLowerCase().includes(primaryRole.toLowerCase()))) {
         roleTitles.push(primaryRole);
       }
-      if (queries.length && roleTitles.length) {
-        return { ...prioritizeRole({ roleTitles, queries }, preferredRole, maxQueries, secondaryRole), country, source: 'model', notes, targetSkills };
+      const prioritized = prioritizeRole({ roleTitles, queries }, preferredRole, maxQueries, secondaryRole);
+      const cleanRoles = sanitizeRoleTitles(prioritized.roleTitles);
+      if (prioritized.queries.length && cleanRoles.length) {
+        return { ...prioritized, roleTitles: cleanRoles, country, source: 'model', notes, targetSkills };
       }
       notes.push('The model returned no usable queries, so these were derived from your profile.');
     } catch (err) {
@@ -188,7 +190,8 @@ export async function buildSearchPlan(
   const queries = place
     ? fallback.queries.map((q) => (q.toLowerCase().includes(place.toLowerCase()) ? q : `${q} ${place}`))
     : fallback.queries;
-  return { ...prioritizeRole({ roleTitles: fallback.roleTitles, queries }, preferredRole, maxQueries, secondaryRole), country, source: 'profile', notes, targetSkills };
+  const prioritized = prioritizeRole({ roleTitles: fallback.roleTitles, queries }, preferredRole, maxQueries, secondaryRole);
+  return { ...prioritized, roleTitles: sanitizeRoleTitles(prioritized.roleTitles), country, source: 'profile', notes, targetSkills };
 }
 
 function renderPlanPrompt(args: {
@@ -374,6 +377,24 @@ function baseRoleTitle(title: string): string {
     .split(/\s[-–—|]\s|,|:/)[0]!
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+/**
+ * A planned role has to name a role.
+ *
+ * Lead titles fed back into the plan can be page artifacts ("You are applying
+ * for Software Engineer") or fragments ("backend"). A fragment is worse than
+ * useless - it matches nearly every posting - while an artifact matches none.
+ * Strip the known prefix, keep titles that name a role, and dedupe again,
+ * because the primary-role push happens after the first dedupe.
+ */
+const ROLE_NOUN = /\b(engineer|engineering|developer|scientist|architect|programmer|analyst|designer|manager|administrator|consultant|specialist|sre)\b/;
+
+export function sanitizeRoleTitles(titles: string[]): string[] {
+  const cleaned = titles
+    .map((title) => title.replace(/^you are applying for\s+/i, '').trim())
+    .filter((title) => ROLE_NOUN.test(normalizeTitle(title)));
+  return dedupeRoles(cleaned).slice(0, 8);
 }
 
 /**

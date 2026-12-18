@@ -8,6 +8,8 @@ export interface DiscoveredJob {
   sourceUpdatedAt?: Date;
   lastPublishedAt?: Date;
   firstSeenAt?: Date;
+  /** When the board last listed it. Better evidence of being live than the posted date. */
+  lastSeenAt?: Date;
   lastVerifiedOpenAt?: Date;
   compensation?: Record<string, unknown>;
   url: string;

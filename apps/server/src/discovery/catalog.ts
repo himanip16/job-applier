@@ -30,18 +30,24 @@ export function fromCatalog(row: CatalogPosting, company: CatalogCompany): Disco
     remote: row.workMode as WorkMode, descriptionText: row.descriptionText,
     postedAt: row.postedAt ?? undefined, sourceUpdatedAt: row.sourceUpdatedAt ?? undefined,
     lastPublishedAt: row.lastPublishedAt ?? undefined, firstSeenAt: row.firstSeenAt,
+    lastSeenAt: row.lastSeenAt,
     lastVerifiedOpenAt: row.lastVerifiedOpenAt ?? undefined,
   };
 }
 
-export async function readCatalog(company: CatalogCompany, ids?: string[]): Promise<DiscoveredJob[]> {
+export async function readCatalog(company: CatalogCompany, ids?: string[], seenAt?: Date): Promise<DiscoveredJob[]> {
   const rows = await prisma.catalogPosting.findMany({ where: {
     companyId: company.id, availability: { not: 'closed' }, ...(ids ? { id: { in: ids } } : {}),
   } });
-  return rows.map(row => fromCatalog(row, company));
+  // `seenAt` is when this snapshot was fetched: the posting is listed now even
+  // when its content has not changed, which is what the staleness rule reads.
+  return rows.map(row => (seenAt ? { ...fromCatalog(row, company), lastSeenAt: seenAt } : fromCatalog(row, company)));
 }
 
 const pending = new Map<string, Promise<DiscoveredJob[]>>();
+
+/** Progress on stdout, matching the [find] lines findJobs.ts writes. */
+const log = (message: string) => process.stdout.write(`[find:catalog] ${message}\n`);
 
 /** A cache hit returns postings, never "skip this company" to the next person. */
 export async function collectSource(
@@ -52,7 +58,10 @@ export async function collectSource(
   const scope = collectionScope(complete, hints);
   const key = `${company.id}:${scope.key}`;
   const running = pending.get(key);
-  if (running) return running;
+  if (running) {
+    log(`${company.name}: same read already in flight, joining it`);
+    return running;
+  }
   const task = collect(company, hints, opts, complete, scope);
   pending.set(key, task);
   try { return await task; } finally { pending.delete(key); }
@@ -73,17 +82,22 @@ async function collect(
   for (;;) {
     const snapshot = await prisma.sourceSnapshot.findUniqueOrThrow({ where });
     if (snapshot.fetchedAt && ((!opts.force && Date.now() - snapshot.fetchedAt.getTime() < ttl) || snapshot.fetchedAt >= started)) {
+      const ageSec = Math.round((Date.now() - snapshot.fetchedAt.getTime()) / 1000);
+      log(`${company.name}: snapshot is fresh (${ageSec}s old, ttl ${Math.round(ttl / 1000)}s${opts.force ? ', force ignored' : ''}) - reusing ${snapshot.postingIds.length} catalog posting(s), no network read`);
       snapshot.warnings.forEach(w => hints.onWarning?.(w));
-      return readCatalog(company, snapshot.postingIds);
+      return readCatalog(company, snapshot.postingIds, snapshot.fetchedAt ?? undefined);
     }
     const claim = await prisma.sourceSnapshot.updateMany({
       where: { id: snapshot.id, OR: [{ leaseUntil: null }, { leaseUntil: { lt: new Date() } }] },
       data: { leaseToken: token, leaseUntil: new Date(Date.now() + 10 * 60_000), attemptedAt: new Date() },
     });
     if (claim.count) break;
+    const waited = Math.round((Date.now() - started.getTime()) / 1000);
     if (Date.now() - started.getTime() > 60_000) throw new Error('Source is still being refreshed; try again shortly.');
+    log(`${company.name}: another process holds the refresh lease (waited ${waited}s) - retrying in 500ms`);
     await new Promise(resolve => setTimeout(resolve, 500));
   }
+  log(`${company.name}: refresh lease acquired (${company.source}${opts.force ? ', forced' : ''}), fetching from the source`);
   try {
     const warnings: string[] = [];
     const fetchHints = { ...hints, onWarning: (w: string) => { warnings.push(w); hints.onWarning?.(w); } };
@@ -100,6 +114,7 @@ async function collect(
         } finally { await result.page?.close().catch(() => {}); }
       }
     }
+    log(`${company.name}: source returned ${jobs.length} posting(s)`);
     // Validate before any write: malformed responses must never close jobs.
     for (const job of jobs) {
       if (!job.url || !job.title || typeof job.descriptionText !== 'string') throw new Error('Incomplete source response');
@@ -196,8 +211,10 @@ async function collect(
       });
       return snapshotIds;
     }, { timeout: 120_000 });
-    return readCatalog(company, ids);
+    log(`${company.name}: catalog updated - ${ids.length} of ${fetchedCount} posting(s) kept, ${fullFeed && warnings.length === 0 ? 'complete feed' : 'scoped/partial coverage'}`);
+    return readCatalog(company, ids, now);
   } catch (error) {
+    log(`${company.name}: read failed - ${String(error)}`);
     await prisma.sourceSnapshot.updateMany({ where: { ...where.companyId_scopeKey, leaseToken: token }, data: { lastError: String(error), leaseToken: null, leaseUntil: null } });
     // A rate limit is the site asking for a slower pace, not a broken board:
     // note it differently so the watchlist does not read it as a failure, and

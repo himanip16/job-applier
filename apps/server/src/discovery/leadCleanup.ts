@@ -75,7 +75,7 @@ const WRONG_DOMAIN: { rule: string; pattern: RegExp; unless?: RegExp }[] = [
   {
     rule: 'people, legal & finance',
     pattern:
-      /\b(recruit|talent acquisition|sourcer|people (partner|operations|team)|hr\b|human resources|counsel|legal|paralegal|attorney|accountant|controller|bookkeep|payroll|auditor|tax\b|treasury|procurement|facilities|office manager|executive assistant|chief of staff|workplace)\b/i,
+      /\b(recruit\w*|talent acquisition|sourcer|people (partner|operations|team)|hr\b|human resources|counsel|legal|paralegal|attorney|accountant|controller|bookkeep|payroll|auditor|tax\b|treasury|procurement|facilities|office manager|executive assistant|chief of staff|workplace)\b/i,
     unless: SOFTWARE_ROLE,
   },
   {
@@ -304,34 +304,52 @@ const REMOTE_ANYWHERE =
 
 const INDIA_COUNTRY = countryByCode('IN')!;
 
+export type LocationVerdict = 'yes' | 'unknown' | 'no';
+
 /**
  * Could someone living in India take this job?
  *
- * Yes when it is in India, open to remote work from India or from anywhere,
- * or abroad with sponsorship or relocation on offer. A worldwide search keeps
- * only these. Bare "Remote" and no location at all are kept, as they are
- * everywhere else: they cannot be ruled out from the location line.
+ * 'yes' when it is in India, open to remote work from India or from anywhere,
+ * or abroad with sponsorship or relocation on offer. 'no' only when the
+ * posting says so outright - it requires existing authorization or refuses
+ * sponsorship. A foreign seat that says nothing either way is 'unknown': most
+ * large employers do sponsor, the posting just does not say, and that is a
+ * reason to rank it lower, not to throw the opening away.
+ *
+ * Bare "Remote", a region that takes India, and no location at all are 'yes':
+ * they cannot be ruled out from the location line.
  */
-export function openToIndia(location: string | null | undefined, remote: WorkMode, body: string): boolean {
+export function locationVerdict(location: string | null | undefined, remote: WorkMode, body: string): LocationVerdict {
   const where = location ?? '';
-  if (INDIA.test(where)) return true;
+  if (INDIA.test(where)) return 'yes';
+  // "Remote - APAC" or "Asia" is a region India sits in. A line that names a
+  // specific country as well ("Asia, Korea, Seoul") is still a foreign seat.
+  if (OPEN_REGION.test(where) && !FOREIGN_PLACE.test(where.replace(OPEN_REGION, ' '))) return 'yes';
   const evidence = extractEvidence(body, '');
   if (FOREIGN_PLACE.test(where) || US_STATE.test(where)) {
-    if (evidence.requiresExistingAuthorization.state === 'yes' || evidence.sponsorship.state === 'no') return false;
-    // A foreign seat is only open to someone in India when the posting says
-    // so: visa sponsorship or relocation on offer. Silence is not a yes -
-    // "Tokyo" and "Remote - Colombia" used to walk straight through here.
-    return (
-      evidence.sponsorship.state === 'yes' ||
-      evidence.relocation.state === 'yes' ||
-      OFFERS_RELOCATION.test(body)
-    );
+    if (evidence.requiresExistingAuthorization.state === 'yes' || evidence.sponsorship.state === 'no') return 'no';
+    if (evidence.sponsorship.state === 'yes' || evidence.relocation.state === 'yes' || OFFERS_RELOCATION.test(body)) return 'yes';
+    return 'unknown';
   }
-  return true;
+  return 'yes';
+}
 
+/** The old yes/no question: a job is open to India unless the posting says it is not. */
+export function openToIndia(location: string | null | undefined, remote: WorkMode, body: string): boolean {
+  return locationVerdict(location, remote, body) !== 'no';
+}
+
+/**
+ * How far to rank down a job whose location is not clearly open to India.
+ * Zero when it is in India, in a region that takes it, or offers sponsorship
+ * or relocation; heaviest for an on-site seat abroad that says nothing.
+ */
+export function locationPenalty(location: string | null | undefined, remote: WorkMode, body: string): number {
+  if (locationVerdict(location, remote, body) !== 'unknown') return 0;
+  return remote === 'remote' ? 6 : 12;
 }
 
 function locationIsWrong(where: string, body: string): boolean {
-  return !openToIndia(where, 'unknown', body);
+  return locationVerdict(where, 'unknown', body) === 'no';
 
 }

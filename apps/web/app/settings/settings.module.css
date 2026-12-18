@@ -72,6 +72,7 @@
 .dotOn { background: var(--good); box-shadow: 0 0 0 3px var(--good-soft); }
 .dotGemini { background: #ff5a3c; }
 .dotAnthropic { background: #f59e0b; }
+.dotSubq { background: #7c3aed; }
 .dotFirecrawl { background: #6a5ae0; }
 
 /* ---- cards ------------------------------------------------------------------ */

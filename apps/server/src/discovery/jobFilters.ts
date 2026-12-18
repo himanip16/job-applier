@@ -166,14 +166,30 @@ export function requiresMoreThan5YearsExperience(description: string | null | un
 export const MAX_POSTING_AGE_DAYS = 90;
 
 /**
+ * A posting the board listed this recently is live, however old its posted
+ * date is. Evergreen requisitions, reposts and "updated" dates all make the
+ * posted date a worse signal than a recent sighting.
+ */
+export const STILL_LISTED_DAYS = 30;
+
+/**
  * Whether a posting is too old to be worth applying to.
  *
  * An undated posting is kept: most careers-page crawls have no date, and
  * dropping a live opening costs more than showing a stale one. Some boards
  * send an "updated" date rather than a posted one, which only ever makes a
  * posting look younger, so this errs the same way.
+ *
+ * `lastSeenAt` is the stronger signal when it is known: a posting still on its
+ * board within STILL_LISTED_DAYS is not stale, whatever date it carries.
  */
-export function isStale(postedAt: Date | null | undefined, now = new Date()): boolean {
+export function isStale(
+  postedAt: Date | null | undefined,
+  opts: { now?: Date; lastSeenAt?: Date | null } = {},
+): boolean {
   if (!postedAt || Number.isNaN(postedAt.getTime())) return false;
-  return now.getTime() - postedAt.getTime() > MAX_POSTING_AGE_DAYS * 24 * 60 * 60 * 1000;
+  const now = opts.now ?? new Date();
+  const day = 24 * 60 * 60 * 1000;
+  if (opts.lastSeenAt && now.getTime() - opts.lastSeenAt.getTime() <= STILL_LISTED_DAYS * day) return false;
+  return now.getTime() - postedAt.getTime() > MAX_POSTING_AGE_DAYS * day;
 }

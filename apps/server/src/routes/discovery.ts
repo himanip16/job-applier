@@ -48,7 +48,8 @@ export function registerDiscoveryRoutes(app: FastifyInstance, requireProfile: Re
       .object({
         deepScoreTop: z.number().min(0).max(60).default(DEFAULT_DEEP_SCORE_TOP),
         companyId: z.string().optional(),
-        country: z.string().length(2).optional(),
+        // '' means "no country chosen", same as omitting it; never a country.
+        country: z.string().length(2).optional().or(z.literal('').transform(() => undefined)),
         force: z.boolean().default(false),
       })
       .parse(req.body ?? {});
@@ -75,7 +76,7 @@ export function registerDiscoveryRoutes(app: FastifyInstance, requireProfile: Re
         maxQueries: z.number().min(1).max(12).optional(),
         maxBoards: z.number().min(1).max(500).optional(),
         deepScoreTop: z.number().min(0).max(60).default(DEFAULT_DEEP_SCORE_TOP),
-        country: z.string().length(2).optional(),
+        country: z.string().length(2).optional().or(z.literal('').transform(() => undefined)),
         mode: z.enum(['incremental', 'full']).default('incremental'),
         /** Kept for older clients; new clients should send `mode`. */
         force: z.boolean().optional(),
@@ -127,7 +128,7 @@ export function registerDiscoveryRoutes(app: FastifyInstance, requireProfile: Re
   app.post('/api/discovery/recheck-leads', async (req, reply) => {
     const profile = await requireProfile(req, reply);
     if (!profile) return;
-    const { country } = z.object({ country: z.string().length(2).optional() }).parse(req.body ?? {});
+    const { country } = z.object({ country: z.string().length(2).optional().or(z.literal('').transform(() => undefined)) }).parse(req.body ?? {});
     const target = countryByCode(country);
     if (country && !target) return reply.code(400).send({ error: `Searching in "${country}" is not supported yet.` });
     return { report: await recheckLeads(profile.id, { country: target, openToIndia: !target }) };

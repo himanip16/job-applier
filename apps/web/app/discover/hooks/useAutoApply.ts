@@ -133,7 +133,7 @@ export function useAutoApply({
         for (let p = 1; ; p++) {
           // Apply the same filters as the list: excludeSenior, country, etc.
           const filterParams = queryString(
-            { ...view, status, sort: 'score', minScore: String(AUTO_APPLY_MIN_MATCH), limit: 100 },
+            { ...view, status, sort: 'score', dir: 'desc', minScore: String(AUTO_APPLY_MIN_MATCH), limit: 100 },
             p,
           );
           const r = await api<{ leads: Lead[]; pages: number; total: number }>(`/api/leads?${filterParams}`);
@@ -152,7 +152,7 @@ export function useAutoApply({
       for (const status of ['NEW']) {
         if (counted.has(status)) continue;
         const r = await api<{ total: number }>(
-          `/api/leads?${queryString({ ...view, status, sort: 'score', minScore: String(AUTO_APPLY_MIN_MATCH), limit: 1 }, 1)}`,
+          `/api/leads?${queryString({ ...view, status, sort: 'score', dir: 'desc', minScore: String(AUTO_APPLY_MIN_MATCH), limit: 1 }, 1)}`,
         );
         matchTotal += r.total;
       }

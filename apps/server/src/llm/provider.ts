@@ -29,7 +29,7 @@ export interface GenerateArgs<T> {
 }
 
 export interface LlmProvider {
-  id: 'anthropic' | 'gemini';
+  id: 'anthropic' | 'gemini' | 'subq';
   /** The model this task will actually run on, for logging and cost display. */
   modelFor(task: Task): string;
   generate<T>(args: GenerateArgs<T>): Promise<T | null>;

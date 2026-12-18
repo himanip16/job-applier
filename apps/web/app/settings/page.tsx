@@ -6,7 +6,6 @@ import s from './settings.module.css';
 import { AiKeySettings } from './components/AiKeySettings';
 import { SecretSettingCard } from './components/SecretSettingCard';
 import { SavedSignIn, SignInProvider } from './components/SignInSettings';
-import { LinkedInConnectionSettings } from './components/LinkedInConnectionSettings';
 import type { Effect, KeyRow, SettingsResponse } from './types';
 import { activeKeyRow, keyRows } from './utils';
 import { APPLE_COPY, FOOTER_COPY, MICROSOFT_COPY } from './copy';
@@ -142,7 +141,6 @@ export default function SettingsPage() {
           />
         );
       })}
-      <LinkedInConnectionSettings />
       {byKey.get('SSO_PROVIDER') && <SignInProvider setting={byKey.get('SSO_PROVIDER')!} onChange={load} />}
       {byKey.get('APPLE_ID_PASSWORD') && <SavedSignIn copy={APPLE_COPY} accountId={byKey.get('APPLE_ID')} password={byKey.get('APPLE_ID_PASSWORD')!} onChange={load} />}
       {byKey.get('MICROSOFT_ACCOUNT_PASSWORD') && <SavedSignIn copy={MICROSOFT_COPY} accountId={byKey.get('MICROSOFT_ACCOUNT')} password={byKey.get('MICROSOFT_ACCOUNT_PASSWORD')!} onChange={load} />}

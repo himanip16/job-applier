@@ -24,6 +24,7 @@ import type { Source } from './types.js';
 
 export type { DiscoveredJob, FetchHints, Source } from './types.js';
 export { crawlCareersPage } from './careersPage.js';
+export type { CareersPageStats } from './careersPage.js';
 export { ashbySource, greenhouseSource, leverSource, workableSource };
 export { SHARED_PLATFORM_SOURCES } from './careerSites/index.js';
 

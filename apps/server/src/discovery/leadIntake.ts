@@ -4,6 +4,7 @@ import type { DeepScoreEntry } from './deepScore.js';
 import { canonicalUrl } from './jobSearchUtils.js';
 import { postingUrlKey } from './postingIdentity.js';
 import { type IntakeRules, noteExample, type Rejection, screen } from './screening.js';
+import { locationPenalty } from './leadCleanup.js';
 import { type ScoringContext, scoreLexically, serialiseReasons } from './scoring.js';
 import type { DiscoveredJob } from './sources/index.js';
 
@@ -16,6 +17,16 @@ import type { DiscoveredJob } from './sources/index.js';
  * "Remote - USA". Now both call this, and a rule added here applies to both.
  */
 
+/** Lexical-score bands of postings that passed every screening rule. */
+export interface ScoreBands {
+  under15: number;
+  from15to24: number;
+  from25to39: number;
+  from40: number;
+}
+
+export const emptyScoreBands = (): ScoreBands => ({ under15: 0, from15to24: 0, from25to39: 0, from40: 0 });
+
 export interface IntakeTally {
   saved: number;
   /** Postings that passed every rule, whether new or already known. */
@@ -25,6 +36,12 @@ export interface IntakeTally {
   rejected: Record<Rejection, number>;
   /** A few distinct titles behind each rejection, so an over-strict rule shows itself. */
   examples: Record<Rejection, string[]>;
+  /** Scored postings by band, so the cutoff can be judged against the distribution. */
+  scoreBands: ScoreBands;
+  /** Scored postings just under the run's cutoff that a lower one would have kept. */
+  nearMiss: number;
+  /** The score cutoff this run used (25 fast, 40 normal). */
+  scoreCutoff: number;
   errors: { where: string; error: string }[];
   /** The new leads, for the model pass over the most promising. */
   fresh: DeepScoreEntry[];
@@ -36,6 +53,9 @@ export const emptyTally = (): IntakeTally => ({
   unknownLocation: 0,
   rejected: { tooOld: 0, wrongDomain: 0, tooSenior: 0, tooJunior: 0, otherCountry: 0, offPlan: 0, alreadySeen: 0, scoreBelow40: 0, queueFull: 0 },
   examples: { tooOld: [], wrongDomain: [], tooSenior: [], tooJunior: [], otherCountry: [], offPlan: [], alreadySeen: [], scoreBelow40: [], queueFull: [] },
+  scoreBands: emptyScoreBands(),
+  nearMiss: 0,
+  scoreCutoff: 40,
   errors: [],
   fresh: [],
 });
@@ -158,9 +178,13 @@ export async function admit(
       continue;
     }
     const lex = scoreLexically(named, intake.scoring);
+    // A job abroad that says nothing about sponsorship is kept, but ranked
+    // below one with a clear path here.
+    const penalty = locationPenalty(named.location, named.remote, named.descriptionText);
+    const score = Math.max(0, lex.score - penalty);
     pending.push({
       named,
-      lexScore: lex.score,
+      lexScore: score,
       data: {
         profileId: intake.profileId,
         companyId: company.id,
@@ -174,8 +198,10 @@ export async function admit(
         descriptionText: job.catalogId ? null : job.descriptionText,
         // Only the date the source gave; never a guess.
         postedAt: !job.catalogId && job.postedAt && !Number.isNaN(job.postedAt.getTime()) ? job.postedAt : null,
-        score: lex.score,
-        scoreReasons: serialiseReasons(lex, null),
+        score,
+        scoreReasons: penalty
+          ? { ...(serialiseReasons(lex, null) as Record<string, unknown>), locationPenalty: penalty }
+          : serialiseReasons(lex, null),
         scoredAt: new Date(),
         deepScored: false,
       },
@@ -198,6 +224,7 @@ export async function admitRanked(
   opts?: { fastMode?: boolean },
 ): Promise<{ kept: Map<string, number>; companyRejections?: Map<string, CompanyRejectionBreakdown> }> {
   const fastMode = opts?.fastMode ?? false;
+  tally.scoreCutoff = fastMode ? 25 : 40;
   // In fast mode, skip the queue count query since capacity is infinite
   const waiting = fastMode ? 0 : await prisma.jobLead.count({ where: { profileId: intake.profileId, status: 'NEW' } });
   // In fast mode, use a much higher capacity limit to queue more jobs quickly
@@ -239,11 +266,15 @@ export async function admitRanked(
       rejected.push({ company: item.company, job: item.job, reason: 'alreadySeen' });
       continue;
     }
-    // Score only the survivors
-    const score = scoreLexically(item.job, intake.scoring).score;
+    // Score only the survivors. The location penalty is part of the score, so
+    // it decides ordering and the cutoff exactly like a weaker match would.
+    const lex = scoreLexically(item.job, intake.scoring);
+    const score = Math.max(0, lex.score - locationPenalty(item.job.location, item.job.remote, item.job.descriptionText));
     // In fast mode, use a lower score threshold (25 instead of 40)
     // In normal mode, use the 40 threshold
     const scoreThreshold = fastMode ? 25 : 40;
+    tally.scoreBands[score < 15 ? 'under15' : score < 25 ? 'from15to24' : score < 40 ? 'from25to39' : 'from40']++;
+    if (score < scoreThreshold && score >= scoreThreshold - 15) tally.nearMiss++;
     if (score < scoreThreshold) {
       reject('scoreBelow40', item.company, item.job.title);
       rejected.push({ company: item.company, job: item.job, reason: 'scoreBelow40' });

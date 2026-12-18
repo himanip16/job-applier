@@ -52,6 +52,7 @@ export function registerSettingsRoutes(app: FastifyInstance) {
       namedKeys: {
         anthropic: maskedProviderState('anthropic'),
         gemini: maskedProviderState('gemini'),
+        subq: maskedProviderState('subq'),
       },
       // What the current combination actually gets you, so the page can say
       // which features are live rather than leaving you to work it out.
@@ -65,7 +66,7 @@ export function registerSettingsRoutes(app: FastifyInstance) {
 
   app.post<{ Params: { provider: string } }>('/api/settings/keys/:provider', async (req, reply) => {
     if (!(await guard(req, reply))) return;
-    const provider = z.enum(['anthropic', 'gemini']).parse(req.params.provider);
+    const provider = z.enum(['anthropic', 'gemini', 'subq']).parse(req.params.provider);
     const body = z
       .object({
         id: z.string().optional(),
@@ -86,7 +87,7 @@ export function registerSettingsRoutes(app: FastifyInstance) {
 
   app.put<{ Params: { provider: string } }>('/api/settings/keys/:provider/active', async (req, reply) => {
     if (!(await guard(req, reply))) return;
-    const provider = z.enum(['anthropic', 'gemini']).parse(req.params.provider);
+    const provider = z.enum(['anthropic', 'gemini', 'subq']).parse(req.params.provider);
     const body = z.object({ id: z.string().min(1) }).parse(req.body ?? {});
     await setActiveApiKey(provider, body.id);
     await setSetting('LLM_PROVIDER', provider);
@@ -96,7 +97,7 @@ export function registerSettingsRoutes(app: FastifyInstance) {
 
   app.delete<{ Params: { provider: string; id: string } }>('/api/settings/keys/:provider/:id', async (req, reply) => {
     if (!(await guard(req, reply))) return;
-    const provider = z.enum(['anthropic', 'gemini']).parse(req.params.provider);
+    const provider = z.enum(['anthropic', 'gemini', 'subq']).parse(req.params.provider);
     const id = z.string().min(1).parse(req.params.id);
     const result = await clearNamedApiKey(provider, id);
     resetProvider();
@@ -105,7 +106,7 @@ export function registerSettingsRoutes(app: FastifyInstance) {
 
   app.post<{ Params: { provider: string; id: string } }>('/api/settings/keys/:provider/:id/test', async (req, reply) => {
     if (!(await guard(req, reply))) return;
-    const provider = z.enum(['anthropic', 'gemini']).parse(req.params.provider);
+    const provider = z.enum(['anthropic', 'gemini', 'subq']).parse(req.params.provider);
     const id = z.string().min(1).parse(req.params.id);
 
     // Get the key value from the database
@@ -137,7 +138,7 @@ export function registerSettingsRoutes(app: FastifyInstance) {
 
   app.post('/api/settings/keys/test', async (req, reply) => {
     if (!(await guard(req, reply))) return;
-    const body = z.object({ provider: z.enum(['anthropic', 'gemini']), value: z.string().min(1) }).parse(req.body ?? {});
+    const body = z.object({ provider: z.enum(['anthropic', 'gemini', 'subq']), value: z.string().min(1) }).parse(req.body ?? {});
     const { provider, value } = body;
 
     try {
@@ -182,10 +183,10 @@ export function registerSettingsRoutes(app: FastifyInstance) {
 
     if (key === 'LLM_PROVIDER' && body.data.value.trim()) {
       const chosen = body.data.value.trim().toLowerCase();
-      if (chosen !== 'gemini' && chosen !== 'anthropic') {
+      if (chosen !== 'gemini' && chosen !== 'anthropic' && chosen !== 'subq') {
         return reply
           .code(400)
-          .send({ error: 'Model provider must be "gemini", "anthropic", or blank to auto-detect.' });
+          .send({ error: 'Model provider must be "gemini", "anthropic", "subq", or blank to auto-detect.' });
       }
       await setSetting(key, chosen, profile.id);
       resetProvider();
@@ -232,7 +233,7 @@ export function registerSettingsRoutes(app: FastifyInstance) {
   });
 }
 
-function maskedProviderState(provider: 'anthropic' | 'gemini') {
+function maskedProviderState(provider: 'anthropic' | 'gemini' | 'subq') {
   const { activeId, keys } = namedProviderState(provider);
   return { activeId, keys: keys.map((k) => ({ id: k.id, name: k.name, preview: maskSecret(k.value), status: k.status, lastUsed: k.lastUsed })) };
 }
@@ -313,9 +314,13 @@ async function verify(key: SettingKey, value?: string): Promise<{ ok: boolean; d
       const { AnthropicProvider } = await import('../llm/anthropicProvider.js');
       const testProvider = new AnthropicProvider({ apiKey: value });
       models = await testProvider.listModels();
-    } else if (key === 'GEMINI_API_KEY' || key === 'GOOGLE_API_KEY') {
+    } else if (key === 'GEMINI_API_KEY') {
       const { GeminiProvider } = await import('../llm/geminiProvider.js');
       const testProvider = new GeminiProvider({ apiKey: value });
+      models = await testProvider.listModels();
+    } else if (key === 'SUBQ_API_KEY') {
+      const { SubqProvider } = await import('../llm/subqProvider.js');
+      const testProvider = new SubqProvider({ apiKey: value });
       models = await testProvider.listModels();
     } else {
       // For other keys, use the global provider
@@ -347,10 +352,14 @@ async function verify(key: SettingKey, value?: string): Promise<{ ok: boolean; d
 /**
  * Test a provider key by listing models, without mutating process.env.
  */
-async function testKey(providerName: 'anthropic' | 'gemini', apiKey: string): Promise<string[]> {
+async function testKey(providerName: 'anthropic' | 'gemini' | 'subq', apiKey: string): Promise<string[]> {
   if (providerName === 'anthropic') {
     const { AnthropicProvider } = await import('../llm/anthropicProvider.js');
     const testProvider = new AnthropicProvider({ apiKey });
+    return await testProvider.listModels();
+  } else if (providerName === 'subq') {
+    const { SubqProvider } = await import('../llm/subqProvider.js');
+    const testProvider = new SubqProvider({ apiKey });
     return await testProvider.listModels();
   } else {
     const { GeminiProvider } = await import('../llm/geminiProvider.js');

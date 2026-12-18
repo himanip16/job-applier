@@ -1,6 +1,7 @@
 import { config } from '../lib/config.js';
 import { AnthropicProvider } from './anthropicProvider.js';
 import { GeminiProvider } from './geminiProvider.js';
+import { SubqProvider } from './subqProvider.js';
 import { LlmUnavailableError, type GenerateArgs, type LlmProvider } from './provider.js';
 
 let cached: LlmProvider | null = null;
@@ -48,12 +49,14 @@ async function withLlmSlot<T>(fn: () => Promise<T>): Promise<T> {
  *
  * Explicit LLM_PROVIDER wins. Otherwise it is inferred from whichever key is
  * present, which keeps the common case to one line of .env: paste a key and
- * go. Gemini is preferred when both are set, on the grounds that someone who
- * configured a free key probably meant to use it.
+ * go. Gemini is preferred when several are set, on the grounds that someone
+ * who configured a free key probably meant to use it; SubQ comes next because
+ * a paid key someone added is more likely intentional than an inherited
+ * Anthropic one.
  */
-function chooseProvider(): 'gemini' | 'anthropic' | null {
+function chooseProvider(): 'gemini' | 'subq' | 'anthropic' | null {
   const explicit = config.llmProvider;
-  return explicit ?? (config.geminiApiKey ? 'gemini' : config.anthropicApiKey ? 'anthropic' : null);
+  return explicit ?? (config.geminiApiKey ? 'gemini' : config.subqApiKey ? 'subq' : config.anthropicApiKey ? 'anthropic' : null);
 }
 
 export function provider(): LlmProvider {
@@ -63,13 +66,14 @@ export function provider(): LlmProvider {
 
   if (!chosen) {
     throw new LlmUnavailableError(
-      'No model provider configured. Set GEMINI_API_KEY (free tier at https://aistudio.google.com/apikey) ' +
-        'or ANTHROPIC_API_KEY, and optionally LLM_PROVIDER to pick between them.',
+      'No model provider configured. Set GEMINI_API_KEY (free tier at https://aistudio.google.com/apikey), ' +
+        'SUBQ_API_KEY, or ANTHROPIC_API_KEY, and optionally LLM_PROVIDER to pick between them.',
       false,
     );
   }
 
-  cached = chosen === 'gemini' ? new GeminiProvider() : new AnthropicProvider();
+  cached =
+    chosen === 'gemini' ? new GeminiProvider() : chosen === 'subq' ? new SubqProvider() : new AnthropicProvider();
   return cached;
 }
 
@@ -82,7 +86,11 @@ export function resetProvider(): void {
 export function isConfigured(): boolean {
   const chosen = chooseProvider();
   if (!chosen) return false;
-  return chosen === 'gemini' ? Boolean(config.geminiApiKey) : Boolean(config.anthropicApiKey);
+  return chosen === 'gemini'
+    ? Boolean(config.geminiApiKey)
+    : chosen === 'subq'
+      ? Boolean(config.subqApiKey)
+      : Boolean(config.anthropicApiKey);
 }
 
 /**

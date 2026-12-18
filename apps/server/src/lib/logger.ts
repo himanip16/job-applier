@@ -49,6 +49,7 @@ const redactPaths = [
   // Config values that might contain secrets
   'config.anthropicApiKey',
   'config.geminiApiKey',
+  'config.subqApiKey',
   'config.firecrawlApiKey',
   'config.resendApiKey',
 

@@ -6,7 +6,8 @@ import { collectSource, collectionScope } from '../src/discovery/catalog.js';
 import { admit, admitRanked, emptyTally, makeReject, openIntake } from '../src/discovery/leadIntake.js';
 import { retainCatalog } from '../src/discovery/digest.js';
 import { extractEvidence } from '../src/discovery/evidence.js';
-import { openToIndia } from '../src/discovery/leadCleanup.js';
+import { locationPenalty, locationVerdict, openToIndia } from '../src/discovery/leadCleanup.js';
+import { isStale } from '../src/discovery/jobFilters.js';
 import { screen } from '../src/discovery/screening.js';
 import { verifyEmployer } from '../src/discovery/employerDiscovery.js';
 import { postingUrlKey } from '../src/discovery/postingIdentity.js';
@@ -176,6 +177,27 @@ describe('evidence and source normalization', () => {
     expect(openToIndia('London, UK', 'onsite', 'Relocation assistance is provided. We cannot sponsor visas.')).toBe(false);
     expect(openToIndia('London, UK', 'onsite', 'We have an office in India. Must already have the right to work in the UK.')).toBe(false);
     expect(openToIndia('London, UK', 'onsite', 'Build APIs.')).toBe(true);
+  });
+  it('ranks an unstated foreign seat down instead of dropping it, and keeps regions that include India', () => {
+    // Nothing said either way: kept, but ranked below a job that is clearly open.
+    expect(locationVerdict('London, UK', 'onsite', 'Build APIs.')).toBe('unknown');
+    expect(locationPenalty('London, UK', 'onsite', 'Build APIs.')).toBe(12);
+    expect(locationPenalty('London, UK', 'remote', 'Build APIs.')).toBe(6);
+    expect(locationPenalty('Bengaluru, India', 'onsite', '')).toBe(0);
+    // A region India sits in is not a foreign seat; a named country inside it is.
+    expect(locationVerdict('Remote, APAC', 'remote', '')).toBe('yes');
+    expect(locationVerdict('Asia, Korea, Seoul', 'onsite', '')).toBe('unknown');
+    // Only an outright refusal is a hard no.
+    expect(locationVerdict('London, UK', 'onsite', 'We cannot sponsor visas.')).toBe('no');
+    expect(locationVerdict('London, UK', 'onsite', 'Visa sponsorship is available.')).toBe('yes');
+  });
+  it('does not call a posting stale while its board still lists it', () => {
+    const now = new Date('2026-12-18T00:00:00Z');
+    const posted = new Date('2026-06-01T00:00:00Z'); // 200 days old
+    expect(isStale(posted, { now })).toBe(true);
+    expect(isStale(posted, { now, lastSeenAt: new Date('2026-12-10T00:00:00Z') })).toBe(false);
+    expect(isStale(posted, { now, lastSeenAt: new Date('2026-09-01T00:00:00Z') })).toBe(true);
+    expect(isStale(null, { now })).toBe(false);
   });
   it('keeps preferred experience and arbitrary throughput numbers out of hard requirements', () => {
     expect(screen(job('preferred', { descriptionText: '4 years of experience required. 6 years of experience preferred.' }), { candidateYears: 5 })).toBeNull();

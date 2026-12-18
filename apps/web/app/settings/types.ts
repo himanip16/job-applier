@@ -1,4 +1,4 @@
-export type Provider = 'gemini' | 'anthropic';
+export type Provider = 'gemini' | 'anthropic' | 'subq';
 
 export type KeyStatus = 'active' | 'quota_reached' | 'invalid' | 'not_tested';
 

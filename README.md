@@ -282,7 +282,7 @@ from there.
 
 ### Which model provider, and what it costs
 
-Two backends. Set one key and go — `LLM_PROVIDER` is inferred from whichever
+Three backends. Set one key and go — `LLM_PROVIDER` is inferred from whichever
 is present.
 
 **Gemini** — free. Get a key at
@@ -300,6 +300,14 @@ day of applying costs nothing.
 subscription does **not** include API credits; the API is a separate product at
 [console.anthropic.com](https://console.anthropic.com).
 
+**SubQ** — pay-as-you-go, and the cheapest paid option: Savant is $0.10 per
+million input tokens and $0.50 per million output. It is also the one built for
+very long inputs (up to 4M tokens in a single request), which suits the resume +
+posting + form context this app sends. Get a key at
+[console.subq.ai/api-keys](https://console.subq.ai/api-keys). The API is
+OpenAI-compatible; `SUBQ_BASE_URL` only needs setting for a proxy or a
+self-hosted compatible endpoint.
+
 Either way it is cheaper than you would guess, because most fields never reach
 a model: name, contact and links come off your profile, the recurring twenty
 questions come from your stated facts, and anything you have answered before
@@ -309,14 +317,14 @@ Work splits into two kinds and gets two model slots:
 
 | Slot | Used for |
 |---|---|
-| `GEMINI_MODEL` / `ANTHROPIC_MODEL` | Anything producing text you submit: cover letters, essay answers, the resume rewrite, and the grounded-vs-unsupported keyword decision |
-| `GEMINI_MODEL_CHEAP` / `ANTHROPIC_MODEL_CHEAP` | High-volume judgement: "is this answerable from the resume?", "does this posting fit?" |
+| `GEMINI_MODEL` / `ANTHROPIC_MODEL` / `SUBQ_MODEL` | Anything producing text you submit: cover letters, essay answers, the resume rewrite, and the grounded-vs-unsupported keyword decision |
+| `GEMINI_MODEL_CHEAP` / `ANTHROPIC_MODEL_CHEAP` / `SUBQ_MODEL_CHEAP` | High-volume judgement: "is this answerable from the resume?", "does this posting fit?" |
 
-| | Gemini free tier | Opus + Haiku | Sonnet + Haiku |
-|---|---|---|---|
-| One application | $0 | ~$0.11 | ~$0.07 |
-| Tailoring a resume | $0 | ~$0.28 | ~$0.17 |
-| **100 applications** | **$0** | **~$11** | **~$7** |
+| | Gemini free tier | SubQ Savant | Opus + Haiku | Sonnet + Haiku |
+|---|---|---|---|---|
+| One application | $0 | ~$0.004 | ~$0.11 | ~$0.07 |
+| Tailoring a resume | $0 | ~$0.006 | ~$0.28 | ~$0.17 |
+| **100 applications** | **$0** | **~$0.37** | **~$11** | **~$7** |
 
 Shown live on the dashboard. Set both slots to the same value to opt out of the
 split. The keyword analysis stays on the stronger slot whatever else you

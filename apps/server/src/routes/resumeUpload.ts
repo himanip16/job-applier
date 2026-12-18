@@ -3,8 +3,8 @@ import path from 'node:path';
 import { NOT_YOURS, ownedResumeFile } from '../auth/ownership.js';
 import { uploadResume, setDefaultResume } from '../services/resumeService.js';
 import { currentUser } from '../auth/sessions.js';
-import { prisma } from '../lib/db.js';
-import { contactDetailsFrom, type ContactDetails } from '../resume/contactDetails.js';
+import { prisma, type Prisma } from '../lib/db.js';
+import { applyResumeToProfile, replaceHistoryFacts } from '../resume/applyToProfile.js';
 import { extractResumeInfo } from '../resume/extractInfo.js';
 import type { RequireProfile } from './types.js';
 
@@ -57,15 +57,17 @@ export function registerResumeUploadRoutes(app: FastifyInstance, requireProfile:
 
     try {
       const result = await uploadResume(profile.id, file, label);
-      const fillResult = await fillBlanksFromResume(profile.id);
+      // Extract from the file that was just uploaded, not from whichever
+      // resume happened to be the default before it.
+      const applied = await applyResumeToProfile(profile.id, result.resume.text ?? '');
       return {
         resume: { ...result.resume, text: undefined },
         words: result.words,
-        warning: result.warning,
-        filled: fillResult.filled,
-        experience: fillResult.experience,
-        education: fillResult.education,
-        summary: fillResult.summary,
+        warning: [result.warning, applied.warning].filter(Boolean).join(' ') || undefined,
+        filled: applied.updated,
+        experience: applied.experience,
+        education: applied.education,
+        summary: applied.summary,
       };
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to upload resume';
@@ -76,7 +78,7 @@ export function registerResumeUploadRoutes(app: FastifyInstance, requireProfile:
   app.post<{ Params: { id: string } }>('/api/resume/:id/default', {
     preHandler: async (req, reply) => {
       const profile = await requireProfile(req, reply);
-      if (!profile) return reply.code(401).send({ error: 'Sign in to use this.', code: 'AUTH_REQUIRED' });
+      if (!profile) return; // requireProfile already sent the reply
       (req as any).profile = profile;
     }
   }, async (req, reply) => {
@@ -93,7 +95,7 @@ export function registerResumeUploadRoutes(app: FastifyInstance, requireProfile:
   app.get('/api/profile/extracted-info', {
     preHandler: async (req, reply) => {
       const profile = await requireProfile(req, reply);
-      if (!profile) return reply.code(401).send({ error: 'Sign in to use this.', code: 'AUTH_REQUIRED' });
+      if (!profile) return; // requireProfile already sent the reply
       (req as any).profile = profile;
     }
   }, async (req, reply) => {
@@ -111,7 +113,7 @@ export function registerResumeUploadRoutes(app: FastifyInstance, requireProfile:
   app.post('/api/profile/re-extract', {
     preHandler: async (req, reply) => {
       const profile = await requireProfile(req, reply);
-      if (!profile) return reply.code(401).send({ error: 'Sign in to use this.', code: 'AUTH_REQUIRED' });
+      if (!profile) return; // requireProfile already sent the reply
       (req as any).profile = profile;
     }
   }, async (req, reply) => {
@@ -126,80 +128,15 @@ export function registerResumeUploadRoutes(app: FastifyInstance, requireProfile:
 
     try {
       const extractedInfo = await extractResumeInfo(resumeText);
-      const updateData: any = {
-        extractedExperience: extractedInfo.experience,
-        extractedEducation: extractedInfo.education,
+      const data: Prisma.ProfileUpdateInput = {
+        extractedExperience: extractedInfo.experience as unknown as Prisma.InputJsonValue,
+        extractedEducation: extractedInfo.education as unknown as Prisma.InputJsonValue,
       };
-      // Only update summary if it's currently empty
-      if (!profile.summary || profile.summary.trim() === '') {
-        updateData.summary = extractedInfo.summary;
-      }
+      // The resume is the source, so its summary replaces an older one too.
+      if (extractedInfo.summary?.trim()) data.summary = extractedInfo.summary.trim();
 
-      await prisma.profile.update({
-        where: { id: profile.id },
-        data: updateData,
-      });
-
-      // Clear existing employment and education facts
-      await prisma.profileFact.deleteMany({
-        where: {
-          profileId: profile.id,
-          key: { startsWith: 'employment.' },
-        },
-      });
-      await prisma.profileFact.deleteMany({
-        where: {
-          profileId: profile.id,
-          key: { startsWith: 'education.' },
-        },
-      });
-
-      // Create employment facts
-      for (const [i, exp] of (extractedInfo.experience ?? []).entries()) {
-        const parts: string[] = [];
-        if (exp.company) parts.push(`Company: ${exp.company}`);
-        if (exp.title) parts.push(`Title: ${exp.title}`);
-        if (exp.location) parts.push(`Location: ${exp.location}`);
-        if (exp.startDate) parts.push(`Start: ${exp.startDate}`);
-        if (exp.isCurrent) parts.push(`End: Present`);
-        else if (exp.endDate) parts.push(`End: ${exp.endDate}`);
-        if (exp.description) parts.push(`Description: ${exp.description}`);
-        if (parts.length > 0) {
-          await prisma.profileFact.create({
-            data: {
-              profileId: profile.id,
-              key: `employment.${i + 1}`,
-              label: `Experience ${i + 1}`,
-              value: parts.join(' | '),
-              kind: 'TEXT',
-            },
-          });
-        }
-      }
-
-      // Create education facts
-      for (const [i, edu] of (extractedInfo.education ?? []).entries()) {
-        const parts: string[] = [];
-        if (edu.institution) parts.push(`School: ${edu.institution}`);
-        if (edu.degree) parts.push(`Degree: ${edu.degree}`);
-        if (edu.field) parts.push(`Discipline: ${edu.field}`);
-        if (edu.location) parts.push(`Location: ${edu.location}`);
-        if (edu.startDate) parts.push(`Start: ${edu.startDate}`);
-        if (edu.endDate) parts.push(`End: ${edu.endDate}`);
-        if (edu.gpa) parts.push(`CGPA: ${edu.gpa}`);
-        if (edu.honors) parts.push(`Honors: ${edu.honors}`);
-        if (parts.length > 0) {
-          await prisma.profileFact.create({
-            data: {
-              profileId: profile.id,
-              key: `education.${i + 1}`,
-              label: `Education ${i + 1}`,
-              value: parts.join(' | '),
-              kind: 'TEXT',
-            },
-          });
-        }
-      }
+      await prisma.profile.update({ where: { id: profile.id }, data });
+      await replaceHistoryFacts(profile.id, extractedInfo);
 
       return {
         summary: extractedInfo.summary,
@@ -211,122 +148,4 @@ export function registerResumeUploadRoutes(app: FastifyInstance, requireProfile:
       return reply.code(500).send({ error: message });
     }
   });
-}
-
-const FILLABLE: (keyof ContactDetails)[] = [
-  'fullName', 'firstName', 'lastName', 'email', 'phone', 'linkedin', 'github', 'website', 'portfolio', 'city', 'region', 'country',
-];
-
-/**
- * Put what the resume says into the profile's empty boxes. Never overwrites:
- * anything you typed yourself wins. Returns the boxes it filled.
- */
-async function fillBlanksFromResume(profileId: string): Promise<{ filled: string[]; experience?: any[]; education?: any[]; summary?: string }> {
-  const profile = await prisma.profile.findUniqueOrThrow({ where: { id: profileId } });
-  const found = contactDetailsFrom(profile.resumeText ?? '');
-  const data: Partial<Record<keyof ContactDetails, string>> = {};
-  for (const key of FILLABLE) {
-    const current = (profile as Record<string, unknown>)[key];
-    if ((current === null || current === undefined || current === '') && found[key]) data[key] = found[key];
-  }
-
-  // Extract summary, experience and education using LLM, but only if fields are empty
-  let extractedInfo: { summary?: string; experience: any[]; education: any[] } | null = null;
-  const resumeText = profile.resumeText ?? '';
-  if (resumeText && resumeText.trim().length >= 100) {
-    const shouldExtractSummary = !profile.summary || profile.summary.trim() === '';
-    const shouldExtractExperience = !profile.extractedExperience || Object.keys(profile.extractedExperience).length === 0;
-    const shouldExtractEducation = !profile.extractedEducation || Object.keys(profile.extractedEducation).length === 0;
-
-    if (shouldExtractSummary || shouldExtractExperience || shouldExtractEducation) {
-      try {
-        extractedInfo = await extractResumeInfo(resumeText);
-        if (shouldExtractSummary && extractedInfo.summary && extractedInfo.summary.trim()) {
-          (data as any).summary = extractedInfo.summary;
-        }
-        if (shouldExtractExperience && extractedInfo.experience.length > 0) {
-          (data as any).extractedExperience = extractedInfo.experience;
-        }
-        if (shouldExtractEducation && extractedInfo.education.length > 0) {
-          (data as any).extractedEducation = extractedInfo.education;
-        }
-      } catch (err) {
-        // Don't fail the whole upload if extraction fails - just log and continue
-        console.error('Failed to extract summary/experience/education:', err);
-      }
-    }
-  }
-
-  // Convert extracted experience/education to profile facts for the History component
-  if (extractedInfo) {
-    // Clear existing employment and education facts
-    await prisma.profileFact.deleteMany({
-      where: {
-        profileId,
-        key: { startsWith: 'employment.' },
-      },
-    }).catch(() => {});
-    await prisma.profileFact.deleteMany({
-      where: {
-        profileId,
-        key: { startsWith: 'education.' },
-      },
-    }).catch(() => {});
-
-    // Create employment facts
-    for (const [i, exp] of (extractedInfo.experience ?? []).entries()) {
-      const parts: string[] = [];
-      if (exp.company) parts.push(`Company: ${exp.company}`);
-      if (exp.title) parts.push(`Title: ${exp.title}`);
-      if (exp.location) parts.push(`Location: ${exp.location}`);
-      if (exp.startDate) parts.push(`Start: ${exp.startDate}`);
-      if (exp.isCurrent) parts.push(`End: Present`);
-      else if (exp.endDate) parts.push(`End: ${exp.endDate}`);
-      if (exp.description) parts.push(`Description: ${exp.description}`);
-      if (parts.length > 0) {
-        await prisma.profileFact.create({
-          data: {
-            profileId,
-            key: `employment.${i + 1}`,
-            label: `Experience ${i + 1}`,
-            value: parts.join(' | '),
-            kind: 'TEXT',
-          },
-        }).catch(() => {});
-      }
-    }
-
-    // Create education facts
-    for (const [i, edu] of (extractedInfo.education ?? []).entries()) {
-      const parts: string[] = [];
-      if (edu.institution) parts.push(`School: ${edu.institution}`);
-      if (edu.degree) parts.push(`Degree: ${edu.degree}`);
-      if (edu.field) parts.push(`Discipline: ${edu.field}`);
-      if (edu.location) parts.push(`Location: ${edu.location}`);
-      if (edu.startDate) parts.push(`Start: ${edu.startDate}`);
-      if (edu.endDate) parts.push(`End: ${edu.endDate}`);
-      if (edu.gpa) parts.push(`CGPA: ${edu.gpa}`);
-      if (edu.honors) parts.push(`Honors: ${edu.honors}`);
-      if (parts.length > 0) {
-        await prisma.profileFact.create({
-          data: {
-            profileId,
-            key: `education.${i + 1}`,
-            label: `Education ${i + 1}`,
-            value: parts.join(' | '),
-            kind: 'TEXT',
-          },
-        }).catch(() => {});
-      }
-    }
-  }
-
-  if (!Object.keys(data).length) return { filled: [] };
-  await prisma.profile.update({ where: { id: profileId }, data }).catch(() => {});
-  return {
-    filled: Object.keys(data).filter(k => k !== 'extractedExperience' && k !== 'extractedEducation' && k !== 'summary'),
-    experience: extractedInfo?.experience,
-    education: extractedInfo?.education,
-    summary: extractedInfo?.summary,
-  };
 }

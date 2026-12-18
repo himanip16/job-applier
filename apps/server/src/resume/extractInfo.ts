@@ -31,7 +31,7 @@ const EducationSchema = z.object({
 });
 
 const ResumeInfoSchema = z.object({
-  summary: z.string().optional().describe('Professional summary or objective statement'),
+  summary: z.string().optional().describe('The resume\'s own summary, or a short grounded summary written from it'),
   experience: z
     .array(ExperienceSchema)
     .describe('Work experience entries, most recent first'),
@@ -48,7 +48,7 @@ const EXTRACTION_SYSTEM = `You extract structured summary, experience and educat
 
 Rules:
 - Extract ONLY what is explicitly stated in the resume. Do not infer or guess.
-- Extract the professional summary or objective statement if present (usually at the top).
+- For the summary: if the resume states a professional summary or objective, extract it. If it does not, write a concise 2-3 sentence professional summary using only facts the resume states (roles, years, skills, domains). Never invent anything.
 - Return experience entries in reverse chronological order (most recent first).
 - Return education entries in reverse chronological order (most recent first).
 - For dates, use "Mon YYYY" format (e.g., "Jan 2020") if month is available, otherwise just "YYYY".

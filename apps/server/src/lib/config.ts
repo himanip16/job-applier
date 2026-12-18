@@ -37,9 +37,9 @@ export const config = {
    * `config.geminiApiKey` and friends.
    */
 
-  /** 'anthropic' | 'gemini', or unset to infer from whichever key is present. */
-  get llmProvider(): 'anthropic' | 'gemini' | undefined {
-    return (secret('LLM_PROVIDER') as 'anthropic' | 'gemini' | undefined) || undefined;
+  /** 'anthropic' | 'gemini' | 'subq', or unset to infer from whichever key is present. */
+  get llmProvider(): 'anthropic' | 'gemini' | 'subq' | undefined {
+    return (secret('LLM_PROVIDER') as 'anthropic' | 'gemini' | 'subq' | undefined) || undefined;
   },
 
   get anthropicApiKey(): string {
@@ -47,6 +47,9 @@ export const config = {
   },
   get geminiApiKey(): string {
     return secret('GEMINI_API_KEY', 'GOOGLE_API_KEY');
+  },
+  get subqApiKey(): string {
+    return secret('SUBQ_API_KEY');
   },
   get githubApiKey(): string {
     return secret('GITHUB_API_KEY');
@@ -68,6 +71,14 @@ export const config = {
   anthropicModelCheap: process.env.ANTHROPIC_MODEL_CHEAP ?? 'claude-haiku-4-5',
   geminiModel: process.env.GEMINI_MODEL ?? 'gemini-3.5-flash',
   geminiModelCheap: process.env.GEMINI_MODEL_CHEAP ?? 'gemini-3.5-flash',
+  /**
+   * SubQ is OpenAI-compatible. Savant is the text-generation model (Snap is the
+   * Decisions API, which nothing here uses), and one model covers both slots
+   * until there is a cheaper Savant variant worth splitting for.
+   */
+  subqBaseUrl: (process.env.SUBQ_BASE_URL ?? 'https://api.subq.ai/v1').replace(/\/+$/, ''),
+  subqModel: process.env.SUBQ_MODEL ?? 'subq-savant-1.4',
+  subqModelCheap: process.env.SUBQ_MODEL_CHEAP ?? 'subq-savant-1.4',
 
   /**
    * Firecrawl, for finding openings without being told where to look.
@@ -309,6 +320,6 @@ export const artifactsDir = path.join(config.storageDir, 'artifacts');
 export const resumesDir = path.join(config.storageDir, 'resumes');
 
 /** Which provider will actually be used, given the config. */
-export function activeProvider(): 'anthropic' | 'gemini' {
-  return config.llmProvider ?? (config.geminiApiKey ? 'gemini' : 'anthropic');
+export function activeProvider(): 'anthropic' | 'gemini' | 'subq' {
+  return config.llmProvider ?? (config.geminiApiKey ? 'gemini' : config.subqApiKey ? 'subq' : 'anthropic');
 }

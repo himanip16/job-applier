@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "tsx watch --exclude \"src/browser/**\" src/index.ts",
+    "dev": "tsx watch --exclude \"src/browser/**\" --exclude \"../../generated/**\" src/index.ts",
     "start": "tsx src/index.ts",
     "worker": "tsx src/worker.ts",
     "seed": "tsx src/scripts/seed.ts",

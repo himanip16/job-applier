@@ -81,6 +81,11 @@ export function LeadRow({
             ))}
           </div>
         )}
+        {error && (
+          <div className={styles.rowError} role="alert">
+            {error}
+          </div>
+        )}
       </td>
       <td>{lead.companyName}</td>
       <td className={styles.muted}>{lead.location || '—'}</td>
@@ -105,8 +110,9 @@ export function LeadRow({
               className={styles.applyBtn}
               disabled={busy}
               onClick={onApply}
+              title={busy ? 'This one is being worked on…' : `Apply to ${lead.title} at ${lead.companyName}`}
             >
-              Apply
+              {busy ? 'Applying…' : 'Apply'}
             </button>
           ) : processing ? (
             <a href={`/applications/${lead.applicationId}`} target="_blank" rel="noopener" className={styles.applyBtn}>

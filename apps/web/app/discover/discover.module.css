@@ -59,14 +59,15 @@
 
 /* ---- Header ------------------------------------------------------- */
 
+/* Title on the left, the two actions as one group on the right - one row,
+   instead of the menu dropping onto a line of its own. */
 .header {
   display: flex;
   justify-content: space-between;
-  align-items: flex-end;
-  gap: 16px;
+  align-items: center;
+  gap: 16px 24px;
   flex-wrap: wrap;
-  margin-top: 56px;
-  margin-bottom: 12px;
+  margin: 4px 0 16px;
   position: relative;
   z-index: 1;
 }
@@ -80,23 +81,34 @@
 }
 
 .cta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   height: 46px;
   padding: 0 26px;
-  border: 0;
+  border: 1px solid rgba(20, 20, 20, 0.18);
   border-radius: 999px;
   background: var(--yellow);
+  color: var(--ink);
   font-size: 15px;
   font-weight: 600;
   cursor: pointer;
+  box-shadow: 0 2px 0 rgba(20, 20, 20, 0.16);
 }
 
-.cta:hover {
+.cta:hover:not(:disabled) {
   background: #f5c92f;
 }
 
+/* The global `button:disabled` rule would otherwise repaint this as a plain
+   grey control; keep the primary shape and just dim it. */
 .cta:disabled {
   opacity: 0.5;
   cursor: not-allowed;
+  background: var(--yellow);
+  border-color: rgba(20, 20, 20, 0.18);
+  color: var(--ink);
+  box-shadow: none;
 }
 
 /* ---- Tabs ------------------------------------------------------- */
@@ -105,7 +117,7 @@
   display: flex;
   gap: 10px;
   flex-wrap: wrap;
-  margin-top: 28px;
+  margin-top: 16px;
 }
 
 .tabs button {
@@ -148,15 +160,14 @@
 
 /* ---- header actions ------------------------------------------------------- */
 
-.actions {
+.headerActions {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-2);
+  gap: 10px;
   align-items: center;
-  margin-top: 8px;
 }
 
-.actions button.primary,
+.headerActions button.primary,
 .pillButton {
   border-radius: 999px;
   background: var(--lime);
@@ -165,7 +176,7 @@
   border: none;
 }
 
-.actions button.primary:hover:not(:disabled) {
+.headerActions button.primary:hover:not(:disabled) {
   background: #d4e769;
 }
 
@@ -367,6 +378,7 @@
   display: flex;
   gap: var(--space-2);
   align-items: stretch;
+  margin-bottom: 12px;
 }
 
 @media (max-width: 640px) {
@@ -416,8 +428,8 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 34px;
-  padding: 0 12px;
+  height: 46px;
+  padding: 0 18px;
   border: 1px solid var(--border);
   border-radius: 999px;
   background: var(--panel);
@@ -456,7 +468,15 @@
 .filterRow {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
+}
+
+/* The filter card keeps its vertical rhythm but drops the extra horizontal
+   inset, so the search bar and chips line up with the title and tabs. */
+.filterBar {
+  padding-left: 0;
+  padding-right: 0;
 }
 
 .pill {
@@ -947,6 +967,47 @@
   white-space: nowrap;
 }
 
+/* A header that sorts: a label until hovered, with an arrow that says which
+   column is in charge and which way it runs. */
+.sortHeader {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--muted);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.sortHeader:hover:not(:disabled) {
+  background: none;
+  border-color: transparent;
+  color: var(--ink);
+}
+
+.sortHeaderOn {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.sortArrow {
+  opacity: 0;
+  transition: opacity 120ms ease, transform 120ms ease;
+}
+
+.sortHeader:hover .sortArrow,
+.sortHeaderOn .sortArrow {
+  opacity: 0.7;
+}
+
+.sortArrowDesc {
+  transform: rotate(180deg);
+}
+
 .table td {
   padding: 16px 20px;
   font-size: 14px;
@@ -990,6 +1051,15 @@
   background: #e3f1d2;
   color: #2f5a1f;
   font-size: 12px;
+}
+
+/* Why an action on this row failed, next to the row it failed on. */
+.rowError {
+  margin-top: 6px;
+  max-width: 420px;
+  color: var(--bad);
+  font-size: 12px;
+  white-space: normal;
 }
 
 .muted {

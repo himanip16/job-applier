@@ -85,7 +85,7 @@ export interface SearchReport {
   roleTitles: string[];
   queries: { query: string; hits: number }[];
   creditsUsed: number;
-  boards: { ats: string; slug: string; company: string; openings: number; kept: number; rejections?: Record<string, number>; error?: string; status?: 'rate-limited' | 'needs-page'; warnings?: string[]; via?: 'list' | 'search' }[];
+  boards: { ats: string; slug: string; company: string; openings: number; kept: number; rejections?: Record<string, number>; error?: string; status?: 'rate-limited' | 'fetch-failed' | 'parse-failed' | 'parsed-empty'; warnings?: string[]; via?: 'list' | 'search' }[];
   /** The web search for companies not on the list. Older servers did not send it. */
   openSearch?: { ran: boolean; queries: { query: string; hits: number }[]; companiesFound: number };
   jobsSeen: number;
@@ -112,6 +112,13 @@ export interface SearchReport {
   deepScored: number;
   companiesRegistered: number;
   rerankedExisting: number;
+  /** Every rejection this run by rule, biggest first. Older servers did not send it. */
+  rejectionsByRule?: { rule: string; count: number; share: number }[];
+  /** Lexical-score bands of postings that passed screening. */
+  scoreBands?: { under15: number; from15to24: number; from25to39: number; from40: number };
+  nearMiss?: number;
+  /** 'suspect' when many openings were read but none kept. Older servers did not send it. */
+  status?: 'ok' | 'suspect';
   notes: string[];
   errors: { where: string; error: string }[];
 }

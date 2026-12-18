@@ -1,12 +1,14 @@
 import type { Prisma } from '../lib/db.js';
 import { API_SOURCES } from './sources/index.js';
-import type { LeadSort } from './leadRanking.js';
+import type { LeadSort, SortDir } from './leadRanking.js';
 
 export interface LeadListQuery {
   status: string;
   page: number;
   limit: number;
   sort: LeadSort;
+  /** Which way the sort runs; ignored by the composite orders. */
+  dir: SortDir;
   q: string;
   remote: 'any' | 'yes' | 'no';
   minScore?: number;
@@ -153,5 +155,7 @@ export function buildSelectClause(query: LeadListQuery): Prisma.JobLeadSelect {
     discoveredAt: true,
     ats: true,
     descriptionText: waiting || query.excludeSenior || query.maxYears !== undefined,
+    // Staleness reads the board's last sighting, not only the posted date.
+    posting: { select: { lastSeenAt: true } },
   };
 }

@@ -65,7 +65,7 @@ async function diagnoseRejections() {
         lastSeenAt: posting.lastSeenAt.toISOString(),
         daysSincePosted,
         url: job.url,
-        isStale: isStale(job.postedAt, now),
+        isStale: isStale(job.postedAt, { now, lastSeenAt: job.lastSeenAt }),
         maxAgeDays: MAX_POSTING_AGE_DAYS,
       });
     }

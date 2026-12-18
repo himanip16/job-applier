@@ -1,6 +1,18 @@
 import type { CompanyReport } from './leetcode/store.js';
 
-export type LeadSort = 'recommended' | 'score' | 'pay' | 'hiring' | 'posted' | 'discovered';
+export type LeadSort =
+  | 'recommended'
+  | 'score'
+  | 'pay'
+  | 'hiring'
+  | 'posted'
+  | 'discovered'
+  | 'title'
+  | 'company'
+  | 'location';
+
+/** Which way a sort runs. `desc` (best/newest/highest first) unless asked otherwise. */
+export type SortDir = 'asc' | 'desc';
 
 export interface LeadRow {
   id: string;
@@ -58,27 +70,42 @@ export function spreadByCompany<T extends { companyName: string }>(rows: T[]): T
 }
 
 /**
- * Sort leads according to the requested sort order.
+ * Sort leads according to the requested sort order and direction.
+ *
+ * Every comparator is written ascending, and the direction flips its result,
+ * so one comparator serves both arrows on a column. Ties always fall back to
+ * id, so two pages of the same list cannot show the same job twice or drop
+ * one between them.
  */
 export function sortLeads(
   leads: LeadRow[],
   sort: LeadSort,
   reports: Map<string, CompanyReport>,
+  dir: SortDir = 'desc',
 ): LeadRow[] {
   const time = (d: Date | null) => d?.getTime() ?? -Infinity;
   const report = (name: string) => reports.get(name.toLowerCase());
+  const text = (a: string | null | undefined, b: string | null | undefined) =>
+    (a ?? '').localeCompare(b ?? '');
 
-  const rank: Record<LeadSort, (a: LeadRow, b: LeadRow) => number> = {
+  const ascending: Record<LeadSort, (a: LeadRow, b: LeadRow) => number> = {
     recommended: (a, b) =>
-      recommendedRank(b.score, report(b.companyName), b.postedAt) - recommendedRank(a.score, report(a.companyName), a.postedAt),
-    score: () => 0,
-    pay: (a, b) => (report(b.companyName)?.baseMedian ?? -1) - (report(a.companyName)?.baseMedian ?? -1),
-    hiring: (a, b) => (report(b.companyName)?.interviews90d ?? 0) - (report(a.companyName)?.interviews90d ?? 0),
-    posted: (a, b) => time(b.postedAt) - time(a.postedAt),
-    discovered: (a, b) => time(b.discoveredAt) - time(a.discoveredAt),
+      recommendedRank(a.score, report(a.companyName), a.postedAt) -
+      recommendedRank(b.score, report(b.companyName), b.postedAt),
+    score: (a, b) => a.score - b.score,
+    pay: (a, b) => (report(a.companyName)?.baseMedian ?? -1) - (report(b.companyName)?.baseMedian ?? -1),
+    hiring: (a, b) => (report(a.companyName)?.interviews90d ?? 0) - (report(b.companyName)?.interviews90d ?? 0),
+    posted: (a, b) => time(a.postedAt) - time(b.postedAt),
+    discovered: (a, b) => time(a.discoveredAt) - time(b.discoveredAt),
+    title: (a, b) => text(a.title, b.title) || text(a.companyName, b.companyName),
+    company: (a, b) => text(a.companyName, b.companyName) || text(a.title, b.title),
+    location: (a, b) => text(a.location, b.location) || text(a.companyName, b.companyName),
   };
 
-  const sorted = [...leads];
-  sorted.sort(rank[sort]);
-  return sorted;
+  const compare = ascending[sort];
+  return [...leads].sort((a, b) => {
+    const r = compare(a, b);
+    if (r !== 0) return dir === 'asc' ? r : -r;
+    return a.id.localeCompare(b.id);
+  });
 }

@@ -258,6 +258,38 @@ export function registerApplicationRoutes(app: FastifyInstance, requireProfile: 
   });
 
 
+  /**
+   * Stop an application that has not started yet.
+   *
+   * Only a row still QUEUED can be stopped safely here: the worker claims work
+   * with `where status = QUEUED`, so whichever update lands first wins and the
+   * other finds nothing. A run already driving the browser is stopped from its
+   * own question/review prompt, and one that may have submitted has to be
+   * reconciled through /outcome instead.
+   */
+  app.post<{ Params: { id: string } }>('/api/applications/:id/cancel', async (req, reply) => {
+    const profile = await requireProfile(req, reply);
+    if (!profile) return;
+    if (!(await ownedApplication(profile.id, req.params.id))) return reply.code(404).send(NOT_YOURS);
+    const cancelled = await prisma.application.updateMany({
+      where: { id: req.params.id, status: 'QUEUED', reconciliationRequired: false, submittedAt: null },
+      data: {
+        status: 'CANCELLED',
+        blockedReason: 'You cancelled this application.',
+        executionRequested: false,
+      },
+    });
+    if (!cancelled.count) {
+      return reply.code(409).send({
+        error:
+          'Only an application that has not started yet can be cancelled here. If it is running, ' +
+          'stop it from its prompt in the run; if it may have submitted, resolve the outcome first.',
+      });
+    }
+    await syncLead(req.params.id);
+    return { ok: true };
+  });
+
   /** "I checked: it did / did not go through" - for a submit nobody could confirm. */
   app.post<{ Params: { id: string } }>('/api/applications/:id/outcome', async (req, reply) => {
     const profile = await requireProfile(req, reply);

@@ -17,13 +17,14 @@ interface NamedKeySet {
 interface RateLimitModalProps {
   isOpen: boolean;
   onClose: () => void;
-  provider: 'anthropic' | 'gemini' | null;
+  provider: 'anthropic' | 'gemini' | 'subq' | null;
 }
 
 export function RateLimitModal({ isOpen, onClose, provider }: RateLimitModalProps) {
-  const [namedKeys, setNamedKeys] = useState<{ anthropic: NamedKeySet; gemini: NamedKeySet }>({
+  const [namedKeys, setNamedKeys] = useState<{ anthropic: NamedKeySet; gemini: NamedKeySet; subq: NamedKeySet }>({
     anthropic: { keys: [] },
     gemini: { keys: [] },
+    subq: { keys: [] },
   });
   const [newKeyName, setNewKeyName] = useState('');
   const [newKeyValue, setNewKeyValue] = useState('');
@@ -39,14 +40,14 @@ export function RateLimitModal({ isOpen, onClose, provider }: RateLimitModalProp
 
   const loadKeys = async () => {
     try {
-      const data = await api<{ namedKeys: { anthropic: NamedKeySet; gemini: NamedKeySet } }>('/api/settings');
+      const data = await api<{ namedKeys: { anthropic: NamedKeySet; gemini: NamedKeySet; subq: NamedKeySet } }>('/api/settings');
       setNamedKeys(data.namedKeys);
     } catch (err) {
       console.error('Failed to load keys:', err);
     }
   };
 
-  const handleSetActive = async (id: string, prov: 'anthropic' | 'gemini') => {
+  const handleSetActive = async (id: string, prov: 'anthropic' | 'gemini' | 'subq') => {
     setBusy(true);
     setMessage(null);
     try {

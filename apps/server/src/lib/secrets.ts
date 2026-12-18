@@ -1,7 +1,7 @@
 import { prisma } from './db.js';
 import { decryptFromStorage, encryptForStorage, isEncryptionConfigured } from './encryption.js';
 
-export type ApiProvider = 'anthropic' | 'gemini';
+export type ApiProvider = 'anthropic' | 'gemini' | 'subq';
 
 export interface NamedApiKey {
   id: string;
@@ -48,6 +48,12 @@ export const EDITABLE_SETTINGS = {
     where: 'console.anthropic.com/settings/keys',
     secret: true,
   },
+  SUBQ_API_KEY: {
+    label: 'SubQ API key',
+    help: 'Alternative to Gemini and Anthropic. SubQ Savant reads very long inputs cheaply.',
+    where: 'console.subq.ai/api-keys',
+    secret: true,
+  },
   FIRECRAWL_API_KEY: {
     label: 'Firecrawl API key',
     help: 'Lets "Find jobs for me" search without you naming companies.',
@@ -92,7 +98,7 @@ export const EDITABLE_SETTINGS = {
   },
   LLM_PROVIDER: {
     label: 'Model provider',
-    help: 'Leave blank to use whichever key is set. Gemini wins if both are.',
+    help: 'Leave blank to use whichever key is set. Gemini wins if several are; SubQ beats Anthropic.',
     where: '',
     secret: false,
   },
@@ -105,11 +111,13 @@ export const isSettingKey = (k: string): k is SettingKey => Object.hasOwn(EDITAB
 export const NAMED_API_KEY_KEYS = {
   anthropic: 'ANTHROPIC_API_KEYS',
   gemini: 'GEMINI_API_KEYS',
+  subq: 'SUBQ_API_KEYS',
 } as const;
 
 export const NAMED_API_KEY_ACTIVE_KEYS = {
   anthropic: 'ANTHROPIC_API_KEY_ACTIVE',
   gemini: 'GEMINI_API_KEY_ACTIVE',
+  subq: 'SUBQ_API_KEY_ACTIVE',
 } as const;
 
 export const PERSONAL_SETTINGS = new Set<string>([
@@ -181,6 +189,30 @@ export function activeNamedApiKey(provider: ApiProvider): NamedApiKey | undefine
   return keys.find((k) => k.id === activeId) ?? keys[0];
 }
 
+/**
+ * Re-read one provider's keys from the database into the cache.
+ *
+ * Reads only ever look at the cache, so every write has to refresh it from
+ * what is actually stored. Reading it back through `readNamedApiKeys` would
+ * just copy the pre-write value onto itself, leaving a key that was saved
+ * (and even made active) invisible until the next restart.
+ */
+async function refreshNamedApiKeyCache(provider: ApiProvider): Promise<void> {
+  const keysKey = NAMED_API_KEY_KEYS[provider];
+  const activeKey = NAMED_API_KEY_ACTIVE_KEYS[provider];
+
+  const [keysSetting, activeSetting] = await Promise.all([
+    prisma.setting.findUnique({ where: { key: keysKey } }),
+    prisma.setting.findUnique({ where: { key: activeKey } }),
+  ]);
+
+  const keys = keysSetting ? parseNamedApiKeys(keysSetting.value) : [];
+  cache.set(keysKey, JSON.stringify(keys));
+
+  if (activeSetting?.value) cache.set(activeKey, activeSetting.value);
+  else cache.delete(activeKey);
+}
+
 export async function saveNamedApiKey(
   provider: ApiProvider,
   patch: { id?: string; name: string; value: string },
@@ -232,8 +264,7 @@ export async function saveNamedApiKey(
   });
 
   // Update cache after successful transaction (cache stores decrypted values)
-  const keys = readNamedApiKeys(provider);
-  cache.set(NAMED_API_KEY_KEYS[provider], JSON.stringify(keys));
+  await refreshNamedApiKeyCache(provider);
 
   return nextKey;
 }
@@ -269,13 +300,13 @@ export async function updateKeyStatus(provider: ApiProvider, id: string, status:
 
     const setting = await tx.setting.findUnique({ where: { key: keysKey } });
     const keys = setting ? parseNamedApiKeys(setting.value) : [];
-    const keyIndex = keys.findIndex((k) => k.id === id);
+    const key = keys.find((k) => k.id === id);
 
-    if (keyIndex === -1) {
+    if (!key) {
       throw new Error('Key not found');
     }
 
-    keys[keyIndex].status = status;
+    key.status = status;
 
     await tx.setting.upsert({
       where: { key: keysKey },
@@ -285,12 +316,12 @@ export async function updateKeyStatus(provider: ApiProvider, id: string, status:
   });
 
   // Update cache after successful transaction
-  const keys = readNamedApiKeys(provider);
-  cache.set(NAMED_API_KEY_KEYS[provider], JSON.stringify(keys));
+  await refreshNamedApiKeyCache(provider);
 }
 
 export async function clearNamedApiKey(provider: ApiProvider, id: string): Promise<{ nextActiveId?: string }> {
   let nextActiveId: string | undefined;
+  let clearedProviderChoice = false;
 
   // Use transaction to prevent race conditions with concurrent modifications
   await prisma.$transaction(async (tx) => {
@@ -332,21 +363,17 @@ export async function clearNamedApiKey(provider: ApiProvider, id: string): Promi
         const llmProviderSetting = await tx.setting.findUnique({ where: { key: 'LLM_PROVIDER' } });
         if (llmProviderSetting?.value === provider) {
           await tx.setting.deleteMany({ where: { key: 'LLM_PROVIDER' } });
+          clearedProviderChoice = true;
         }
       }
     }
   });
 
   // Update cache after successful transaction
-  const keys = readNamedApiKeys(provider);
-  cache.set(NAMED_API_KEY_KEYS[provider], JSON.stringify(keys));
-
-  const activeId = activeNamedApiKeyId(provider);
-  if (activeId) {
-    cache.set(NAMED_API_KEY_ACTIVE_KEYS[provider], activeId);
-  } else {
-    cache.delete(NAMED_API_KEY_ACTIVE_KEYS[provider]);
-  }
+  await refreshNamedApiKeyCache(provider);
+  // The row was deleted directly in the transaction, so the cache would
+  // otherwise keep the old provider selected until the next restart.
+  if (clearedProviderChoice) cache.delete('LLM_PROVIDER');
 
   return { nextActiveId };
 }
@@ -382,6 +409,7 @@ export async function loadSettings(): Promise<number> {
 function activeNamedApiKeyValueForKey(key: string): string | undefined {
   if (key === 'ANTHROPIC_API_KEY') return activeNamedApiKey('anthropic')?.value;
   if (key === 'GEMINI_API_KEY') return activeNamedApiKey('gemini')?.value;
+  if (key === 'SUBQ_API_KEY') return activeNamedApiKey('subq')?.value;
   return undefined;
 }
 
@@ -403,6 +431,7 @@ export function secretOrigin(key: string, ...envFallbacks: string[]): 'saved' | 
   if (PERSONAL_SETTINGS.has(key)) return 'unset';
   if (key === 'ANTHROPIC_API_KEY' && readNamedApiKeys('anthropic').length) return 'saved';
   if (key === 'GEMINI_API_KEY' && readNamedApiKeys('gemini').length) return 'saved';
+  if (key === 'SUBQ_API_KEY' && readNamedApiKeys('subq').length) return 'saved';
   if (cache.get(key)) return 'saved';
   for (const name of [key, ...envFallbacks]) if (process.env[name]) return 'env';
   return 'unset';

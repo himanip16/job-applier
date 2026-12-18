@@ -24,7 +24,7 @@ import { useSearchProgress } from './hooks/useSearchProgress';
 import { useAutoApply } from './hooks/useAutoApply';
 import type { FindRun, Lead, RescoreResult, SearchReport } from './types';
 import { missingSteps, useSetupStatus } from '../../lib/setup';
-import { DEFAULT_VIEW, FILTER_KEYS, isDefault, pageFromQuery, queryString, viewFromQuery, type View } from './view';
+import { DEFAULT_VIEW, FILTER_KEYS, isDefault, pageFromQuery, queryString, viewFromQuery, type Sort, type SortDir, type View } from './view';
 import styles from './discover.module.css';
 
 /** Where the last view is kept, for the nav link's bare /discover. */
@@ -40,9 +40,26 @@ const TABS: { status: string; label: string; icon: IconName; className?: string 
   { status: 'REJECTED', label: 'Dismissed', icon: 'x', className: 'dismissed' },
 ];
 
+/**
+ * The table's columns. A column with a sort is a button: the first click
+ * sorts by it, the next flips the direction. Text columns start A-Z, scores
+ * and dates start best/newest first.
+ */
+const COLUMNS: { label: string; sort?: Sort; firstDir?: SortDir; className?: string }[] = [
+  { label: 'Match', sort: 'score', firstDir: 'desc' },
+  { label: 'Role', sort: 'title', firstDir: 'asc' },
+  { label: 'Company', sort: 'company', firstDir: 'asc' },
+  { label: 'Location', sort: 'location', firstDir: 'asc' },
+  { label: 'Exp. · Posted', sort: 'posted', firstDir: 'desc' },
+  { label: 'Actions' },
+];
+
 export default function DiscoverPage() {
   const [categories, setCategories] = useState<string[]>([]);
   const [report, setReport] = useState<SearchReport | null>(null);
+  // The newest finished run, kept apart from `report` so the empty state can
+  // still say what the last search did after the report panel is closed.
+  const [lastReport, setLastReport] = useState<SearchReport | null>(null);
   // One slot for every page-level message: a success, a failure with a way
   // out, or a neutral note. Per-card errors stay separate (leadErrors).
   const [notice, setNotice] = useState<NoticeData | null>(null);
@@ -239,6 +256,12 @@ export default function DiscoverPage() {
     setPicked([]);
   }
 
+  /** A column header: sort by it, or flip the arrow when it already is. */
+  function toggleSort(sort: Sort, firstDir: SortDir) {
+    if (view.sort === sort) change({ dir: view.dir === 'asc' ? 'desc' : 'asc' });
+    else change({ sort, dir: firstDir });
+  }
+
   // Clear lead errors when switching tabs (status changes)
   useEffect(() => {
     setLeadErrors({});
@@ -327,7 +350,7 @@ export default function DiscoverPage() {
         const board = r.report.boards[0];
         const found = board?.error
           ? `Found ${r.company.company} (${r.company.source}) but could not read its openings: ${board.error}`
-          : `Read ${board?.openings ?? 0} opening${board?.openings === 1 ? '' : 's'} at ${r.company.company} (${r.company.source}${r.company.via === 'linkedin' ? ', via LinkedIn' : ''}): ` +
+          : `Read ${board?.openings ?? 0} opening${board?.openings === 1 ? '' : 's'} at ${r.company.company} (${r.company.source}): ` +
             `${r.report.jobsSeen} relevant to your roles${worldwide ? '' : ` in ${name}`}, ${r.report.newLeads} new. Showing every job from ${r.company.company} below.`;
         setNotice({ type: 'good', text: found });
         // Everything at that company, including ones already found, saved or applied to.
@@ -343,7 +366,9 @@ export default function DiscoverPage() {
           method: 'POST',
           body: JSON.stringify({ country: target, mode: refreshAll ? 'full' : 'incremental', resume }),
         });
-        setReport(await watchFindRun(run.id, abortController.signal));
+        const finished = await watchFindRun(run.id, abortController.signal);
+        setReport(finished);
+        setLastReport(finished);
       } else if (action === 'crawl') {
         const { report: r } = await api<{ report: Record<string, number> & { errors: { company: string }[] } }>(
           '/api/discovery/crawl',
@@ -453,11 +478,14 @@ export default function DiscoverPage() {
     const abortController = findAbortController.current;
     void api<{ run: FindRun | null }>('/api/discovery/find/status')
       .then(async ({ run }) => {
+        if (run?.report) setLastReport(run.report);
         if (abortController.signal.aborted || run?.status !== 'running') return;
         setBusyAction('find');
         setReport(null);
         try {
-          setReport(await watchFindRun(run.id, abortController.signal));
+          const finished = await watchFindRun(run.id, abortController.signal);
+          setReport(finished);
+          setLastReport(finished);
           await load().catch(() => {});
         } catch (e) {
           if (!abortController.signal.aborted) {
@@ -626,6 +654,23 @@ export default function DiscoverPage() {
     return new Set([...counts].filter(([, n]) => n >= cutoff).map(([t]) => t));
   }, [leads]);
 
+  // What the last search did, for the empty state: "0 jobs" alone reads as a
+  // broken page when the run actually read hundreds of openings and dropped
+  // them. Built from the persisted run, so it survives a reload.
+  const lastRunLine = (() => {
+    if (!lastReport) return null;
+    const fetched = lastReport.jobsFetched ?? lastReport.boards.reduce((sum, b) => sum + b.openings, 0);
+    const skippedRecent = lastReport.recentlyCrawled?.length ?? 0;
+    if (lastReport.boards.length === 0 && skippedRecent > 0) {
+      return `Last search skipped ${skippedRecent} compan${skippedRecent === 1 ? 'y' : 'ies'} because ${skippedRecent === 1 ? 'it was' : 'they were'} read recently. Try a full refresh from the country dialog.`;
+    }
+    const top = lastReport.rejectionsByRule?.[0];
+    const head = lastReport.status === 'suspect'
+      ? `Last search read ${fetched} openings and kept none - the filters may be too narrow`
+      : `Last search read ${lastReport.boards.length} compan${lastReport.boards.length === 1 ? 'y' : 'ies'}, ${fetched} openings, and kept ${lastReport.newLeads}`;
+    return `${head}${top ? `; the biggest filter was ${top.rule} (${top.count}).` : '.'}`;
+  })();
+
   if (noProfile) return <Welcome />;
 
   return (
@@ -633,6 +678,7 @@ export default function DiscoverPage() {
       <div className="discover-heading">
         <div className={styles.header}>
           <h1>Find work</h1>
+          <div className={styles.headerActions}>
           <button
             type="button"
             className={styles.cta}
@@ -653,9 +699,6 @@ export default function DiscoverPage() {
                     : 'Searching…'
                 : 'Find new jobs'}
           </button>
-        </div>
-
-        <div className={styles.actions}>
           <details ref={menuRef} className={styles.menu}>
             <summary>More <Icon name="chevron" size={14} /></summary>
             <div
@@ -699,6 +742,7 @@ export default function DiscoverPage() {
                 </details>
               </div>
             </details>
+          </div>
         </div>
 
         <div className={styles.statusMessages}>
@@ -770,6 +814,9 @@ export default function DiscoverPage() {
                     ? 'Jobs you hit Apply on wait here until they are submitted.'
                     : 'No jobs here yet. Use Find new jobs to get started.'}
             </p>
+            {!loadFailed && !filtered && view.status === 'NEW' && lastRunLine && (
+              <p className="muted small">{lastRunLine}</p>
+            )}
             {loadFailed ? (
               <button type="button" onClick={() => {
                 setNotice(null);
@@ -791,12 +838,35 @@ export default function DiscoverPage() {
               <table className={styles.table}>
                 <thead>
                   <tr>
-                    <th scope="col">Match</th>
-                    <th scope="col">Role</th>
-                    <th scope="col">Company</th>
-                    <th scope="col">Location</th>
-                    <th scope="col">Exp. · Posted</th>
-                    <th scope="col"><span className={styles.srOnly}>Actions</span></th>
+                    {COLUMNS.map((col) => {
+                      const active = col.sort !== undefined && view.sort === col.sort;
+                      const ascending = active && view.dir === 'asc';
+                      return (
+                        <th
+                          key={col.label}
+                          scope="col"
+                          aria-sort={active ? (ascending ? 'ascending' : 'descending') : undefined}
+                        >
+                          {col.sort ? (
+                            <button
+                              type="button"
+                              className={`${styles.sortHeader}${active ? ` ${styles.sortHeaderOn}` : ''}`}
+                              onClick={() => toggleSort(col.sort!, col.firstDir ?? 'desc')}
+                              title={active ? 'Sorted - click to reverse' : `Sort by ${col.label.toLowerCase()}`}
+                            >
+                              {col.label}
+                              <Icon
+                                name="arrowUp"
+                                size={12}
+                                className={`${styles.sortArrow}${active && !ascending ? ` ${styles.sortArrowDesc}` : ''}`}
+                              />
+                            </button>
+                          ) : (
+                            <span className={styles.srOnly}>{col.label}</span>
+                          )}
+                        </th>
+                      );
+                    })}
                   </tr>
                 </thead>
                 <tbody>
@@ -804,7 +874,7 @@ export default function DiscoverPage() {
                     <LeadRow
                       key={lead.id}
                       lead={lead}
-                      busy={busyLeadId === lead.id || busyAction !== null}
+                      busy={busyLeadId === lead.id}
                       error={leadErrors[lead.id]}
                       picked={pickedSet.has(lead.id)}
                       onPick={() => {

@@ -38,6 +38,7 @@ export async function countWaitingLeads(profileId: string): Promise<number> {
     page: 1,
     limit: 1,
     sort: 'score',
+    dir: 'desc',
     q: '',
     remote: 'any',
     depth: 'any',
@@ -98,12 +99,13 @@ export async function listLeads(profileId: string, query: LeadListQuery) {
   );
 
   // Sort according to the requested order
-  const sorted = sortLeads(kept, query.sort as LeadSort, reports);
+  const sorted = sortLeads(kept, query.sort as LeadSort, reports, query.dir);
 
   // Company variety is useful for the recommendation queue, but it must not
-  // override a literal posting-date order. Otherwise an older role from a
-  // different company can appear ahead of a newer one.
-  const listed = query.company || query.sort === 'posted' ? sorted : spreadByCompany(sorted);
+  // override a literal order (a date, a name, a place). Otherwise an older
+  // role from a different company can appear ahead of a newer one.
+  const literalOrder = ['posted', 'discovered', 'title', 'company', 'location'].includes(query.sort);
+  const listed = query.company || literalOrder ? sorted : spreadByCompany(sorted);
 
   // Clamp rather than 404: deciding on the last lead of the last page would
   // otherwise land you on an empty one, which reads as "everything is gone".

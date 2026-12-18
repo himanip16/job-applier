@@ -73,20 +73,23 @@ async function execute(runId: string, profileId: string, params: FindRunParams, 
       },
     };
     const report: JobSearchReport = await findJobs(profileId, opts);
+    const lastSnapshot = latest as SearchProgressSnapshot | null;
     await prisma.discoveryRun.update({
       where: { id: runId },
       data: {
         status: 'done',
         report: report as unknown as Prisma.InputJsonValue,
-        ...(latest ? { progress: { ...latest, phase: 'done' } as unknown as Prisma.InputJsonValue } : {}),
+        ...(lastSnapshot ? { progress: { ...lastSnapshot, phase: 'done' } as unknown as Prisma.InputJsonValue } : {}),
         finishedAt: new Date(),
       },
     });
   } catch (error) {
+    // The failure itself must not fail the handler: a second throw here used
+    // to escape as an unhandled rejection and take the whole server down.
     await prisma.discoveryRun.update({
       where: { id: runId },
       data: { status: 'failed', error: (error as Error).message, finishedAt: new Date() },
-    });
+    }).catch(() => {});
   } finally {
     liveRuns.delete(runId);
     // Let the last queued progress write land before the row is done with.
@@ -137,7 +140,12 @@ export async function startFindRun(
   const run = await prisma.discoveryRun.create({
     data: { profileId, kind: 'find', status: 'running', params: params as unknown as Prisma.InputJsonValue, resumeOf },
   });
-  void execute(run.id, profileId, params, completedBoards);
+  // Background work is never awaited, so its rejection has no owner. Without
+  // this catch an unhandled rejection kills the process and every API call
+  // 500s until it restarts.
+  void execute(run.id, profileId, params, completedBoards).catch((error) => {
+    console.error('[find] run failed outside its own handler', error);
+  });
   return run;
 }
 
@@ -148,11 +156,17 @@ export async function latestFindRun(profileId: string) {
     orderBy: { createdAt: 'desc' },
   });
   if (run?.status === 'running' && !liveRuns.has(run.id)) {
-    const interrupted = await prisma.discoveryRun.update({
-      where: { id: run.id },
-      data: { status: 'interrupted', finishedAt: new Date() },
-    });
-    return interrupted;
+    // Best effort: a status read should still answer if this opportunistic
+    // status flip loses a race with another process (P2025) or the write
+    // pool is busy under a running search.
+    try {
+      return await prisma.discoveryRun.update({
+        where: { id: run.id },
+        data: { status: 'interrupted', finishedAt: new Date() },
+      });
+    } catch {
+      return run;
+    }
   }
   return run;
 }
