@@ -590,6 +590,21 @@ describe('a full search run', () => {
     expect(report.notes.join(' ')).toMatch(/no matching openings were returned by the 1 companies/i);
   });
 
+  it('marks a careers site the generic crawl cannot read as needing an adapter, not empty', async () => {
+    const companies = () => [
+      { ...acmeOnly()[0]!, company: 'Splunk', source: 'careers-page', handle: 'https://careers.cisco.com/global/en/splunk' },
+    ];
+    const report = await findJobs(profileId, {
+      deepScoreTop: 0,
+      deps: { plan, companies, fetchCompany: async () => [] },
+    });
+    expect(report.boards[0]).toMatchObject({ company: 'Splunk', openings: 0, status: 'needs-adapter' });
+    expect(report.boards[0]?.error).toBeUndefined();
+    expect(report.notes.join(' ')).toMatch(/need a real adapter/i);
+    const company = await prisma.company.findFirst({ where: { name: 'Splunk' } });
+    expect(company?.lastCrawlNote).toMatch(/^needs a real adapter/);
+  });
+
   it('reports source limits and every filtering stage without losing surviving jobs', async () => {
     const base = (await acmeBoard())[0]!;
     const report = await findJobs(profileId, {
@@ -622,6 +637,49 @@ describe('a full search run', () => {
     expect(calls).toBe(0);
     expect(report.boards.map((b) => b.company)).toEqual(['Acme Corp']);
     expect(report.notes.join(' ')).toMatch(/^Dry run:/m);
+  });
+
+  it('admits leads in batches while companies are still being read', async () => {
+    const many = () => Array.from({ length: 30 }, (_, i) => ({ ...acmeOnly()[0]!, handle: `acme${i}` }));
+    const base = (await acmeBoard())[0]!;
+    const snapshots: { companiesDone: number; newLeads: number }[] = [];
+    const report = await findJobs(profileId, {
+      deepScoreTop: 0,
+      onProgress: (s) => snapshots.push({ companiesDone: s.companiesDone, newLeads: s.newLeads }),
+      deps: {
+        plan,
+        companies: many,
+        fetchCompany: async (company) => [
+          { ...base, url: `https://job-boards.greenhouse.io/${company.handle}/jobs/${1000 + Number(company.handle.slice(4))}` },
+        ],
+      },
+    });
+    expect(report.newLeads).toBe(30);
+    // A batch was flushed before the last companies finished, so a crash
+    // would have kept the earlier leads.
+    expect(snapshots.some((s) => s.newLeads > 0 && s.companiesDone < 30)).toBe(true);
+  });
+
+  it('recovers undecided catalog postings when a company is skipped for cooldown', async () => {
+    await findJobs(profileId, { deepScoreTop: 0, deps: { plan, companies: acmeOnly, fetchCompany: acmeBoard } });
+    expect(await prisma.jobLead.count({ where: { profileId } })).toBe(2);
+    // A run that died before intake: the catalog has the postings, no leads do.
+    await prisma.jobLead.deleteMany({ where: { profileId } });
+
+    let reads = 0;
+    const second = await findJobs(profileId, {
+      deepScoreTop: 0,
+      deps: {
+        plan,
+        companies: acmeOnly,
+        fetchCompany: async () => (reads++, acmeBoard()),
+        recentCrawls: async () => new Map([[crawlKey('greenhouse', 'acme'), new Date()]]),
+      },
+    });
+    expect(reads).toBe(0);
+    expect(second.recentlyCrawled.map((c) => c.company)).toEqual(['Acme Corp']);
+    expect(second.newLeads).toBe(2);
+    expect(await prisma.jobLead.count({ where: { profileId } })).toBe(2);
   });
 });
 

@@ -29,6 +29,9 @@ import { goldmanSachsSource } from './goldmanSachs.js';
 import { googleSource } from './google.js';
 import { jibeSource } from './jibe.js';
 import { jobviteSource } from './jobvite.js';
+import { juspaySource } from './juspay.js';
+import { kekaSource } from './keka.js';
+import { kulaSource } from './kula.js';
 import { linkedinCompanySource } from './linkedin.js';
 import { metaSource } from './meta.js';
 import { myNextHireSource } from './myNextHire.js';
@@ -38,9 +41,10 @@ import { ripplingSource } from './rippling.js';
 import { smartRecruitersSource } from './smartRecruiters.js';
 import { successFactorsSource } from './successFactors.js';
 import { workdaySource } from './workday.js';
+import { zerodhaSource } from './zerodha.js';
 
 /** Platforms many companies share: offered when adding a company by hand. */
-export const SHARED_PLATFORM_SOURCES: Source[] = [workdaySource, smartRecruitersSource, eightfoldSource, jobviteSource];
+export const SHARED_PLATFORM_SOURCES: Source[] = [workdaySource, smartRecruitersSource, eightfoldSource, jobviteSource, kekaSource, kulaSource];
 
 export const CAREER_SITE_SOURCES: Source[] = [
   ...SHARED_PLATFORM_SOURCES,
@@ -50,6 +54,8 @@ export const CAREER_SITE_SOURCES: Source[] = [
   successFactorsSource,
   oracleHcmSource,
   myNextHireSource,
+  zerodhaSource,
+  juspaySource,
   googleSource,
   appleSource,
   amazonSource,

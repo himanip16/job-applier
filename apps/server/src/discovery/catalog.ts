@@ -100,7 +100,12 @@ async function collect(
   log(`${company.name}: refresh lease acquired (${company.source}${opts.force ? ', forced' : ''}), fetching from the source`);
   try {
     const warnings: string[] = [];
-    const fetchHints = { ...hints, onWarning: (w: string) => { warnings.push(w); hints.onWarning?.(w); } };
+    let rateLimited: string | null = null;
+    const fetchHints = {
+      ...hints,
+      onWarning: (w: string) => { warnings.push(w); hints.onWarning?.(w); },
+      onRateLimit: (m: string) => { rateLimited = m; hints.onRateLimit?.(m); },
+    };
     let jobs: DiscoveredJob[];
     if (opts.fetchJobs) jobs = await opts.fetchJobs();
     else {
@@ -190,7 +195,7 @@ async function collect(
           await tx.jobLead.updateMany({ where: { postingId: row.id, status: 'NEW' }, data: { deepScored: false, scoreReasons: Prisma.DbNull } });
         }
       }
-      const complete = fullFeed && warnings.length === 0;
+      const complete = fullFeed && warnings.length === 0 && !rateLimited;
       if (complete) await tx.catalogPosting.updateMany({
         where: { companyId: company.id, sourcePostingId: { notIn: allSourceIds }, availability: { not: 'closed' } }, data: { availability: 'closed', closedAt: now },
       });
@@ -204,7 +209,11 @@ async function collect(
         where: { id: company.id },
         data: {
           lastCrawledAt: now,
-          lastCrawlNote: `${jobs.length} postings; ${complete ? 'complete feed' : 'scoped/partial coverage'}`,
+          // "rate limited" keeps crawlTracker from counting this as a finished
+          // read: the partial results are saved, but the next run retries.
+          lastCrawlNote: rateLimited
+            ? `rate limited: ${rateLimited}`
+            : `${jobs.length} postings; ${complete ? 'complete feed' : 'scoped/partial coverage'}`,
           lastSuccessAt: now,
           failureCount: 0,
         },

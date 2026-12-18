@@ -1,9 +1,9 @@
-import { readFileSync } from 'node:fs';
 import { prisma } from '../lib/db.js';
+import { registerCompany } from './companyRegistration.js';
+import { toTargetCompany, type TargetCompany } from './topCompanies.js';
 import { ATS_SEARCH_DOMAINS, parseBoardUrl } from './boardUrls.js';
 import { firecrawlSearch, isFirecrawlConfigured } from './firecrawl.js';
 import { getJson, getText } from './sources/http.js';
-import type { TargetCompany } from './topCompanies.js';
 
 /**
  * Finding one company's careers source from nothing but its name.
@@ -16,8 +16,8 @@ import type { TargetCompany } from './topCompanies.js';
  *
  * Tried cheapest and most certain first, stopping at the first that answers:
  *
- *  1. The curated list (companies_50lpa.json) and the watch list - a source
- *     someone already set up by hand.
+ *  1. The companies table - a source already set up by the curated list, the
+ *     seed script, or someone adding one by hand.
  *  2. The ATS board APIs, probed with slugs made from the name. Free, and a
  *     board that exists answers in well under a second.
  *  3. A web search over the ATS hosts, when a Firecrawl key is set. Costs a
@@ -25,16 +25,16 @@ import type { TargetCompany } from './topCompanies.js';
  *  4. LinkedIn's public company page, which gives the id its logged-out job
  *     search filters on. Almost every company has one.
  *
- * Nothing is guessed at the end: if none of these find the company, it says
- * so rather than reading some other company that happens to share a slug.
+ * Anything found this way is saved to the companies table, so the next search
+ * already knows it and no credit is spent finding it again. Nothing is
+ * guessed at the end: if none of these find the company, it says so rather
+ * than reading some other company that happens to share a slug.
  */
 
 export interface ResolvedCompany extends TargetCompany {
   /** How it was found, so the page can say so. */
-  via: 'list' | 'watch-list' | 'board' | 'search' | 'linkedin' | 'url';
+  via: 'watch-list' | 'board' | 'search' | 'linkedin' | 'url';
 }
-
-const LIST_URL = new URL('../../../../companies_50lpa.json', import.meta.url);
 
 /** Words that are not part of what people call the company. */
 const SUFFIXES = /\b(inc|incorporated|llc|ltd|limited|pvt|private|corp|corporation|co|company|plc|gmbh|technologies|technology|labs|group|holdings)\b/g;
@@ -63,13 +63,14 @@ export function slugCandidates(name: string): string[] {
   return [...new Set([words.join(''), words.join('-'), words.join('_')])];
 }
 
-const blank = (company: string, source: string, handle: string): TargetCompany => ({
+const blank = (company: string, source: string, handle: string, extra: Partial<TargetCompany> = {}): TargetCompany => ({
   company,
   domain: '',
   source,
   handle,
   tier: '',
   sde2_ctc_lpa: '',
+  ...extra,
 });
 
 /** A careers-page entry whose handle is a bare domain has nothing to read. */
@@ -77,18 +78,22 @@ const readable = (c: { source: string; handle: string }) => c.source !== 'career
 
 // ---- 1. already known ---------------------------------------------------------
 
-function fromList(name: string): TargetCompany | null {
-  const rows = JSON.parse(readFileSync(LIST_URL, 'utf8')) as TargetCompany[];
-  const wanted = normalizeName(name);
+async function fromWatchList(name: string): Promise<TargetCompany | null> {
+  const rows = await prisma.company.findMany({ where: { enabled: true } });
   const domainLike = name.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/\/.*$/, '');
-  const row = rows.find((r) => readable(r) && (normalizeName(r.company) === wanted || r.domain?.toLowerCase() === domainLike));
-  return row ?? null;
+  const row = rows.find(
+    (r) => readable(r) && (sameCompany(r.name, name) || (!!domainLike && r.officialDomain?.toLowerCase() === domainLike)),
+  );
+  return row ? toTargetCompany(row) : null;
 }
 
-async function fromWatchList(name: string): Promise<TargetCompany | null> {
-  const rows = await prisma.company.findMany({ select: { name: true, source: true, handle: true } });
-  const row = rows.find((r) => readable(r) && sameCompany(r.name, name));
-  return row ? blank(row.name, row.source, row.handle) : null;
+/**
+ * Keep what was found, so the next search starts from the table instead of
+ * spending another probe or search credit on the same company.
+ */
+async function remember(company: TargetCompany): Promise<TargetCompany> {
+  await registerCompany({ ats: company.source, slug: company.handle }, company.company);
+  return company;
 }
 
 // ---- 2. ATS board probes ------------------------------------------------------
@@ -276,27 +281,23 @@ export async function resolveCompany(input: string): Promise<{ company: Resolved
   if (/^https?:\/\//i.test(name)) {
     const ref = sourceFromUrl(name);
     const label = ref ? ref.handle.split(/[./]/)[0]! : new URL(name).hostname.replace(/^www\./, '');
-    const known = ref && (fromList(label) ?? (await fromWatchList(label)));
+    const known = ref && (await fromWatchList(label));
     if (known && known.source === ref.source) return { company: { ...known, via: 'url' }, notes };
-    return {
-      company: { ...blank(label, ref?.source ?? 'careers-page', ref?.handle ?? name), via: 'url' },
-      notes,
-    };
+    const found = blank(label, ref?.source ?? 'careers-page', ref?.handle ?? name);
+    return { company: { ...(await remember(found)), via: 'url' }, notes };
   }
 
-  const listed = fromList(name);
-  if (listed) return { company: { ...listed, via: 'list' }, notes };
   const watched = await fromWatchList(name);
   if (watched) return { company: { ...watched, via: 'watch-list' }, notes };
   const board = await fromBoards(name);
-  if (board && board.openings > 0) return { company: { ...board.company, via: 'board' }, notes };
+  if (board && board.openings > 0) return { company: { ...(await remember(board.company)), via: 'board' }, notes };
   const searched = await fromSearch(name, notes);
-  if (searched) return { company: { ...searched, via: 'search' }, notes };
+  if (searched) return { company: { ...(await remember(searched)), via: 'search' }, notes };
   const linkedin = await fromLinkedIn(name);
-  if (linkedin) return { company: { ...linkedin, via: 'linkedin' }, notes };
+  if (linkedin) return { company: { ...(await remember(linkedin)), via: 'linkedin' }, notes };
   if (board) {
     notes.push(`The only board found for ${name} (${board.company.source} "${board.company.handle}") has no open roles, and may not be theirs.`);
-    return { company: { ...board.company, via: 'board' }, notes };
+    return { company: { ...(await remember(board.company)), via: 'board' }, notes };
   }
   return { company: null, notes };
 }

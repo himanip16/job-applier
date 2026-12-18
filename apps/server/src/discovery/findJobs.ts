@@ -1,21 +1,25 @@
 import { countryByCode, type Country } from '@ja/shared';
 import { prisma } from '../lib/db.js';
-import { collectSource, readCatalog } from './catalog.js';
+import { collectSource, fromCatalog, readCatalog } from './catalog.js';
 import { newPage } from '../browser/session.js';
 import { type Page } from 'playwright';
 import { crawlCareersPage, sourceById, type CareersPageStats, type DiscoveredJob, type FetchHints } from './sources/index.js';
-import { admitRanked, emptyTally, openIntake, type ScoreBands } from './leadIntake.js';
-import { screen, type Rejection } from './screening.js';
+import { HttpError, isRateLimitError } from './sources/http.js';
+import { HostGate, hostFamily } from './hostGate.js';
+import { admitRanked, emptyTally, openIntake, type CompanyRejectionBreakdown, type ScoreBands } from './leadIntake.js';
+import { noteExample, screen, type Rejection } from './screening.js';
+import { sameJobKey } from './alreadyDecided.js';
+import { postingUrlKey } from './postingIdentity.js';
 import { buildSearchPlan, jobMatchesPlan, type SearchPlan } from './searchQueries.js';
 import { rescoreLexical } from './rescoring/lexicalRescoring.js';
 import { loadScoringContext } from './scoring.js';
 import { DEFAULT_DEEP_SCORE_TOP, deepScoreLeads } from './deepScore.js';
 import { registerCompany } from './companyRegistration.js';
-import { topCompanies, type TargetCompany } from './topCompanies.js';
+import { adapterOnlyCompanies, topCompanies, type TargetCompany } from './topCompanies.js';
 import { isFirecrawlConfigured } from './firecrawl.js';
 import { canonicalUrl } from './jobSearchUtils.js';
 import { MAX_POSTING_AGE_DAYS } from './jobFilters.js';
-import { ago, crawlKey, markCrawled, recentCrawls } from './crawlTracker.js';
+import { ago, crawlKey, markCrawled, MAX_RECRAWL_MS, recentCrawls } from './crawlTracker.js';
 import { openSearch } from './openSearch.js';
 import { boardSearchTitles } from './titleMatch.js';
 import { autoApply } from '../routes/leads/services/applicationService.js';
@@ -60,8 +64,11 @@ export interface BoardOutcome {
    *   it had posting-like links (or had postings on an earlier read) - the
    *   layout probably changed.
    * - 'parsed-empty': a careers page loaded cleanly and simply lists nothing.
+   * - 'needs-adapter': the generic crawl cannot read this careers site
+   *   (JS-rendered postings, a bot wall, or a source the curated list knows is
+   *   unreadable), so its zero is not evidence of no openings.
    */
-  status?: 'rate-limited' | 'fetch-failed' | 'parse-failed' | 'parsed-empty';
+  status?: 'rate-limited' | 'fetch-failed' | 'parse-failed' | 'parsed-empty' | 'needs-adapter';
   warnings?: string[];
   via?: 'list' | 'search';
 }
@@ -127,7 +134,7 @@ export interface JobSearchReport {
 /** Seams, so the whole flow is testable without a network. */
 export interface FindJobsDeps {
   plan: (profileId: string, opts: { maxQueries: number; country?: Country; openToIndia?: boolean }) => Promise<SearchPlan>;
-  companies: (limit: number) => TargetCompany[];
+  companies: (limit: number) => TargetCompany[] | Promise<TargetCompany[]>;
   fetchCompany: (company: TargetCompany, hints: FetchHints) => Promise<DiscoveredJob[]>;
   /** Sites read within their source-specific recrawl window, keyed by crawlKey(source, handle). */
   recentCrawls: (refs: { source: string; handle: string }[]) => Promise<Map<string, Date>>;
@@ -198,12 +205,42 @@ const FULL_REFRESH_START_INTERVAL_MS = 500;
 /** Maximum time to spend reading a single company before timing out. */
 const COMPANY_READ_TIMEOUT_MS = 180_000;
 
+/**
+ * Companies read between intake flushes. Intake used to run once after every
+ * read finished, so a crash or timeout threw away the whole run's leads. Now
+ * the worst a hard stop can lose is this many companies' postings - and even
+ * those are in the catalog, so the next run's recovery sweep picks them up.
+ */
+const INTAKE_BATCH_COMPANIES = 5;
+
+/**
+ * Pages a careers crawl may walk without seeing one posting-like link before
+ * the site is called JS-heavy rather than empty. A small static site has a
+ * handful of career links; a SPA keeps serving navigation pages the crawler
+ * can follow but never a posting.
+ */
+const JS_HEAVY_PAGE_THRESHOLD = 10;
+
 /** Per-host concurrency limit for rate-limited sources like Workday. */
 const HOST_CONCURRENCY_LIMIT = 1;
 /** Minimum delay between requests to the same host (ms). */
 const HOST_REQUEST_DELAY_MS = 2000;
 /** Maximum retry attempts for rate-limited requests. */
 const MAX_HOST_RETRIES = 3;
+/** First pause after a rate limit that did not say when to return (ms). */
+const RATE_LIMIT_BACKOFF_MS = 5000;
+/** Longest single rate-limit pause, however long the site asks (ms). */
+const MAX_RATE_LIMIT_WAIT_MS = 120_000;
+
+/**
+ * Platform-wide read caps, for sites that throttle a caller across tenants.
+ *
+ * Workday rate-limits by caller, not just by tenant: six different
+ * myworkdayjobs.com hosts read at once (the global pool) still arrive as six
+ * fast streams from one IP. Two at a time keeps the biggest real failure
+ * (NVIDIA and friends answering 429) rare without serialising the whole run.
+ */
+const FAMILY_CONCURRENCY: Record<string, number> = { workday: 2 };
 
 /**
  * Extract hostname from a company handle for throttling purposes.
@@ -372,9 +409,14 @@ async function runSearch(
     errors: [],
   };
 
-  const target = countryByCode(opts.country);
-  log(`building search plan for profile ${profileId} (max ${maxQueries} queries${target ? `, country ${target.name}` : !target && opts.openToIndia ? ', open to India' : ', no country'})`);
-  const plan = await deps.plan(profileId, { maxQueries, country: target, openToIndia: !target && opts.openToIndia });
+  const requested = countryByCode(opts.country);
+  log(`building search plan for profile ${profileId} (max ${maxQueries} queries${requested ? `, country ${requested.name}` : !requested && opts.openToIndia ? ', open to India' : ', no country'})`);
+  const plan = await deps.plan(profileId, { maxQueries, country: requested, openToIndia: !requested && opts.openToIndia });
+  // The plan falls back to the profile's own discovery country. Use the same
+  // country for source-side narrowing, not just for intake: a Workday/Eightfold
+  // search without it pages through every office and hits the result cap.
+  const target = requested ?? countryByCode(plan.country);
+  if (!requested && target) log(`using the profile's discovery country ${target.name} for source-side narrowing`);
   report.planSource = plan.source;
   report.roleTitles = plan.roleTitles;
   report.notes.push(...plan.notes);
@@ -383,20 +425,8 @@ async function runSearch(
   for (const note of plan.notes) log(`  plan note: ${note}`);
 
   log(`loading the target company list${Number.isFinite(maxCompanies) ? ` (max ${maxCompanies})` : ' (no cap)'}`);
-  const listed = deps.companies(maxCompanies);
+  const listed = await deps.companies(maxCompanies);
   log(`company list: ${listed.length} entr(ies) from the target list`);
-  const extraKeys = new Set<string>();
-  // Database watch-list entries survive discovery and participate in every later match.
-  if (!opts.deps?.companies) {
-    const known = await prisma.company.findMany({ where: { enabled: true } });
-    const keys = new Set(listed.map(c => crawlKey(c.source, c.handle)));
-    let addedFromDb = 0;
-    for (const c of known) if (!keys.has(crawlKey(c.source, c.handle))) {
-      listed.push({ company: c.name, domain: c.officialDomain ?? '', source: c.source, handle: c.handle, tier: '', sde2_ctc_lpa: '' });
-      addedFromDb++;
-    }
-    log(`company list: ${known.length} enabled watch-list entr(ies) in the database, ${addedFromDb} added on top of the target list (${listed.length} total)`);
-  }
   const withSource = listed.filter(hasSource);
   const withoutSource = listed.filter((c) => !hasSource(c));
   report.noSource = withoutSource.map((c) => c.company);
@@ -411,6 +441,8 @@ async function runSearch(
 
   // Collection reuses the snapshot, but matching must run for every person/scope.
   let companies = withSource;
+  /** Companies skipped this run for cooldown; their catalog still needs intake. */
+  let cooledCompanies: TargetCompany[] = [];
   if (!forceFullRefresh) {
     // A board read minutes ago has not changed; its postings are already in
     // the catalog and go to intake through readCatalog below. Boards this run
@@ -427,6 +459,7 @@ async function runSearch(
         crawledAt: recent.get(crawlKey(c.source, c.handle))!.toISOString(),
       }));
       const coolingKeys = new Set(cooling.map((c) => crawlKey(c.source, c.handle)));
+      cooledCompanies = cooling;
       companies = companies.filter((c) => !coolingKeys.has(crawlKey(c.source, c.handle)));
       log(`cooldown: ${cooling.length} company(ies) read within their recrawl window are skipped this run (${companies.length} left to read) - their catalog postings still go through intake`);
       log(`  skipped: ${report.recentlyCrawled.slice(0, 10).map((c) => `${c.company} (${ago(new Date(c.crawledAt))})`).join(', ')}${report.recentlyCrawled.length > 10 ? ', …' : ''}`);
@@ -463,8 +496,8 @@ async function runSearch(
     return report;
   }
 
-  // Opened before reading, so each company's jobs are saved the moment it
-  // answers and show up in the queue while the rest are still being read.
+  // Opened before reading, so intake can run in batches while companies are
+  // still being read, and a crash keeps every batch already admitted.
   log('opening lead intake (screening rules and scoring context)');
   const intake = await openIntake(
     profileId,
@@ -496,6 +529,8 @@ async function runSearch(
   let pageQueue: Promise<unknown> = Promise.resolve();
   /** What the browser crawl saw per careers URL, to tell empty from broken. */
   const careersStats = new Map<string, CareersPageStats>();
+  /** Names the target list says the generic crawl cannot read. */
+  const adapterOnly = await adapterOnlyCompanies();
 
   const crawlWithBrowser = async (url: string): Promise<DiscoveredJob[]> => {
     const run = pageQueue.then(async () => {
@@ -525,6 +560,166 @@ async function runSearch(
     boards: report.boards.map((b) => ({ ...b })),
   });
 
+  // ---- intake batches -------------------------------------------------------
+  //
+  // Reads and intake are decoupled. The read phase fills the catalog and hands
+  // postings over; intake screens and saves them in batches while the reads
+  // continue. A crash loses at most the last batch, and the catalog sweep on
+  // the next run picks even that up, because every read posting is already in
+  // the catalog before it is admitted.
+  const keptByCompany = new Map<string, number>();
+  const rejectionsByCompany = new Map<string, CompanyRejectionBreakdown>();
+  /** Postings already handed to intake in this run, so a later pass skips them. */
+  const offeredCatalogIds = new Set<string>();
+  const offeredUrls = new Set<string>();
+  let admittedFetched = 0;
+  let lastIntakeCompanies = 0;
+  let intakeChain: Promise<void> = Promise.resolve();
+
+  const rejectionLabels: Record<string, string> = {
+    tooOld: 'too old', wrongDomain: 'wrong domain', tooSenior: 'too senior', tooJunior: 'too junior',
+    otherCountry: 'location/country', offPlan: 'title mismatch', alreadySeen: 'already seen',
+    scoreBelow40: 'score < 40', queueFull: 'queue full',
+  };
+
+  /** Merge one admitRanked result into the run totals and its board outcomes. */
+  const mergeIntake = (
+    batch: { company: TargetCompany; registered: { id: string; name: string }; outcome: BoardOutcome }[],
+    kept: Map<string, number>,
+    companyRejections?: Map<string, CompanyRejectionBreakdown>,
+  ): void => {
+    for (const [id, count] of kept) keptByCompany.set(id, (keptByCompany.get(id) ?? 0) + count);
+    if (companyRejections) for (const [id, breakdown] of companyRejections) {
+      const prev = rejectionsByCompany.get(id);
+      if (!prev) { rejectionsByCompany.set(id, breakdown); continue; }
+      for (const reason of Object.keys(breakdown.rejected) as Rejection[]) {
+        prev.rejected[reason] += breakdown.rejected[reason];
+        for (const title of breakdown.examples[reason]) noteExample(prev.examples[reason], title);
+      }
+    }
+    for (const f of batch) {
+      f.outcome.kept = keptByCompany.get(f.registered.id) ?? 0;
+      const breakdown = rejectionsByCompany.get(f.registered.id);
+      if (!breakdown) continue;
+      const rejections: Record<string, number> = {};
+      for (const [reason, count] of Object.entries(breakdown.rejected)) {
+        if (count > 0) rejections[rejectionLabels[reason] ?? reason] = count;
+      }
+      f.outcome.rejections = rejections;
+      log(`  ${f.company.company}: ${JSON.stringify({ openings: f.outcome.openings, ...rejections, kept: f.outcome.kept })}`);
+    }
+  };
+
+  /** Take everything read since the last flush through intake. */
+  const admitPending = async (): Promise<void> => {
+    const batch = fetched.slice(admittedFetched);
+    if (!batch.length) return;
+    admittedFetched = fetched.length;
+    for (const f of batch) for (const job of f.jobs) {
+      offeredUrls.add(postingUrlKey(job.url));
+      if (job.catalogId) offeredCatalogIds.add(job.catalogId);
+    }
+    const postings = batch.reduce((sum, f) => sum + f.jobs.length, 0);
+    log(`intake batch: admitting ${postings} posting(s) from ${batch.length} company(ies) (${tally.saved} lead(s) saved so far)`);
+    try {
+      const { kept, companyRejections } = await admitRanked(
+        intake, batch.map((f) => ({ company: f.registered, jobs: f.jobs })), tally, true, { fastMode: true },
+      );
+      mergeIntake(batch, kept, companyRejections);
+    } catch (error) {
+      // Never let an intake failure stop the reads: the postings are in the
+      // catalog and the next run's recovery sweep can admit them.
+      const message = (error as Error).message;
+      report.errors.push({ where: 'intake', error: message });
+      log(`intake batch failed: ${message}`);
+    }
+    progress.newLeads = tally.saved;
+    opts.onProgress?.(snapshot());
+    log(`intake batch done: ${tally.saved} lead(s) saved, ${tally.relevant} relevant posting(s)`);
+  };
+
+  /**
+   * Flush in the background of the read loop. Serialized because several
+   * workers finish companies at once, and intake mutates shared sets and the
+   * tally. The threshold check runs inside the chain so concurrent callers
+   * cannot all see the same "batch of 25 is ready".
+   */
+  const queueIntake = (force = false): Promise<void> => {
+    const run = intakeChain.then(async () => {
+      if (!force && progress.companiesDone - lastIntakeCompanies < INTAKE_BATCH_COMPANIES) return;
+      lastIntakeCompanies = progress.companiesDone;
+      await admitPending();
+    });
+    intakeChain = run.catch(() => {});
+    return run;
+  };
+
+  /**
+   * Postings already in the catalog for companies this run is not reading
+   * (skipped for cooldown) that have no decision yet: leftovers from a run
+   * that died before its last intake batch. Only recently seen postings are
+   * considered, so postings screened out on an earlier run are not re-screened
+   * on every run.
+   */
+  const admitUndecidedCatalog = async (targets: TargetCompany[]): Promise<void> => {
+    if (!targets.length) return;
+    const rows = await prisma.company.findMany({
+      where: { OR: targets.map((c) => ({ source: c.source, handle: c.handle })) },
+      select: { id: true, name: true, source: true, handle: true },
+    });
+    if (!rows.length) return;
+    const companyById = new Map(rows.map((r) => [r.id, r]));
+    const postings = await prisma.catalogPosting.findMany({
+      where: {
+        companyId: { in: rows.map((r) => r.id) },
+        availability: { not: 'closed' },
+        lastSeenAt: { gte: new Date(Date.now() - MAX_RECRAWL_MS) },
+      },
+    });
+    const byCompany = new Map<string, { company: { id: string; name: string }; jobs: DiscoveredJob[] }>();
+    for (const row of postings) {
+      if (offeredCatalogIds.has(row.id)) continue;
+      const company = companyById.get(row.companyId)!;
+      const job = fromCatalog(row, company);
+      const urlKey = postingUrlKey(job.url);
+      if (offeredUrls.has(urlKey) || intake.known.has(urlKey) || intake.knownPostings.has(row.id) || intake.decidedJobs.has(urlKey)) continue;
+      if (intake.decidedJobs.has(sameJobKey(company.name, job.title))) continue;
+      offeredUrls.add(urlKey);
+      offeredCatalogIds.add(row.id);
+      const entry = byCompany.get(row.companyId) ?? { company: { id: company.id, name: company.name }, jobs: [] };
+      entry.jobs.push(job);
+      byCompany.set(row.companyId, entry);
+    }
+    if (!byCompany.size) return;
+    const batches = [...byCompany.values()];
+    log(`catalog recovery: admitting ${batches.reduce((sum, b) => sum + b.jobs.length, 0)} undecided posting(s) from ${batches.length} company(ies) not read this run`);
+    try {
+      const { kept, companyRejections } = await admitRanked(intake, batches, tally, true, { fastMode: true });
+      for (const [id, count] of kept) keptByCompany.set(id, (keptByCompany.get(id) ?? 0) + count);
+      if (companyRejections) for (const [id, breakdown] of companyRejections) rejectionsByCompany.set(id, breakdown);
+    } catch (error) {
+      const message = (error as Error).message;
+      report.errors.push({ where: 'catalog recovery', error: message });
+      log(`catalog recovery failed: ${message}`);
+    }
+    progress.newLeads = tally.saved;
+    opts.onProgress?.(snapshot());
+    log(`catalog recovery done: ${tally.saved} lead(s) saved in total`);
+  };
+
+  /** Queue the leads admitted so far for auto-apply (once per run). */
+  let freshQueued = false;
+  const queueFreshApplications = async (): Promise<void> => {
+    if (freshQueued || !tally.fresh.length) return;
+    freshQueued = true;
+    log(`  Auto-queuing ${tally.fresh.length} new leads for application...`);
+    const result = await autoApply(intake.profileId, tally.fresh.map((l) => l.id));
+    log(`  Queued ${result.queued} applications, ${result.failed} failed`);
+  };
+
+  // Leftovers from an earlier attempt of this run, admitted before any new read.
+  await admitUndecidedCatalog(cooledCompanies);
+
   let next = 0;
   let nextFullRefreshStart = 0;
   let fullRefreshStartQueue: Promise<void> = Promise.resolve();
@@ -539,42 +734,23 @@ async function runSearch(
     await scheduled;
   };
 
-  // Host-based throttling: track last request time per host and active requests
-  const hostLastRequest = new Map<string, number>();
-  const hostActiveRequests = new Map<string, number>();
-  const hostQueues = new Map<string, Promise<void>>();
+  // Host-based throttling: one read per host at a time, with a minimum gap,
+  // plus a platform-family cap for sites that throttle across tenants.
+  const hostGate = new HostGate({
+    hostConcurrency: HOST_CONCURRENCY_LIMIT,
+    requestDelayMs: HOST_REQUEST_DELAY_MS,
+    familyConcurrency: FAMILY_CONCURRENCY,
+  });
+  const acquireHost = (company: TargetCompany): Promise<() => void> =>
+    hostGate.acquire(extractHostname(company), hostFamily(company.source));
 
   /**
-   * Wait for host availability: ensure only one request per host at a time,
-   * with a minimum delay between requests.
+   * The site's own Retry-After when it sent one, else a number in the message.
    */
-  const waitForHost = async (hostname: string): Promise<void> => {
-    const queue = hostQueues.get(hostname) ?? Promise.resolve();
-    const scheduled = queue.then(async () => {
-      // Wait for any active request to complete
-      while ((hostActiveRequests.get(hostname) ?? 0) >= HOST_CONCURRENCY_LIMIT) {
-        await new Promise<void>((resolve) => setTimeout(resolve, 100));
-      }
-      // Wait for minimum delay since last request
-      const lastRequest = hostLastRequest.get(hostname) ?? 0;
-      const now = Date.now();
-      const delay = Math.max(0, lastRequest + HOST_REQUEST_DELAY_MS - now);
-      if (delay > 0) {
-        await new Promise<void>((resolve) => setTimeout(resolve, delay));
-      }
-      // Mark this host as having an active request
-      hostActiveRequests.set(hostname, (hostActiveRequests.get(hostname) ?? 0) + 1);
-      hostLastRequest.set(hostname, Date.now());
-    });
-    hostQueues.set(hostname, scheduled.catch(() => {}));
-    await scheduled;
-  };
-
-  /**
-   * Release a host after a request completes.
-   */
-  const releaseHost = (hostname: string): void => {
-    hostActiveRequests.set(hostname, Math.max(0, (hostActiveRequests.get(hostname) ?? 0) - 1));
+  const extractRetryAfter = (error: unknown): number | null => {
+    if (error instanceof HttpError && error.retryAfterMs != null) return error.retryAfterMs;
+    const match = (error as Error).message.match(/retry-after[:\s]+(\d+)/i);
+    return match && match[1] ? parseInt(match[1], 10) * 1000 : null;
   };
 
   /**
@@ -593,7 +769,7 @@ async function runSearch(
       attempt++;
       try {
         log(`  ${company.company}: read attempt ${attempt}/${MAX_HOST_RETRIES} (host ${hostname})`);
-        await waitForHost(hostname);
+        const release = await acquireHost(company);
         try {
           const jobs = await Promise.race([
             (opts.catalogOnly ? readCatalog(catalogCompany) : collectSource(catalogCompany, hints, {
@@ -606,34 +782,24 @@ async function runSearch(
           ]);
           return jobs;
         } finally {
-          releaseHost(hostname);
+          release();
         }
       } catch (err) {
         lastError = err as Error;
-        const error = err as Error;
-        // Check if this is a rate limit error (429)
-        const msg = error.message.toLowerCase();
-        if (msg.includes('429') || msg.includes('rate limit') || msg.includes('too many requests')) {
-          const retryAfter = extractRetryAfter(error.message);
-          const delay = retryAfter ?? (Math.pow(2, attempt) * 1000); // Exponential backoff
-          log(`  ${company.company}: Rate limited, retry ${attempt}/${MAX_HOST_RETRIES} after ${delay}ms`);
-          await new Promise<void>((resolve) => setTimeout(resolve, delay));
-          continue;
-        }
-        // For other errors, don't retry
-        throw err;
+        if (!isRateLimitError(err)) throw err;
+        const retryAfter = extractRetryAfter(err);
+        // The site's number wins; otherwise 5s, 10s, 20s, each spread out so
+        // workers do not all come back at the same moment.
+        const base = RATE_LIMIT_BACKOFF_MS * 2 ** (attempt - 1);
+        const delay = Math.min(
+          retryAfter != null ? retryAfter + Math.random() * 1000 : base * (0.5 + Math.random()),
+          MAX_RATE_LIMIT_WAIT_MS,
+        );
+        log(`  ${company.company}: rate limited (attempt ${attempt}/${MAX_HOST_RETRIES}), waiting ${Math.round(delay)}ms${retryAfter != null ? ' (Retry-After)' : ''} before retrying`);
+        await new Promise<void>((resolve) => setTimeout(resolve, delay));
       }
     }
     throw lastError ?? new Error('Max retries exceeded');
-  };
-
-  /**
-   * Extract Retry-After value from error message or headers if available.
-   * This is a simple implementation; in production you'd parse actual HTTP headers.
-   */
-  const extractRetryAfter = (errorMessage: string): number | null => {
-    const match = errorMessage.match(/retry-after[:\s]+(\d+)/i);
-    return match && match[1] ? parseInt(match[1], 10) * 1000 : null;
   };
 
   const worker = async () => {
@@ -642,7 +808,7 @@ async function runSearch(
       const company = companies[index]!;
       const companyStartedAt = Date.now();
       const tag = `[${index + 1}/${companies.length}] ${company.company}`;
-      const outcome: BoardOutcome = { ats: company.source, slug: company.handle, company: company.company, openings: 0, kept: 0, via: extraKeys.has(crawlKey(company.source, company.handle)) ? 'search' : 'list' };
+      const outcome: BoardOutcome = { ats: company.source, slug: company.handle, company: company.company, openings: 0, kept: 0, via: 'list' };
       report.boards.push(outcome);
       progress.reading.push(company.company);
       log(`${tag}: START (${company.source}:${company.handle})${outcome.via === 'search' ? ' via open search' : ''} - ${progress.companiesDone}/${companies.length} done so far`);
@@ -654,6 +820,13 @@ async function runSearch(
             outcome.warnings ??= [];
             if (!outcome.warnings.includes(message)) outcome.warnings.push(message);
             log(`${tag}: warning - ${message}`);
+          },
+          onRateLimit: (message) => {
+            outcome.status = 'rate-limited';
+            outcome.warnings ??= [];
+            const warning = `rate limited; partial results kept: ${message}`;
+            if (!outcome.warnings.includes(warning)) outcome.warnings.push(warning);
+            log(`${tag}: rate limited during the read - partial results kept, retrying next run`);
           },
         };
         if (forceFullRefresh) {
@@ -695,19 +868,31 @@ async function runSearch(
 
         if (company.source === 'careers-page' && jobs.length === 0) {
           const stats = careersStats.get(company.handle);
+          // A generic crawl that returns nothing is weak evidence of "no
+          // openings": JS-heavy career sites render their postings client-side,
+          // so zero often means the crawler never saw them. Sites the curated
+          // list knows are unreadable, and crawls that walked many pages
+          // without one posting link, are reported as needing a real adapter
+          // instead of as empty.
+          const jsHeavy = !!stats && stats.pagesLoaded > 0 && stats.jobLinksSeen === 0 &&
+            stats.pagesVisited >= JS_HEAVY_PAGE_THRESHOLD;
+          const wantsAdapter = adapterOnly.has(company.company.trim().toLowerCase()) || jsHeavy;
           // Loaded nothing at all is a fetch problem; loaded pages with
           // posting-like links, or a page that used to list jobs, is a parse
-          // problem; a page that loads and lists nothing is just empty.
-          // No stats at all means the crawler never ran (the catalog answered
-          // from its snapshot), which is not a failure.
+          // problem; a page that loads and lists nothing is empty only when
+          // there is no reason to distrust it. No stats at all means the
+          // crawler never ran (the catalog answered from its snapshot), which
+          // is not a failure.
           const status: NonNullable<BoardOutcome['status']> | null =
-            stats && stats.pagesLoaded === 0
-              ? 'fetch-failed'
-              : (stats && stats.jobLinksSeen > 0) || previouslyListed > 0
-                ? 'parse-failed'
-                : stats
-                  ? 'parsed-empty'
-                  : null;
+            wantsAdapter
+              ? 'needs-adapter'
+              : stats && stats.pagesLoaded === 0
+                ? 'fetch-failed'
+                : (stats && stats.jobLinksSeen > 0) || previouslyListed > 0
+                  ? 'parse-failed'
+                  : stats
+                    ? 'parsed-empty'
+                    : null;
           if (status) outcome.status = status;
           if (stats) log(`${tag}: browser crawl stats - ${stats.pagesVisited} page(s) visited, ${stats.pagesLoaded} loaded, ${stats.pagesFailed} failed, ${stats.jobLinksSeen} job link(s) seen, ${stats.postingsFound} posting(s) found`);
           if (!status) {
@@ -716,6 +901,21 @@ async function runSearch(
             outcome.warnings ??= [];
             outcome.warnings.push('page read, but it lists no openings');
             log(`${tag}: page read, no openings listed`);
+          } else if (status === 'needs-adapter') {
+            const why = !stats
+              ? 'the catalog has no postings for it'
+              : stats.pagesLoaded === 0
+                ? 'the careers page could not be loaded'
+                : stats.jobLinksSeen > 0
+                  ? `${stats.jobLinksSeen} posting link(s) seen but nothing extracted`
+                  : `the crawl visited ${stats.pagesVisited} page(s) and saw no posting links`;
+            outcome.warnings ??= [];
+            outcome.warnings.push(`needs a real adapter: ${why}`);
+            await prisma.company.update({
+              where: { id: registered.id },
+              data: { lastCrawlNote: `needs a real adapter: ${why}` },
+            }).catch(() => {});
+            log(`${tag}: needs a real adapter - ${why}`);
           } else {
             const errorMsg =
               status === 'fetch-failed'
@@ -747,6 +947,9 @@ async function runSearch(
         progress.companiesDone++;
         progress.newLeads = tally.saved;
         opts.onProgress?.(snapshot());
+        // Every 25 companies, hand what was read to intake. Serialized, so
+        // concurrent workers cannot flush the same batch twice.
+        await queueIntake();
         log(`${tag}: progress ${progress.companiesDone}/${companies.length} company(ies) done, ${progress.newLeads} new lead(s) so far, ${progress.reading.length} reading now`);
       }
     }
@@ -757,6 +960,10 @@ async function runSearch(
     await Promise.all(Array.from({ length: Math.min(concurrency, companies.length) }, worker));
     log(`read phase done: ${report.boards.length} board(s) read, ${report.boards.filter((b) => b.error).length} error(s)`);
   } finally {
+    // Whatever was read - even a partial batch cut short by an abort or the
+    // overall timeout - goes through intake before the run reports. The
+    // postings are already in the catalog, so this is retryable, not final.
+    await queueIntake(true);
     if (searchPage) {
       log('closing the search browser page');
       await (searchPage as Page).close().catch(() => {});
@@ -764,7 +971,8 @@ async function runSearch(
     }
   }
   if (signal?.aborted) {
-    log('search aborted before intake; returning the partial report');
+    log('search aborted; returning the partial report (leads admitted so far are saved)');
+    await queueFreshApplications();
     return report;
   }
   // Report in pay order, not in whichever order the sites happened to answer.
@@ -772,48 +980,11 @@ async function runSearch(
   report.boards.sort((a, b) => rank.get(a.company)! - rank.get(b.company)!);
   fetched.sort((a, b) => rank.get(a.company.company)! - rank.get(b.company.company)!);
 
-  log(`admitting ${fetched.reduce((sum, f) => sum + f.jobs.length, 0)} posting(s) from ${fetched.length} company(ies) through screening`);
-  const { kept, companyRejections } = await admitRanked(intake, fetched.map(f => ({ company: f.registered, jobs: f.jobs })), tally, true, { fastMode: true });
+  progress.phase = 'scoring';
   log(`intake done: ${tally.saved} lead(s) saved, ${tally.relevant} relevant posting(s), ${(Object.values(tally.rejected) as number[]).reduce((a, b) => a + b, 0)} rejected`);
 
   // Queue new leads for auto-apply in fast mode (batches of 5, no tailoring)
-  if (tally.fresh.length > 0) {
-    log(`  Auto-queuing ${tally.fresh.length} new leads for application...`);
-    const result = await autoApply(intake.profileId, tally.fresh.map(l => l.id));
-    log(`  Queued ${result.queued} applications, ${result.failed} failed`);
-  }
-
-  for (const f of fetched) {
-    f.outcome.kept = kept.get(f.registered.id) ?? 0;
-    if (companyRejections) {
-      const breakdown = companyRejections.get(f.registered.id);
-      if (breakdown) {
-        // Map rejection reasons to user-friendly labels
-        const labelMap: Record<string, string> = {
-          tooOld: 'too old',
-          wrongDomain: 'wrong domain',
-          tooSenior: 'too senior',
-          tooJunior: 'too junior',
-          otherCountry: 'location/country',
-          offPlan: 'title mismatch',
-          alreadySeen: 'already seen',
-          scoreBelow40: 'score < 40',
-          queueFull: 'queue full',
-        };
-        const rejections: Record<string, number> = {};
-        for (const [reason, count] of Object.entries(breakdown.rejected)) {
-          if (count > 0) {
-            rejections[labelMap[reason] || reason] = count;
-          }
-        }
-        f.outcome.rejections = rejections;
-
-        // Log funnel for this company
-        const funnel = { openings: f.outcome.openings, ...rejections, kept: f.outcome.kept };
-        log(`  ${f.company.company}: ${JSON.stringify(funnel)}`);
-      }
-    }
-  }
+  await queueFreshApplications();
 
   const rejectedSorted = (Object.keys(tally.rejected) as Rejection[])
     .filter(r => tally.rejected[r] > 0)
@@ -825,8 +996,6 @@ async function runSearch(
       if (examples.length) log(`    ${r}: ${examples.slice(0, 5).join(' | ')}`);
     }
   }
-
-  progress.newLeads = tally.saved;
 
   // ---- 2. what matched -------------------------------------------------------
   //
@@ -894,6 +1063,12 @@ async function runSearch(
   if (parseFailed) {
     report.notes.push(`${parseFailed} careers page(s) loaded but could not be parsed - their layouts may have changed.`);
   }
+  const needsAdapter = report.boards.filter((b) => b.status === 'needs-adapter').length;
+  if (needsAdapter) {
+    report.notes.push(
+      `${needsAdapter} careers site(s) need a real adapter - the generic crawl returned nothing, so treat them as unread, not as having no openings.`,
+    );
+  }
 
   log(`${report.newLeads} new lead(s) from ${report.jobsSeen} relevant posting(s)`);
   log(`dropped ${report.skippedOffPlan} not in plan, ${report.skippedWrongDomain} not engineering`);
@@ -905,7 +1080,7 @@ async function runSearch(
     report.notes.push(`Skipped ${report.skippedTooOld} posting(s) older than ${MAX_POSTING_AGE_DAYS} days.`);
   }
 
-  if (!report.jobsSeen && !report.errors.length && companies.length) {
+  if (!report.jobsSeen && !report.errors.length && companies.length && !needsAdapter) {
     report.notes.push(
       `No matching openings were returned by the ${companies.length} companies for these roles${
         target ? ` in ${target.name}` : ''

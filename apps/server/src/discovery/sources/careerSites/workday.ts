@@ -2,7 +2,7 @@ import { getJson, postJson } from '../http.js';
 import { remoteFromLabel, stripHtml } from '../text.js';
 import type { Country } from '@ja/shared';
 import type { DiscoveredJob, Source } from '../types.js';
-import { hydrate, mentionsCountry, searchPaged, toDate, uniqueBy } from './shared.js';
+import { bestFirst, hydrate, mentionsCountry, searchPaged, toDate, uniqueBy } from './shared.js';
 
 interface Listing {
   title: string;
@@ -66,7 +66,7 @@ export const workdaySource: Source = {
       return { items: page.jobPostings ?? [], total: page.total };
     });
 
-    return hydrate(uniqueBy(listings, (l) => l.externalPath), async (l): Promise<DiscoveredJob> => {
+    return hydrate(bestFirst(uniqueBy(listings, (l) => l.externalPath), hints, (l) => l.title), async (l): Promise<DiscoveredJob> => {
       const d = (await getJson<Detail>(`${api}${l.externalPath}`)).jobPostingInfo ?? {};
       const location = [d.location, ...(d.additionalLocations ?? [])].filter(Boolean).join('; ');
       const description = stripHtml(d.jobDescription ?? '');

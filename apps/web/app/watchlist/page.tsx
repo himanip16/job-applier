@@ -217,7 +217,7 @@ export default function WatchlistPage() {
   const [lastRefreshed, setLastRefreshed] = useState<string | null>(null);
   const [showAddModal, setShowAddModal] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'working' | 'never' | 'partial' | 'failed' | 'rate-limited' | 'needs-page'>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'working' | 'never' | 'partial' | 'failed' | 'rate-limited' | 'needs-page' | 'needs-adapter'>('all');
   const [sourceFilter, setSourceFilter] = useState('all');
   const [sortBy, setSortBy] = useState<'name' | 'lastChecked' | 'status'>('name');
 
@@ -332,6 +332,7 @@ export default function WatchlistPage() {
     if (!company.lastCrawledAt) return 'never';
     if (company.lastCrawlNote?.startsWith('failed')) return 'failed';
     if (company.lastCrawlNote?.startsWith('rate limited')) return 'rate-limited';
+    if (company.lastCrawlNote?.startsWith('needs a real adapter')) return 'needs-adapter';
     if (company.lastCrawlNote?.startsWith('needs a page')) return 'needs-page';
     if (company.lastCrawlNote?.includes('partial')) return 'partial';
     return 'working';
@@ -369,7 +370,7 @@ export default function WatchlistPage() {
         return bDate - aDate;
       }
       if (sortBy === 'status') {
-        const statusOrder = { working: 0, partial: 1, 'needs-page': 2, 'rate-limited': 3, failed: 4, never: 5 };
+        const statusOrder = { working: 0, partial: 1, 'needs-adapter': 2, 'needs-page': 3, 'rate-limited': 4, failed: 5, never: 6 };
         return statusOrder[getStatus(a) as keyof typeof statusOrder] - statusOrder[getStatus(b) as keyof typeof statusOrder];
       }
       return 0;
@@ -394,8 +395,9 @@ export default function WatchlistPage() {
   const working = companies.filter((c) => getStatus(c) === 'working').length;
   const never = companies.filter((c) => getStatus(c) === 'never').length;
   const needsPage = companies.filter((c) => getStatus(c) === 'needs-page').length;
+  const needsAdapter = companies.filter((c) => getStatus(c) === 'needs-adapter').length;
   const rateLimited = companies.filter((c) => getStatus(c) === 'rate-limited').length;
-  const other = total - working - never - needsPage - rateLimited;
+  const other = total - working - never - needsPage - needsAdapter - rateLimited;
 
   const sourceOptions = [...new Set(companies.map((c) => c.source))].sort();
 
@@ -463,6 +465,14 @@ export default function WatchlistPage() {
             </span>
           </>
         )}
+        {needsAdapter > 0 && (
+          <>
+            <span className={s.summarySep} aria-hidden>·</span>
+            <span className={s.summaryItem}>
+              <span className={`${s.summaryCount} ${s.toneNeedsAdapter}`}>{needsAdapter}</span> need an adapter
+            </span>
+          </>
+        )}
         {rateLimited > 0 && (
           <>
             <span className={s.summarySep} aria-hidden>·</span>
@@ -524,6 +534,7 @@ export default function WatchlistPage() {
             <option value="working">Working</option>
             <option value="partial">Partial</option>
             <option value="needs-page">Needs a page</option>
+            <option value="needs-adapter">Needs a real adapter</option>
             <option value="rate-limited">Rate limited</option>
             <option value="failed">Failed</option>
             <option value="never">Never checked</option>
@@ -640,6 +651,7 @@ export default function WatchlistPage() {
                             status === 'never' ? s.statusNever :
                             status === 'partial' ? s.statusPartial :
                             status === 'needs-page' ? s.statusNeedsPage :
+                            status === 'needs-adapter' ? s.statusNeedsAdapter :
                             status === 'rate-limited' ? s.statusRateLimited :
                             s.statusFailed
                           }`}
@@ -649,6 +661,7 @@ export default function WatchlistPage() {
                            status === 'never' ? 'Never checked' :
                            status === 'partial' ? 'Partial' :
                            status === 'needs-page' ? 'Needs a page' :
+                           status === 'needs-adapter' ? 'Needs a real adapter' :
                            status === 'rate-limited' ? 'Rate limited' :
                            'Failed'}
                         </span>

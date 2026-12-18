@@ -50,7 +50,7 @@ export async function countWaitingLeads(profileId: string): Promise<number> {
   const [rows, decided, directory, reports] = await Promise.all([
     prisma.jobLead.findMany({ where: buildWhereClause(profileId, countQuery), select: buildSelectClause(countQuery) }),
     decidedPostings(profileId),
-    Promise.resolve(companyDirectory()),
+    companyDirectory(),
     Promise.resolve(leetcodeReports()),
   ]);
   return filterLeads(
@@ -77,7 +77,7 @@ export async function listLeads(profileId: string, query: LeadListQuery) {
   ]);
 
   // ---- the rest ----------------------------------------------------------------
-  const directory = companyDirectory();
+  const directory = await companyDirectory();
   const reports = leetcodeReports();
   const country = countryByCode(query.country);
 

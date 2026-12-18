@@ -1,7 +1,7 @@
 import { getJson } from '../http.js';
 import { remoteFromLabel, stripHtml } from '../text.js';
 import type { DiscoveredJob, FetchHints, Source } from '../types.js';
-import { fromEpochSeconds, hydrate, orElse, searchPaged, uniqueBy } from './shared.js';
+import { bestFirst, fromEpochSeconds, hydrate, orElse, searchPaged, uniqueBy } from './shared.js';
 
 interface Position {
   id: number;
@@ -86,7 +86,7 @@ export const eightfoldSource: Source = {
 async function crawl(api: EightfoldApi, host: string, domain: string, hints?: FetchHints): Promise<DiscoveredJob[]> {
   const positions = await searchPaged(hints, 10, (query, offset) => api.search(host, domain, query, offset, hints));
   // The list carries at most a stub of the description; the detail has all of it.
-  return hydrate(uniqueBy(positions, (p) => p.id), async (p) =>
+  return hydrate(bestFirst(uniqueBy(positions, (p) => p.id), hints, (p) => p.name), async (p) =>
     toJob(host, domain, { ...p, job_description: (await orElse(api.description(host, domain, p), undefined)) ?? p.job_description }),
     hints,
   );

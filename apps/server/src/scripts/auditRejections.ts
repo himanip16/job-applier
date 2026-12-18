@@ -21,6 +21,9 @@ const EX = 20;
 type Rule = 'tooOld' | 'wrongDomain' | 'tooSenior' | 'tooJunior' | 'offPlan' | 'otherCountry';
 const RULES: Rule[] = ['tooOld', 'wrongDomain', 'tooSenior', 'tooJunior', 'offPlan', 'otherCountry'];
 
+/** Optional company names, e.g. `auditRejections.ts Okta SentinelOne`. */
+const companyFilters = process.argv.slice(2).filter((arg) => !arg.startsWith('-'));
+
 async function main() {
   const profile = await prisma.profile.findFirstOrThrow({ include: { facts: true } });
   const target = countryByCode(profile.discoveryCountry);
@@ -42,14 +45,21 @@ async function main() {
   console.log(`  country: ${target?.name ?? '(none)'}  openToIndia: ${rules.openToIndia}`);
   console.log(`  candidateYears: ${years ?? 'unknown'}`);
   console.log(`  roleTitles: ${plan.roleTitles.map((t) => `"${t}"`).join(', ')}`);
-  console.log(`  planSource: ${plan.source}\n`);
+  console.log(`  planSource: ${plan.source}`);
+  console.log(`  company filter: ${companyFilters.length ? companyFilters.join(', ') : '(all)'}\n`);
 
   const rows = await prisma.catalogPosting.findMany({
-    where: { availability: { not: 'closed' } },
+    where: {
+      availability: { not: 'closed' },
+      ...(companyFilters.length
+        ? { company: { OR: companyFilters.map((name) => ({ name: { equals: name, mode: 'insensitive' as const } })) } }
+        : {}),
+    },
     include: { company: { select: { id: true, name: true, source: true, handle: true } } },
   });
 
   const first: Record<string, number> = {};
+  const firstByCompany = new Map<string, Record<string, number>>();
   const marginal: Record<string, number> = {};
   const examples: Record<string, string[]> = {};
   const scored = { under15: 0, from15to24: 0, from25to39: 0, from40: 0 };
@@ -66,6 +76,8 @@ async function main() {
   const softwareOffPlan: string[] = [];
   const offPlanOnlyJobs: { job: ReturnType<typeof fromCatalog>; where: string }[] = [];
   let softwareOffPlanCount = 0;
+  const tooSeniorCause = { title: 0, experience: 0, both: 0 };
+  const tooSeniorExpExamples: string[] = [];
 
   const pushExample = (rule: string, line: string) => {
     const list = (examples[rule] ??= []);
@@ -82,7 +94,18 @@ async function main() {
     const fails: Rule[] = [];
     if (isStale(job.postedAt, { lastSeenAt: job.lastSeenAt })) fails.push('tooOld');
     if (wrongDomain(job.title)) fails.push('wrongDomain');
-    if (years != null && (isSeniorLevel(job.title) || (requiredExperience(job.descriptionText)?.min ?? 0) > years + 1)) fails.push('tooSenior');
+    const ask = requiredExperience(job.descriptionText);
+    const seniorTitle = years != null && isSeniorLevel(job.title);
+    const seniorAsk = years != null && (ask?.min ?? 0) > years + 2;
+    if (seniorTitle || seniorAsk) fails.push('tooSenior');
+    if (seniorTitle || seniorAsk) {
+      if (seniorTitle && seniorAsk) tooSeniorCause.both++;
+      else if (seniorTitle) tooSeniorCause.title++;
+      else tooSeniorCause.experience++;
+      if (seniorAsk && tooSeniorExpExamples.length < EX) {
+        tooSeniorExpExamples.push(`${job.title} :: ${company.name} :: asks ${ask!.min}+ yrs ("${ask!.quote}")`);
+      }
+    }
     if (isJuniorRole(job.title)) fails.push('tooJunior');
     if (rules.roleTitles && !jobMatchesPlan(job, rules.roleTitles, rules.targetSkills)) fails.push('offPlan');
     if (target ? !locatedIn(job.location, job.remote === 'remote', target) : openToIndiaRule && !openToIndia(job.location, job.remote, job.descriptionText)) fails.push('otherCountry');
@@ -118,6 +141,9 @@ async function main() {
     const rejection = screen(job, rules);
     if (rejection) {
       first[rejection] = (first[rejection] ?? 0) + 1;
+      const counts = firstByCompany.get(company.name) ?? {};
+      counts[rejection] = (counts[rejection] ?? 0) + 1;
+      firstByCompany.set(company.name, counts);
       continue;
     }
 
@@ -133,6 +159,19 @@ async function main() {
 
   console.log(`=== ${rows.length} open postings: first rejection ===`);
   console.table(first);
+
+  if (companyFilters.length) {
+    console.log('\n=== First rejection per filtered company ===');
+    console.table(
+      [...firstByCompany.entries()]
+        .sort((a, b) => a[0].localeCompare(b[0]))
+        .map(([company, counts]) => ({ company, ...counts })),
+    );
+  }
+
+  console.log('\n=== tooSenior: title vs stated experience ===');
+  console.log(`  title only: ${tooSeniorCause.title}  experience ask only: ${tooSeniorCause.experience}  both: ${tooSeniorCause.both}`);
+  for (const line of tooSeniorExpExamples) console.log(`    ${line}`);
 
   console.log('\n=== Would fail this rule alone (overlapping) ===');
   console.table(marginal);

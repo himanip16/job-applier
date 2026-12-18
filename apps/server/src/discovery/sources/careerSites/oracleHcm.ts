@@ -1,7 +1,7 @@
 import { getJson } from '../http.js';
 import { remoteFromLabel, stripHtml } from '../text.js';
 import type { DiscoveredJob, Source } from '../types.js';
-import { hydrate, searchPaged, toDate, uniqueBy } from './shared.js';
+import { bestFirst, hydrate, searchPaged, toDate, uniqueBy } from './shared.js';
 
 interface Requisition {
   Id: string;
@@ -56,7 +56,7 @@ export const oracleHcmSource: Source = {
       return { items: result?.requisitionList ?? [], total: result?.TotalJobsCount };
     });
 
-    return hydrate(uniqueBy(reqs, (r) => r.Id), async (r): Promise<DiscoveredJob> => {
+    return hydrate(bestFirst(uniqueBy(reqs, (r) => r.Id), hints, (r) => r.Title), async (r): Promise<DiscoveredJob> => {
       const finder = `ById;Id="${r.Id}",siteNumber=${site}`;
       const d = (await getJson<{ items?: Detail[] }>(
         `${api}/recruitingCEJobRequisitionDetails?onlyData=true&expand=all&finder=${encodeURIComponent(finder)}`,

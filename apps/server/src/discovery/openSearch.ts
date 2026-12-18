@@ -6,7 +6,7 @@ import { canonicalUrl, fallbackJobsFromHits } from './jobSearchUtils.js';
 /**
  * Open search: who else is hiring for these roles, beyond the listed companies.
  *
- * The list in companies_50lpa.json is read first and always. This adds the
+ * The target companies in the database are read first and always. This adds the
  * boards nobody listed: a web search for the plan's queries, restricted to the
  * ATS hosts we can apply on, reduced to the boards those hits live on. Each
  * board is then read through its own API like a listed company, so a lead

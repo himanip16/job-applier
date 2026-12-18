@@ -108,6 +108,7 @@
     "domain": "mudrakshmcshaw.com",
     "source": "careers-page",
     "handle": "https://www.mudrakshmcshaw.com/careers",
+    "needsAdapter": true,
     "tier": "quant",
     "sde2_ctc_lpa": "40-80"
   },
@@ -252,6 +253,7 @@
     "domain": "dolatcapital.com",
     "source": "careers-page",
     "handle": "https://www.dolatcapital.com/careers",
+    "needsAdapter": true,
     "tier": "quant",
     "sde2_ctc_lpa": "40-80"
   },
@@ -396,6 +398,7 @@
     "domain": "splunk.com",
     "source": "careers-page",
     "handle": "https://careers.cisco.com/global/en/splunk",
+    "needsAdapter": true,
     "tier": "infra-saas",
     "sde2_ctc_lpa": "50-80"
   },
@@ -476,6 +479,7 @@
     "domain": "flipkart.com",
     "source": "careers-page",
     "handle": "https://www.flipkartcareers.com/jobslist",
+    "needsAdapter": true,
     "tier": "india-product",
     "sde2_ctc_lpa": "45-70"
   },
@@ -490,8 +494,8 @@
   {
     "company": "Swiggy",
     "domain": "swiggy.com",
-    "source": "mynexthire",
-    "handle": "swiggy",
+    "source": "smartrecruiters",
+    "handle": "Swiggy",
     "tier": "india-product",
     "sde2_ctc_lpa": "40-65"
   },
@@ -500,6 +504,7 @@
     "domain": "eternal.com",
     "source": "careers-page",
     "handle": "https://www.eternal.com/careers/",
+    "needsAdapter": true,
     "tier": "india-product",
     "sde2_ctc_lpa": "40-65"
   },
@@ -508,6 +513,7 @@
     "domain": "dream11.com",
     "source": "careers-page",
     "handle": "https://www.dreamsports.group/careers",
+    "needsAdapter": true,
     "tier": "india-product",
     "sde2_ctc_lpa": "50-85"
   },
@@ -524,6 +530,7 @@
     "domain": "zeptonow.com",
     "source": "careers-page",
     "handle": "https://zepto.darwinbox.in/ms/candidatev2/main/careers/allJobs",
+    "needsAdapter": true,
     "tier": "india-product",
     "sde2_ctc_lpa": "45-75"
   },
@@ -539,7 +546,7 @@
     "company": "Games24x7",
     "domain": "games24x7.com",
     "source": "careers-page",
-    "handle": "games24x7.com",
+    "handle": "https://www.games24x7.com/life#join-us",
     "tier": "india-product",
     "sde2_ctc_lpa": "45-75"
   },
@@ -554,8 +561,8 @@
   {
     "company": "Zerodha",
     "domain": "zerodha.com",
-    "source": "careers-page",
-    "handle": "https://careers.zerodha.com/",
+    "source": "zerodha",
+    "handle": "zerodha",
     "tier": "india-product",
     "sde2_ctc_lpa": "40-70"
   },
@@ -570,8 +577,8 @@
   {
     "company": "Juspay",
     "domain": "juspay.in",
-    "source": "careers-page",
-    "handle": "https://juspay.io/careers",
+    "source": "juspay",
+    "handle": "juspay",
     "tier": "india-product",
     "sde2_ctc_lpa": "45-75"
   },
@@ -594,16 +601,16 @@
   {
     "company": "slice",
     "domain": "sliceit.com",
-    "source": "careers-page",
-    "handle": "https://slice.bank.in/careers",
+    "source": "kula",
+    "handle": "slice",
     "tier": "india-product",
     "sde2_ctc_lpa": "45-70"
   },
   {
     "company": "ShareChat",
     "domain": "sharechat.com",
-    "source": "careers-page",
-    "handle": "https://sharechat.com/careers",
+    "source": "mynexthire",
+    "handle": "sharechat",
     "tier": "india-product",
     "sde2_ctc_lpa": "45-70"
   },
@@ -650,16 +657,16 @@
   {
     "company": "Jupiter Money",
     "domain": "jupiter.money",
-    "source": "careers-page",
-    "handle": "https://jupiter.money/careers/",
+    "source": "keka",
+    "handle": "jupiter/b5279857-cf81-4dde-a215-fc48957ee2b5",
     "tier": "india-product",
     "sde2_ctc_lpa": "40-65"
   },
   {
     "company": "ThoughtSpot",
     "domain": "thoughtspot.com",
-    "source": "workday",
-    "handle": "thoughtspot.wd5/careers",
+    "source": "rippling",
+    "handle": "thoughtspot",
     "tier": "india-product",
     "sde2_ctc_lpa": "50-75"
   },
@@ -675,7 +682,7 @@
     "company": "Mobile Premier League",
     "domain": "mpl.live",
     "source": "careers-page",
-    "handle": "mpl.live",
+    "handle": "https://www.mpl.live/",
     "tier": "india-product",
     "sde2_ctc_lpa": "45-75"
   },
@@ -1132,6 +1139,7 @@
     "domain": "bloomberg.com",
     "source": "careers-page",
     "handle": "https://www.bloomberg.com/careers",
+    "needsAdapter": true,
     "tier": "shortlist",
     "sde2_ctc_lpa": "75-115 (offshore)"
   },
@@ -1570,7 +1578,7 @@
   {
     "company": "Kaluza",
     "domain": "",
-    "source": "greenhouse",
+    "source": "ashby",
     "handle": "kaluza",
     "tier": "shortlist",
     "sde2_ctc_lpa": "55-80 (offshore)"
@@ -1652,6 +1660,7 @@
     "domain": "optiver.com",
     "source": "careers-page",
     "handle": "https://optiver.com/careers",
+    "needsAdapter": true,
     "tier": "quant",
     "sde2_ctc_lpa": "80-150 (offshore)"
   },

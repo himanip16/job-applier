@@ -175,7 +175,7 @@ export async function discoverEmployers(): Promise<EmployerDiscoveryReport> {
   const fail = (message: string) => { if (report.errors.length < MAX_REPORTED_ERRORS) report.errors.push(message); };
 
   // Seed known domains without claiming verification or requiring any current vacancy.
-  for (const row of topCompanies(Number.POSITIVE_INFINITY)) {
+  for (const row of await topCompanies(Number.POSITIVE_INFINITY)) {
     if (!row.domain || row.source === 'careers-page') continue;
     const registered = await registerCompany({ ats: row.source, slug: row.handle }, row.company);
     await prisma.company.updateMany({ where: { id: registered.id, officialDomain: null }, data: { officialDomain: row.domain, discoveryMethod: 'curated-list' } });

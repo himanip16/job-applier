@@ -102,7 +102,9 @@ export function SearchReportPanel({ report, onClose }: { report: SearchReport; o
                       ? 'Couldn’t parse'
                       : b.status === 'parsed-empty'
                         ? 'No openings'
-                        : b.error
+                        : b.status === 'needs-adapter'
+                          ? 'Needs a real adapter'
+                          : b.error
                           ? 'Couldn’t read'
                           : b.kept > 0
                             ? `${b.kept} new`

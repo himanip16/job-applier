@@ -234,6 +234,10 @@
   color: var(--warn);
 }
 
+.toneNeedsAdapter {
+  color: var(--bad);
+}
+
 .toneRateLimited {
   color: var(--accent);
 }
@@ -481,6 +485,10 @@
 
 .statusNeedsPage {
   background: var(--warn);
+}
+
+.statusNeedsAdapter {
+  background: var(--bad);
 }
 
 .statusRateLimited {

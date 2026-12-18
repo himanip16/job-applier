@@ -12,7 +12,7 @@ import { collectSignals, type CompanySignals } from './signals.js';
 import { topCompanies } from '../topCompanies.js';
 
 const OUT = new URL('../../../../../companies_leetcode.json', import.meta.url);
-const companies = topCompanies(1000).map((c) => c.company);
+const companies = (await topCompanies(1000)).map((c) => c.company);
 const now = Date.now();
 const results: CompanySignals[] = [];
 

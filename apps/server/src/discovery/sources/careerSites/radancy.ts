@@ -1,7 +1,7 @@
 import { getBrowserJson, getText } from '../http.js';
 import { looksRemote, stripHtml } from '../text.js';
 import type { DiscoveredJob, Source } from '../types.js';
-import { hydrate, orElse, searchPaged, uniqueBy } from './shared.js';
+import { bestFirst, hydrate, orElse, searchPaged, uniqueBy } from './shared.js';
 
 interface Card {
   path: string;
@@ -42,7 +42,7 @@ export const radancySource: Source = {
       300,
     );
 
-    return hydrate(uniqueBy(cards, (c) => c.path), async (c): Promise<DiscoveredJob> => ({
+    return hydrate(bestFirst(uniqueBy(cards, (c) => c.path), hints, (c) => c.title), async (c): Promise<DiscoveredJob> => ({
       url: `https://${handle}${c.path}`,
       ats: 'radancy',
       title: c.title,

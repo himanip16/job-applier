@@ -395,6 +395,16 @@ model Company {
   officialDomain    String?
   verificationUrl   String?
   verifiedAt        DateTime?
+  /// Pay tier from the curated target list ("quant", "bigtech", ...). Null
+  /// for companies added by hand, whose tier is simply unknown.
+  tier              String?
+  /// SDE2 CTC band in lakhs per annum, as written in the list: "70-150",
+  /// "100+". Sorted by the top of the band, not numerically.
+  sde2CtcLpa        String?
+  /// The generic careers-page crawl cannot read this site (JS-rendered
+  /// postings, a bot wall, or an ATS the crawl does not understand), so a
+  /// zero from it is not evidence of no openings.
+  needsAdapter      Boolean                  @default(false)
   postings          CatalogPosting[]
   applicationLimits CompanyApplicationLimit?
   leads             JobLead[]

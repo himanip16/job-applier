@@ -10,7 +10,8 @@ import { prisma } from '../lib/db.js';
  * the site a load and you nothing but "already seen".
  *
  * Failed reads do not count - lastCrawlNote starts with "failed" - so a site
- * that was down is tried again on the next run.
+ * that was down is tried again on the next run. Neither do rate-limited reads:
+ * a 429 is the site asking for a slower pace, not a finished crawl.
  */
 
 /**
@@ -49,6 +50,9 @@ export function crawledRecently(
   now = Date.now(),
 ): boolean {
   if (!company.lastCrawledAt) return false;
+  // A rate limit is a "come back later", not a successful read: try the site
+  // again on the next run instead of waiting out its recrawl window.
+  if (company.lastCrawlNote?.startsWith('rate limited')) return false;
   if (company.lastCrawlNote?.startsWith('failed')) {
     // Check if we should retry after a failure (with backoff)
     return !shouldRetryAfterFailure({ lastFailureAt: company.lastFailureAt, failureCount: company.failureCount }, now);

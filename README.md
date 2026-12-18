@@ -31,9 +31,9 @@ required for very much is.
 ## Finding work
 
 Press **Find jobs for me** and choose a country. The app derives role titles
-from your resume, preferences and decisions, then reads the companies in
-`companies_50lpa.json`, ordered by their listed compensation ceiling. Companies
-without a configured careers source are listed separately and are not crawled.
+from your resume, preferences and decisions, then reads the companies in your
+watchlist, ordered by their listed compensation ceiling. Companies without a
+configured careers source are listed separately and are not crawled.
 
 Sources include public ATS board APIs, company careers backends (including
 Amazon, Workday, Google and Eightfold), and a browser crawler for configured

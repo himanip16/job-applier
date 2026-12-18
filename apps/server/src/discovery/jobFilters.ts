@@ -77,11 +77,17 @@ export interface ExperienceAsk {
 }
 
 // "5+ years", "3-5 years", "3 to 5 yrs.", with the experience word nearby.
-// (?<![\d.]) prevents matching in the middle of longer numbers like "125 years" -> "25 years"
-const YEARS = String.raw`(?<![\d.])(\d{1,2}(?:\.\d)?)\s*(?:\+|plus)?\s*(?:(?:-|–|—|to)\s*(\d{1,2}(?:\.\d)?)\s*\+?\s*)?(?:years?|yrs?\.?)`;
-// Same as YEARS but with negative lookahead to exclude age requirements like "18 years old"
-const YEARS_NOT_AGE = String.raw`(?<![\d.])(\d{1,2}(?:\.\d)?)\s*(?:\+|plus)?\s*(?:(?:-|–|—|to)\s*(\d{1,2}(?:\.\d)?)\s*\+?\s*)?(?:years?|yrs?\.?)(?!\s+(?:old|of age|ago))`;
+// (?<![\d.-]) prevents matching in the middle of longer numbers ("125 years"
+// -> "25 years") and after a minus sign ("-5 years" is not 5 years).
+const YEARS = String.raw`(?<![\d.-])(\d{1,2}(?:\.\d)?)\s*(?:\+|plus)?\s*(?:(?:-|–|—|to)\s*(\d{1,2}(?:\.\d)?)\s*\+?\s*)?(?:years?|yrs?\.?)`;
+// Same as YEARS but with negative lookahead to exclude age requirements like "18 years old".
+// The word boundary matters: without it "years old" matched as "year" + "s old".
+const YEARS_NOT_AGE = String.raw`(?<![\d.-])(\d{1,2}(?:\.\d)?)\s*(?:\+|plus)?\s*(?:(?:-|–|—|to)\s*(\d{1,2}(?:\.\d)?)\s*\+?\s*)?(?:years?|yrs?\.?)\b(?!\s+(?:old|of age|ago))`;
 const EXPERIENCE_ASKS = [
+  // "minimum (of) 4 years", "at least 6 years (of experience)"
+  // Uses YEARS_NOT_AGE to prevent matching "at least 18 years old" or "at least 21 years of age".
+  // First, so its fuller quote wins a tie with the shorter match below.
+  new RegExp(`\\b(?:minimum|min\\.?|at least)\\s+(?:of\\s+)?${YEARS_NOT_AGE}(?:\\s+(?:of\\s+)?experience)?`, 'gi'),
   // "5+ years of (professional / hands-on / relevant ...) experience", "3-5 yrs exp"
   // No other number in between: in "3+ years of Python and 7+ years of experience" the 7 is the ask.
   // Excluding commas and semicolons to prevent crossing clauses.
@@ -89,9 +95,10 @@ const EXPERIENCE_ASKS = [
   // "experience: 5+ years", "minimum experience of 4 years", "experience required - 3 to 5 years",
   // and a heading over its bullet: "Experience:\n- 7+ years". One line break only, so it can't reach into the next section.
   new RegExp(`\\b(?:experience|exp)\\b[^.,;\\n\\d]{0,30}(?:\\n\\s*[-•*]?\\s*)?${YEARS}`, 'gi'),
-  // "minimum (of) 4 years", "at least 6 years"
-  // Uses YEARS_NOT_AGE to prevent matching "at least 18 years old" or "at least 21 years of age"
-  new RegExp(`\\b(?:minimum|min\\.?|at least)\\s+(?:of\\s+)?${YEARS_NOT_AGE}`, 'gi'),
+  // A bare "3+ years of Go" after a preferred clause was removed: a capitalised
+  // technology name is an experience ask even without the word "experience".
+  // Capitalisation keeps "5 years of company history" out.
+  new RegExp(`${YEARS_NOT_AGE}\\s+of\\s+[A-Z][A-Za-z0-9+#.]*`, 'gi'),
 ];
 
 /**
@@ -130,15 +137,24 @@ export function requiredExperience(description: string | null | undefined): Expe
     // Skip lines that are entirely in a preferred section
     if (inPreferredSection) continue;
 
-    // For lines not in a preferred section, check if they contain inline "preferred" markers
-    // If so, try to extract only the non-preferred clauses
-    if (/\b(preferred|nice to have|ideally|a plus|desirable|bonus)\b/i.test(trimmed)) {
-      // Split on common delimiters and keep only non-preferred clauses
-      const clauses = trimmed.split(/[,;–—\-]/);
-      const nonPreferred = clauses.filter(c => !/\b(preferred|nice to have|ideally|a plus|desirable|bonus)\b/i.test(c.trim()));
-      if (nonPreferred.length > 0) {
-        processedLines.push(nonPreferred.join(','));
+    // For lines not in a preferred section, drop only the preferred part:
+    // "7+ years of experience required. Nice to have: Kubernetes." keeps the
+    // requirement, while "Python preferred, 5+ years of experience" keeps the
+    // clause after the marker too.
+    const marker = /\b(preferred|nice to have|ideally|a plus|desirable|bonus)\b/i;
+    if (marker.test(trimmed)) {
+      const kept: string[] = [];
+      for (const clause of trimmed.split(/(?<=[.;])\s+|[,;]\s*/)) {
+        const at = clause.search(marker);
+        if (at < 0) {
+          kept.push(clause);
+          continue;
+        }
+        const before = clause.slice(0, at).trim();
+        // Keep a real requirement that sat before the marker.
+        if (/\d/.test(before)) kept.push(before);
       }
+      if (kept.length > 0) processedLines.push(kept.join(' '));
     } else {
       processedLines.push(line);
     }
@@ -151,7 +167,10 @@ export function requiredExperience(description: string | null | undefined): Expe
       const min = Number(m[1]);
       const max = m[2] !== undefined ? Number(m[2]) : undefined;
       if (!Number.isFinite(min) || min <= 0 || min > 25 || (max !== undefined && (max < min || max > 30))) continue;
-      if (!strictest || min > strictest.min) strictest = { min, max, quote: m[0].replace(/\s+/g, ' ').trim() };
+      // Only carry `max` when there is one, so a range and a single number have
+      // the shapes their callers expect. Keep the line structure in the quote.
+      const quote = m[0].replace(/[ \t]+/g, ' ').trim();
+      if (!strictest || min > strictest.min) strictest = max !== undefined ? { min, max, quote } : { min, quote };
     }
   }
   return strictest;

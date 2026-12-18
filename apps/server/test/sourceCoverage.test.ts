@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { hydrate, searchPaged } from '../src/discovery/sources/careerSites/shared.js';
+import { bestFirst, hydrate, searchPaged } from '../src/discovery/sources/careerSites/shared.js';
 import { amazonSource } from '../src/discovery/sources/careerSites/amazon.js';
+import { HttpError } from '../src/discovery/sources/http.js';
 import { countryByCode } from '@ja/shared';
 
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
@@ -28,6 +29,20 @@ describe('partial source coverage', () => {
     expect(warning).not.toHaveBeenCalled();
   });
 
+  it('spends the detail budget on the titles closest to the search', () => {
+    const items = [
+      { title: 'Sales Engineer' },
+      { title: 'Backend Engineer' },
+      { title: 'Senior Backend Engineer, Payments' },
+    ];
+    const ordered = bestFirst(items, { queries: ['Senior Backend Engineer'] }, (i) => i.title);
+    expect(ordered.map((i) => i.title)).toEqual([
+      'Senior Backend Engineer, Payments',
+      'Backend Engineer',
+      'Sales Engineer',
+    ]);
+  });
+
   it('reports omitted details and failed pages without losing successful postings', async () => {
     vi.useFakeTimers();
     const warnings: string[] = [];
@@ -42,6 +57,18 @@ describe('partial source coverage', () => {
       'Reading details for 60 of 65 discovered postings; coverage is partial.',
       '1 posting detail page(s) could not be read.',
     ]);
+  });
+
+  it('flags a rate limit during detail reads while keeping the postings read', async () => {
+    const rateLimits: string[] = [];
+    const jobs = await hydrate([0, 1, 2], async (i) => {
+      if (i === 1) throw new HttpError(429, 'Too Many Requests', 'https://example.com/1', 120_000);
+      return { title: 'Engineer', url: `https://example.com/${i}`, ats: 'test', companyName: 'Test', remote: 'onsite' as const, descriptionText: 'Build services.' };
+    }, { onRateLimit: (m) => rateLimits.push(m) });
+    // The two readable postings survive; the caller is told the site pushed back.
+    expect(jobs).toHaveLength(2);
+    expect(rateLimits).toHaveLength(1);
+    expect(rateLimits[0]).toMatch(/429/);
   });
 
   it('reads Amazon results in Node and sends the selected country to its backend', async () => {

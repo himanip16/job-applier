@@ -1,7 +1,7 @@
 import { getJson } from '../http.js';
 import { remoteFrom, stripHtml, type WorkMode } from '../text.js';
 import type { DiscoveredJob, Source } from '../types.js';
-import { hydrate, searchPaged, toDate, uniqueBy } from './shared.js';
+import { bestFirst, hydrate, searchPaged, toDate, uniqueBy } from './shared.js';
 
 interface Posting {
   id: string;
@@ -34,7 +34,7 @@ export const smartRecruitersSource: Source = {
       return { items: page.content ?? [], total: page.totalFound };
     });
 
-    return hydrate(uniqueBy(postings, (p) => p.id), async (p): Promise<DiscoveredJob> => {
+    return hydrate(bestFirst(uniqueBy(postings, (p) => p.id), hints, (p) => p.name), async (p): Promise<DiscoveredJob> => {
       const d = await getJson<Detail>(p.ref);
       const location = (p.location?.fullLocation?.replace(/,\s*,/g, ',') ?? p.location?.city) || undefined;
       return {

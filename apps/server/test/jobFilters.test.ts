@@ -55,7 +55,9 @@ Nice to have:
 
   it('does not drop real requirements when mixed with preferred clauses', () => {
     // Bug fix: ensure real requirements aren't lost when "preferred" appears elsewhere
-    expect(requiredExperience('7+ years of experience required. Nice to have: Kubernetes.')).toEqual({ min: 7, quote: '7+ years of experience required' });
+    // The quote is the matched phrase, not the whole sentence; the requirement
+    // (min 7) is what has to survive the preferred clause.
+    expect(requiredExperience('7+ years of experience required. Nice to have: Kubernetes.')).toEqual({ min: 7, quote: '7+ years of experience' });
   });
 
   it('handles bullet lists with mixed content', () => {

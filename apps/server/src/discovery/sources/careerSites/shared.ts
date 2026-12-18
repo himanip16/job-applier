@@ -8,7 +8,7 @@
  * with the ATS boards are in ../http.ts and ../text.ts.
  */
 import type { Country } from '@ja/shared';
-import { sleep } from '../http.js';
+import { isRateLimitError, sleep } from '../http.js';
 import type { DiscoveredJob, FetchHints } from '../types.js';
 
 /** Most postings any one site contributes to a single run. */
@@ -59,6 +59,7 @@ export async function searchPaged<T>(
       try {
         page = await fetchPage(query, offset);
       } catch (err) {
+        if (isRateLimitError(err)) hints?.onRateLimit?.((err as Error).message);
         if (!all.length) throw err;
         hints?.onWarning?.(`Stopped early (${(err as Error).message}); keeping the ${all.length} results already read.`);
         return interleave();
@@ -85,6 +86,26 @@ export function uniqueBy<T>(items: T[], key: (item: T) => string | number): T[] 
 export const dedupe = (jobs: DiscoveredJob[]): DiscoveredJob[] => uniqueBy(jobs, (j) => j.url);
 
 /**
+ * The order to read details in when there are more listings than the detail
+ * budget: titles closest to what was searched first, keeping the site's own
+ * order for ties.
+ *
+ * The cap is deliberate (see MAX_DETAILS), but taking the first N in list order
+ * means the cutoff, not relevance, decides which roles are seen. On a broad
+ * query at a large employer the best backend title can easily sit past it.
+ */
+export function bestFirst<T>(
+  items: T[],
+  hints: FetchHints | undefined,
+  titleOf: (item: T) => string | undefined,
+): T[] {
+  return items
+    .map((item, index) => ({ item, index, score: queryOverlap(titleOf(item) ?? '', hints) }))
+    .sort((a, b) => b.score - a.score || a.index - b.index)
+    .map(({ item }) => item);
+}
+
+/**
  * Read one detail page per item, one at a time with a pause, stopping at
  * MAX_DETAILS. An item whose read fails is dropped (`null`), so one dead
  * posting does not cost the rest.
@@ -95,7 +116,10 @@ export async function hydrate<T>(items: T[], read: (item: T) => Promise<Discover
   let failed = 0;
   for (const [i, item] of items.slice(0, MAX_DETAILS).entries()) {
     if (i > 0) await sleep(150);
-    const job = await read(item).catch(() => null);
+    const job = await read(item).catch((err) => {
+      if (isRateLimitError(err)) hints?.onRateLimit?.((err as Error).message);
+      return null;
+    });
     if (job) out.push(job);
     else failed++;
   }

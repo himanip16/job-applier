@@ -63,8 +63,8 @@ export function registerDiscoveryRoutes(app: FastifyInstance, requireProfile: Re
    * Find openings at the best-paying companies.
    *
    * The primary way in. `/crawl` re-reads boards you already know about;
-   * this one reads the top-paying companies in companies_50lpa.json for the
-   * roles your profile points at, so the first run needs nothing but a resume.
+   * this one reads the top-paying companies in the database for the roles
+   * your profile points at, so the first run needs nothing but a resume.
    */
   app.post('/api/discovery/find', async (req, reply) => {
     const profile = await requireProfile(req, reply);

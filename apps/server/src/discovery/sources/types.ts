@@ -36,6 +36,12 @@ export interface FetchHints {
   country?: Country;
   /** Reports incomplete results without discarding the postings that were read. */
   onWarning?: (message: string) => void;
+  /**
+   * The site rate-limited part of this read. The postings read so far are still
+   * returned, but the caller should treat the site as retryable next run
+   * instead of caching the partial result as a finished crawl.
+   */
+  onRateLimit?: (message: string) => void;
 }
 
 export interface Source {
