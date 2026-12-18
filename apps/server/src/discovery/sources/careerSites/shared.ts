@@ -12,9 +12,9 @@ import { isRateLimitError, sleep } from '../http.js';
 import type { DiscoveredJob, FetchHints } from '../types.js';
 
 /** Most postings any one site contributes to a single run. */
-export const MAX_PER_SITE = 60;
+export const MAX_PER_SITE = 100;
 /** Most detail pages fetched per site, for sources whose list has no description. */
-export const MAX_DETAILS = 60;
+export const MAX_DETAILS = 100;
 
 // ------------------------------------------------------------------- queries ---
 

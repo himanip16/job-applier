@@ -8,7 +8,7 @@ import { reconcileLeads } from '../engine/leadSync.js';
 import { startApplicationWorker } from '../automation/workerRuntime.js';
 import { initNotificationService } from '../engine/notificationService.js';
 import { interruptStaleFindRuns } from '../discovery/findRun.js';
-import { clearStaleSearchLocks } from '../discovery/findJobs.js';
+import { clearStaleSearchLocks } from '../discovery/searchRunState.js';
 
 /**
  * Load persistent state before accepting requests. In particular, saved keys

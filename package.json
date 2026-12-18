@@ -13,6 +13,7 @@
     "build": "pnpm -r build",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm --filter @ja/server test",
+    "test:coverage": "pnpm --filter @ja/server test:coverage",
     "setup": "pnpm install && pnpm db:push && pnpm browser:install",
     "browser:install": "pnpm --filter @ja/server exec playwright install chromium",
     "extract-resume-info": "pnpm --filter @ja/server extract-resume-info"

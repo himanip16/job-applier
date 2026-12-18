@@ -84,10 +84,7 @@ export interface SearchReport {
   planSource: 'model' | 'profile';
   roleTitles: string[];
   queries: { query: string; hits: number }[];
-  creditsUsed: number;
-  boards: { ats: string; slug: string; company: string; openings: number; kept: number; rejections?: Record<string, number>; error?: string; status?: 'rate-limited' | 'fetch-failed' | 'parse-failed' | 'parsed-empty' | 'needs-adapter'; warnings?: string[]; via?: 'list' | 'search' }[];
-  /** The web search for companies not on the list. Older servers did not send it. */
-  openSearch?: { ran: boolean; queries: { query: string; hits: number }[]; companiesFound: number };
+  boards: { ats: string; slug: string; company: string; openings: number; kept: number; rejections?: Record<string, number>; error?: string; status?: 'rate-limited' | 'fetch-failed' | 'parse-failed' | 'parsed-empty' | 'needs-adapter'; warnings?: string[] }[];
   jobsSeen: number;
   jobsFetched?: number;
   newLeads: number;

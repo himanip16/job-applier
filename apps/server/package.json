@@ -8,11 +8,13 @@
     "start": "tsx src/index.ts",
     "worker": "tsx src/worker.ts",
     "seed": "tsx src/scripts/seed.ts",
+    "seed:companies": "tsx src/scripts/seedCompanies.ts",
     "apply": "tsx src/scripts/apply.ts",
     "extract-resume-info": "tsx src/scripts/extractResumeInfo.ts",
     "typecheck": "tsc --noEmit",
     "build": "tsc --noEmit",
     "test": "DATABASE_URL=\"${TEST_DATABASE_URL:-$DATABASE_URL}\" vitest run",
+    "test:coverage": "DATABASE_URL=\"${TEST_DATABASE_URL:-$DATABASE_URL}\" vitest run --coverage",
     "predev": "cd ../.. && prisma generate && (lsof -ti:8787 | xargs kill -9 2>/dev/null || true)",
     "prestart": "cd ../.. && prisma generate"
   },
@@ -40,6 +42,7 @@
   "devDependencies": {
     "@types/node": "^22.10.2",
     "@types/node-cron": "^3.0.11",
+    "@vitest/coverage-v8": "^2.1.9",
     "tsx": "^4.19.2",
     "typescript": "^5.7.2",
     "vitest": "^2.1.8"

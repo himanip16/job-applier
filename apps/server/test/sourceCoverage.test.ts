@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { bestFirst, hydrate, searchPaged } from '../src/discovery/sources/careerSites/shared.js';
+import { bestFirst, hydrate, MAX_DETAILS, MAX_PER_SITE, searchPaged } from '../src/discovery/sources/careerSites/shared.js';
 import { amazonSource } from '../src/discovery/sources/careerSites/amazon.js';
 import { HttpError } from '../src/discovery/sources/http.js';
 import { countryByCode } from '@ja/shared';
@@ -13,12 +13,12 @@ describe('partial source coverage', () => {
     const jobs = await searchPaged({ queries: ['a', 'b', 'c', 'd'], onWarning: (m) => warnings.push(m) }, 20,
       async (q, offset) => {
         seen.push(q);
-        return { items: Array.from({ length: 20 }, (_, i) => `${q}-${offset + i}`), total: 100 };
+        return { items: Array.from({ length: 20 }, (_, i) => `${q}-${offset + i}`), total: MAX_PER_SITE + 100 };
       }, 0);
     expect(new Set(seen)).toEqual(new Set(['a', 'b', 'c', 'd']));
-    expect(jobs).toHaveLength(240);
+    expect(jobs).toHaveLength(4 * MAX_PER_SITE);
     expect(warnings).toHaveLength(4);
-    expect(warnings.every((m) => m.includes('60 results'))).toBe(true);
+    expect(warnings.every((m) => m.includes(`${MAX_PER_SITE} results`))).toBe(true);
     expect(jobs.slice(0, 4)).toEqual(['a-0', 'b-0', 'c-0', 'd-0']);
   });
 
@@ -46,15 +46,16 @@ describe('partial source coverage', () => {
   it('reports omitted details and failed pages without losing successful postings', async () => {
     vi.useFakeTimers();
     const warnings: string[] = [];
-    const work = hydrate(Array.from({ length: 65 }, (_, i) => i), async (i) => {
+    const total = MAX_DETAILS + 5;
+    const work = hydrate(Array.from({ length: total }, (_, i) => i), async (i) => {
       if (i === 2) throw new Error('unavailable');
       return { title: 'Engineer', url: `https://example.com/${i}`, ats: 'test', companyName: 'Test', remote: 'onsite' as const, descriptionText: 'Build services.' };
     }, { onWarning: (m) => warnings.push(m) });
     await vi.runAllTimersAsync();
     const jobs = await work;
-    expect(jobs).toHaveLength(59);
+    expect(jobs).toHaveLength(MAX_DETAILS - 1);
     expect(warnings).toEqual([
-      'Reading details for 60 of 65 discovered postings; coverage is partial.',
+      `Reading details for ${MAX_DETAILS} of ${total} discovered postings; coverage is partial.`,
       '1 posting detail page(s) could not be read.',
     ]);
   });

@@ -27,7 +27,6 @@ export function SearchReportPanel({ report, onClose }: { report: SearchReport; o
   const noSource = report.noSource ?? [];
   const recentlyCrawled = report.recentlyCrawled ?? [];
   const unknownLocation = report.keptUnknownLocation ?? 0;
-  const search = report.openSearch;
   // The post-screening drops only exist in the summed funnel; the named
   // counters above cover the screening rules.
   const byRule = new Map((report.rejectionsByRule ?? []).map((r) => [r.rule, r.count]));
@@ -57,8 +56,8 @@ export function SearchReportPanel({ report, onClose }: { report: SearchReport; o
 
   const rows = allRows ? report.boards : report.boards.slice(0, FIRST_ROWS);
   const hasMore =
-    dropped.length > 0 || search?.ran || noSource.length > 0 || recentlyCrawled.length > 0 ||
-    report.rerankedExisting > 0 || report.companiesRegistered > 0 || unknownLocation > 0 || report.creditsUsed > 0;
+    dropped.length > 0 || noSource.length > 0 || recentlyCrawled.length > 0 ||
+    report.rerankedExisting > 0 || report.companiesRegistered > 0 || unknownLocation > 0;
 
   return (
     <section className={styles.card} aria-label="Search results">
@@ -208,21 +207,6 @@ export function SearchReportPanel({ report, onClose }: { report: SearchReport; o
               </div>
             )}
 
-            {search?.ran && (
-              <div className={styles.section}>
-                <h3 className={styles.sectionTitle}>
-                  Open search · {plural(search.companiesFound, 'company', 'companies')} beyond the list
-                </h3>
-                <div className={styles.chips}>
-                  {search.queries.map((q) => (
-                    <span key={q.query} className={styles.chip}>
-                      {q.query} <span className={styles.chipCount}>{q.hits}</span>
-                    </span>
-                  ))}
-                </div>
-              </div>
-            )}
-
             {/* Not an error: listed, but nobody has pointed them at a careers API or page yet. */}
             {noSource.length > 0 && (
               <div className={styles.section}>
@@ -249,7 +233,6 @@ export function SearchReportPanel({ report, onClose }: { report: SearchReport; o
                 unknownLocation > 0 && `${unknownLocation} kept with location unknown`,
                 report.companiesRegistered > 0 && `${plural(report.companiesRegistered, 'company', 'companies')} added to your watch list`,
                 report.rerankedExisting > 0 && `${plural(report.rerankedExisting, 'job')} already in your list re-ranked`,
-                report.creditsUsed > 0 && `${report.creditsUsed} search credits used`,
               ]
                 .filter(Boolean)
                 .join(' · ')}

@@ -8,7 +8,7 @@ import { getJson, getText } from './sources/http.js';
 /**
  * Finding one company's careers source from nothing but its name.
  *
- * "Search top companies" reads a fixed list. This is the other way in: you
+ * The main search reads the companies table. This is the other way in: you
  * type "Swiggy" and it works out where Swiggy's openings live, then those are
  * read through the same pipeline - same role matching, same filters, same
  * scoring - so the result is that company's relevant open jobs, not all of

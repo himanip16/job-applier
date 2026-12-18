@@ -81,19 +81,6 @@ export async function recentCrawls(
 
 export const crawlKey = key;
 
-export async function markCrawled(companyId: string, note: string): Promise<void> {
-  const isFailure = note.startsWith('failed');
-  const data: any = { lastCrawledAt: new Date(), lastCrawlNote: note };
-  if (isFailure) {
-    data.lastFailureAt = new Date();
-    data.failureCount = { increment: 1 };
-  } else {
-    data.lastSuccessAt = new Date();
-    data.failureCount = 0;
-  }
-  await prisma.company.update({ where: { id: companyId }, data });
-}
-
 /**
  * Check if a company should be retried after a failure.
  * Uses exponential backoff: 2 minutes after first failure, doubling for each subsequent failure.

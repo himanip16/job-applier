@@ -394,7 +394,6 @@ describe('a full search run', () => {
     });
 
     expect(report.newLeads).toBe(2);
-    expect(report.creditsUsed).toBe(0);
     expect(report.jobsFetched).toBe(4);
     expect(report.jobsSeen).toBe(2);
     expect(report.skippedWrongDomain + report.skippedOffPlan).toBe(2);

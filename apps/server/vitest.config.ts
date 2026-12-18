@@ -13,5 +13,18 @@ export default defineConfig({
       BROWSER_PROFILE_DIR: '.playwright-profile-test',
       HEADLESS: 'true',
     },
+    coverage: {
+      provider: 'v8',
+      reporter: ['text', 'html', 'lcov'],
+      reportsDirectory: './coverage',
+      // Measure the whole server, not just what the tests happen to import.
+      include: ['src/**/*.ts'],
+      exclude: [
+        'src/index.ts', // process entrypoint
+        'src/worker.ts', // process entrypoint
+        'src/scripts/**', // one-off CLIs, exercised manually
+        'src/**/*.d.ts',
+      ],
+    },
   },
 });
