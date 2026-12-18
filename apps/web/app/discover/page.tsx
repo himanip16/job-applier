@@ -22,7 +22,7 @@ import { SelectionBar } from './components/SelectionBar';
 import { Welcome } from './components/Welcome';
 import { useLeadList } from './hooks/useLeadList';
 import { useSearchProgress } from './hooks/useSearchProgress';
-import { useAutoApply } from './hooks/useAutoApply';
+import { BULK_APPLY_CAP, useAutoApply } from './hooks/useAutoApply';
 import type { FindRun, Lead, RescoreResult, SearchReport } from './types';
 import { missingSteps, useSetupStatus } from '../../lib/setup';
 import { DEFAULT_VIEW, FILTER_KEYS, isDefault, pageFromQuery, queryString, viewFromQuery, type Sort, type SortDir, type View } from './view';
@@ -99,11 +99,18 @@ export default function DiscoverPage() {
   // not fire a request per keystroke.
   const [typed, setTyped] = useState('');
 
-  // Ticked leads, by id. Kept across pages on purpose: picking three here and
-  // two on the next page, then rescoring all five, is the point.
-  const [picked, setPicked] = useState<string[]>([]);
-  // Memoized Set for efficient lookups
-  const pickedSet = useMemo(() => new Set(picked), [picked]);
+  // Ticked leads, by id. A Set, and kept across pages, sorts and filters on
+  // purpose: picking three here and two on the next page, then applying to all
+  // five, is the point. The bar says when the current filter hides some.
+  const [picked, setPicked] = useState<Set<string>>(() => new Set());
+  // Where the last plain click landed, for shift-click ranges.
+  const lastPickIndex = useRef<number | null>(null);
+  // What the selected ids actually are, for the "M eligible" count: status
+  // and whether a run is already attached. Fetched in the background; rows
+  // not fetched yet count as eligible and the server has the final say.
+  const [pickMeta, setPickMeta] = useState<Record<string, { status: string; applicationId: string | null }>>({});
+  // The ids matching the current filter, for the "hidden by the filter" note.
+  const [matchingIds, setMatchingIds] = useState<{ ids: Set<string>; total: number } | null>(null);
   const [cleaning, setCleaning] = useState(false);
 
   // Busy is two things, kept apart: an action name ('find', 'rescore', …)
@@ -196,6 +203,118 @@ export default function DiscoverPage() {
     onFetchOk: handleFetchOk,
   });
 
+  // The ordered ids on screen. A ref mirrors it so the pick handlers stay
+  // stable across renders and memoized rows are not invalidated.
+  const pageIds = leads.map((l) => l.id);
+  const pageIdsRef = useRef<string[]>([]);
+  pageIdsRef.current = pageIds;
+  const listRef = useRef<HTMLDivElement>(null);
+  const confirmOpen = useRef(false);
+
+  /**
+   * Tick or untick a row; shift-click ticks the range since the last click,
+   * in the direction the clicked row implies.
+   */
+  const pickLead = useCallback((id: string, shiftKey: boolean) => {
+    const visible = pageIdsRef.current;
+    const idx = visible.indexOf(id);
+    setPicked((prev) => {
+      const next = new Set(prev);
+      if (shiftKey && lastPickIndex.current !== null && idx >= 0) {
+        const from = Math.min(lastPickIndex.current, idx);
+        const to = Math.max(lastPickIndex.current, idx);
+        const select = !prev.has(id);
+        for (let i = from; i <= to; i++) {
+          const rowId = visible[i];
+          if (!rowId) continue;
+          if (select) next.add(rowId);
+          else next.delete(rowId);
+        }
+      } else if (next.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
+      }
+      return next;
+    });
+    if (idx >= 0) lastPickIndex.current = idx;
+  }, []);
+
+  // Which ids match the current filter: lets the bar say how many selected
+  // rows a filter change hides instead of silently dropping them.
+  useEffect(() => {
+    if (!ready) return;
+    let cancelled = false;
+    api<{ ids: string[]; total: number }>(`/api/leads?${queryString(view, 1)}&idsOnly=true`)
+      .then((r) => {
+        if (!cancelled) setMatchingIds({ ids: new Set(r.ids), total: r.total });
+      })
+      .catch(() => {
+        if (!cancelled) setMatchingIds(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [view, ready]);
+
+  // Status of the selected ids, debounced: a shift-click range is one fetch
+  // for the lot, not one per row.
+  useEffect(() => {
+    const ids = [...picked];
+    if (!ids.length) {
+      setPickMeta({});
+      return;
+    }
+    let cancelled = false;
+    const t = setTimeout(() => {
+      void (async () => {
+        const meta: Record<string, { status: string; applicationId: string | null }> = {};
+        try {
+          for (let i = 0; i < ids.length; i += 200) {
+            const chunk = ids.slice(i, i + 200);
+            const r = await api<{ leads: { id: string; status: string; applicationId: string | null }[] }>(
+              '/api/leads/by-ids',
+              { method: 'POST', body: JSON.stringify({ ids: chunk }) },
+            );
+            for (const l of r.leads) meta[l.id] = { status: l.status, applicationId: l.applicationId };
+          }
+        } catch {
+          return; // the count stays approximate; the server is the final check
+        }
+        if (!cancelled) setPickMeta(meta);
+      })();
+    }, 300);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
+  }, [picked]);
+
+  // Esc clears the selection; Cmd/Ctrl+A ticks this page, but only while the
+  // list has focus - in the search box it still means "select this text".
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const typing =
+        target instanceof HTMLInputElement
+          ? !['checkbox', 'radio', 'button', 'submit'].includes(target.type)
+          : target?.tagName === 'TEXTAREA' || target?.tagName === 'SELECT' || !!target?.isContentEditable;
+      if (e.key === 'Escape') {
+        if (typing || confirmOpen.current) return;
+        setPicked(new Set());
+        lastPickIndex.current = null;
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'a' && !typing && listRef.current?.contains(document.activeElement)) {
+        e.preventDefault();
+        const page = pageIdsRef.current;
+        setPicked((prev) => new Set([...prev, ...page]));
+      }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, []);
+
   // Refs to track search start time for the progress poll
   const searchSince = useRef(0);
   // AbortController for cancelling any in-progress watchFindRun
@@ -220,6 +339,8 @@ export default function DiscoverPage() {
     reload: load,
     setBusyAction,
   });
+  // The keyboard handler skips Escape while the confirm dialog owns it.
+  confirmOpen.current = autoApply.confirmAuto !== null;
 
   // Ref for the More menu to close it on item click
   const menuRef = useRef<HTMLDetailsElement>(null);
@@ -246,12 +367,8 @@ export default function DiscoverPage() {
     if (patch.q !== undefined) setTyped(patch.q);
     setView((v) => ({ ...v, ...patch }));
     setPage(1);
-    // Picks belong to the list they were ticked on. Once a filter, search or
-    // tab changes, ticked jobs can leave the screen while staying in `picked`,
-    // and auto-apply works from ids — so it would submit jobs the user can no
-    // longer see. Paging keeps picks (setPage, not change); everything else
-    // clears them.
-    setPicked([]);
+    // The selection is deliberately kept: it is a set of lead ids, not of
+    // rows, and the bar reports how many the new filter hides.
   }
 
   /** A column header: sort by it, or flip the arrow when it already is. */
@@ -263,14 +380,6 @@ export default function DiscoverPage() {
   // Clear lead errors when switching tabs (status changes)
   useEffect(() => {
     setLeadErrors({});
-  }, [view.status]);
-
-  // Picks can't outlive a status change either: change() clears them, and
-  // this covers the initial view restored from the address bar or storage.
-  useEffect(() => {
-    if (view.status !== 'NEW') {
-      setPicked([]);
-    }
   }, [view.status]);
 
   useEffect(() => {
@@ -457,7 +566,13 @@ export default function DiscoverPage() {
       const { run } = await api<{ run: FindRun | null }>('/api/discovery/find/status');
       if (!run || run.id !== runId) throw new Error('The search was superseded by a newer run.');
       if (run.status === 'done' && run.report) return run.report;
-      if (run.status === 'failed') throw new Error(run.error ?? 'The search failed.');
+      if (run.status === 'failed') {
+        // Carry the server's code so friendlyError can explain it; the message
+        // is already the short, safe one, never raw driver text.
+        const failure = new Error(run.error ?? 'The search failed.') as Error & { code?: string };
+        failure.code = run.errorCode ?? undefined;
+        throw failure;
+      }
       if (run.status === 'interrupted') {
         throw new Error('The server restarted in the middle of the search. Retry to pick up where it stopped.');
       }
@@ -516,20 +631,57 @@ export default function DiscoverPage() {
     if (last) void run(last.action, last);
   }
 
+  /** The header checkbox: tick every row on this page, or untick them. */
   function toggleAllPicks() {
-    if (allPicked) {
-      setPicked((p) => p.filter((id) => !pageIds.includes(id)));
-    } else {
-      setPicked((p) => [...new Set([...p, ...pageIds])]);
-    }
+    const page = pageIdsRef.current;
+    setPicked((prev) => {
+      const next = new Set(prev);
+      const all = page.length > 0 && page.every((id) => prev.has(id));
+      for (const id of page) {
+        if (all) next.delete(id);
+        else next.add(id);
+      }
+      return next;
+    });
   }
 
   function clearPicks() {
-    setPicked([]);
+    setPicked(new Set());
+    lastPickIndex.current = null;
+  }
+
+  /**
+   * "Select all 439 matching": fetch the ids behind the filter rather than
+   * paging through full rows. The server caps the reply at the bulk-apply
+   * limit, so with more matches the bar says only the first N can go.
+   */
+  async function selectAllMatching() {
+    setBusyAction('select-all');
+    try {
+      const r = await api<{ ids: string[]; total: number }>(`/api/leads?${queryString(view, 1)}&idsOnly=true`);
+      setPicked((prev) => new Set([...prev, ...r.ids]));
+      if (r.total > r.ids.length) {
+        setNotice({
+          type: 'info',
+          text: `Selected the first ${r.ids.length} of ${r.total} matching jobs - one bulk apply queues at most ${BULK_APPLY_CAP}.`,
+        });
+      }
+    } catch (e) {
+      const { detail: text, raw } = describeError(e);
+      setNotice({ type: 'bad', text, raw });
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  /** Drop the selected ids the current filter hides, keeping the rest. */
+  function clearHiddenPicks() {
+    if (!matchingIds) return;
+    setPicked((prev) => new Set([...prev].filter((id) => matchingIds.ids.has(id))));
   }
 
   // ---- per-job actions ---------------------------------------------------------
-  async function decide(lead: Lead, action: 'apply' | 'shortlist' | 'applied') {
+  const decide = useCallback(async (lead: Lead, action: 'apply' | 'shortlist' | 'applied') => {
     setBusyLeadId(lead.id);
     setLeadErrors(({ [lead.id]: _, ...rest }) => rest);
     // Open the tab now, inside the click, so the popup blocker allows it;

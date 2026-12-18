@@ -230,23 +230,26 @@ export function authResultToBoolean(
  * Facts are stored with specific keys:
  * - 'work_rights.citizenships': JSON array of ISO codes: '["IN", "GB"]'
  * - 'work_rights.residence': ISO country code: 'IN'
- * - 'work_rights.permits': JSON array of permit objects: '[{"country":"US","type":"H-1B","expiresOn":"2027-12-31","employerLocked":true}]'
+ * - 'work_rights.permits': JSON array of permit objects
  *
- * If any required fact is missing, returns null (cannot determine rights).
+ * The candidate form saves a single country under 'citizenship.country' and
+ * the residence on the profile itself, so both shapes are read. If no
+ * citizenship or residence can be determined, returns null.
  */
-export function extractWorkRights(facts: ProfileFact[]): WorkRights | null {
+export function extractWorkRights(facts: ProfileFact[], residenceHint?: string | null): WorkRights | null {
   const citizenshipsFact = facts.find((f) => f.key === 'work_rights.citizenships');
   const residenceFact = facts.find((f) => f.key === 'work_rights.residence');
   const permitsFact = facts.find((f) => f.key === 'work_rights.permits');
 
-  if (!citizenshipsFact || !residenceFact) {
-    return null;
-  }
-
   try {
-    const citizenships = JSON.parse(citizenshipsFact.value) as string[];
-    const residenceCountry = residenceFact.value;
-    const permits = permitsFact ? (JSON.parse(permitsFact.value) as WorkPermit[]) : [];
+    const citizenships = citizenshipsFact
+      ? (JSON.parse(citizenshipsFact.value) as string[])
+      : (() => {
+          const country = countryFromText(facts.find((f) => f.key === 'citizenship.country')?.value);
+          return country ? [country.code] : [];
+        })();
+    const residenceCountry =
+      residenceFact?.value ?? countryFromText(residenceHint)?.code;
 
     // Validate the data structure
     if (!Array.isArray(citizenships) || citizenships.length === 0) {
@@ -255,6 +258,7 @@ export function extractWorkRights(facts: ProfileFact[]): WorkRights | null {
     if (!residenceCountry || typeof residenceCountry !== 'string') {
       return null;
     }
+    const permits = permitsFact ? (JSON.parse(permitsFact.value) as WorkPermit[]) : [];
     if (!Array.isArray(permits)) {
       return null;
     }

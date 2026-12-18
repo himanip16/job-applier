@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { access } from 'node:fs/promises';
 import type { AtsAdapter } from '../ats/types.js';
 import { bus } from '../lib/events.js';
 import { attachFile, fileBoxShowsFile } from '../browser/fill.js';
@@ -8,7 +9,7 @@ import { writeCoverLetterFile } from './runLog.js';
 import { writeCoverLetter } from './coverLetterService.js';
 
 export async function attachStepFiles(
-  { applicationId, page, adapter, resume, ctx }: WalkContext,
+  { applicationId, page, adapter, app, resume, ctx }: WalkContext,
   state: WalkState,
   { resume: resumeInput, coverLetter: coverInput }: ReturnType<AtsAdapter['fileInputs']>,
 ): Promise<boolean> {
@@ -23,16 +24,43 @@ export async function attachStepFiles(
         !(await fileBoxShowsFile(page, resumeInput.selector, resume?.filename ?? ''))));
   if (resumeInput && resumeWanted) {
     if (!resume) throw new Error('This form wants a resume and none is uploaded to your profile.');
+    // A resume row can outlive its file (storage cleaned, database restored
+    // from a backup). Playwright would raise a bare ENOENT halfway through the
+    // form, so check first and fall back to another uploaded resume that still
+    // exists on disk.
+    let chosen = resume;
+    if (!(await exists(path.resolve(chosen.path)))) {
+      for (const candidate of app.profile.resumes) {
+        if (candidate.id === resume.id || !candidate.path) continue;
+        if (await exists(path.resolve(candidate.path))) {
+          chosen = candidate;
+          break;
+        }
+      }
+    }
+    if (!(await exists(path.resolve(chosen.path)))) {
+      throw new Error(
+        `The file for your resume "${resume.filename}" is missing from storage. ` +
+          'Re-upload it, or make another resume the default, then try again.',
+      );
+    }
+    if (chosen.id !== resume.id) {
+      await bus.emitEvent(
+        applicationId,
+        'LOG',
+        `The file for "${resume.filename}" is missing from storage, so "${chosen.filename}" was attached instead.`,
+      );
+    }
     // Some boards (Okta's) hide the real input behind their own uploader.
-    if (adapter.attachFile) await adapter.attachFile(page, resumeInput, path.resolve(resume.path));
-    else await attachFile(page, resumeInput.selector, path.resolve(resume.path));
+    if (adapter.attachFile) await adapter.attachFile(page, resumeInput, path.resolve(chosen.path));
+    else await attachFile(page, resumeInput.selector, path.resolve(chosen.path));
     state.resumeAttached = true;
     state.resumeStep = state.step;
     attached = true;
-    await bus.emitEvent(applicationId, 'FILE_ATTACHED', `Attached ${resume.filename}.`);
+    await bus.emitEvent(applicationId, 'FILE_ATTACHED', `Attached ${chosen.filename}.`);
     state.plan.push({
       fieldId: resumeInput.id, label: resumeInput.label, kind: 'FILE', required: resumeInput.required,
-      value: resume.filename, source: 'PROFILE', confidence: 1, filled: true,
+      value: chosen.filename, source: 'PROFILE', confidence: 1, filled: true,
     });
   }
   if (coverInput && coverLetter && !state.coverAttached) {
@@ -71,5 +99,14 @@ export async function prepareCoverLetter(
       jobTitle: meta.title,
       jobDescription: meta.descriptionText,
     });
+  }
+}
+
+async function exists(filePath: string): Promise<boolean> {
+  try {
+    await access(filePath);
+    return true;
+  } catch {
+    return false;
   }
 }

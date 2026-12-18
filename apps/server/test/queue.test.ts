@@ -113,4 +113,33 @@ describe('application queue capacity', () => {
     expect(runningIds()).toEqual([]);
     await expectNextApplicationToRun();
   });
+
+  it('does not abort a run parked on a person, and clears the timer when the run ends', async () => {
+    vi.useFakeTimers();
+    try {
+      let finish!: () => void;
+      const work = new Promise<void>(resolve => { finish = resolve; });
+      let signal!: AbortSignal;
+      mocks.run.mockImplementation((_id: string, runSignal: AbortSignal) => {
+        signal = runSignal;
+        return work;
+      });
+      // First read: the parked check while waiting. Later reads: a run that
+      // would be aborted if the timer outlived it.
+      mocks.result
+        .mockResolvedValueOnce({ status: 'NEEDS_HUMAN' })
+        .mockResolvedValue({ status: 'FILLING', nextRetryAt: null });
+
+      await pumpQueue();
+      await vi.advanceTimersByTimeAsync(31 * 60_000);
+      expect(signal.aborted).toBe(false);
+
+      finish();
+      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(31 * 60_000);
+      expect(signal.aborted).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

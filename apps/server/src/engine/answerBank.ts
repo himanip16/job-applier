@@ -71,9 +71,14 @@ export async function findAnswer(args: {
     where: { profileId: args.profileId, normalizedLabel: normalized, ...scopeFilter },
     orderBy: [{ updatedAt: 'desc' }],
   });
-  const usableExact = exact.find((a) => legacy(a) && optionsCompatible(a.options as FieldOption[] | null, args.options));
+  const sameWording = exact.filter((a) => legacy(a));
+  const usableExact = sameWording.find((a) => optionsCompatible(a.options as FieldOption[] | null, args.options));
   if (usableExact) return { answer: usableExact, similarity: 1, how: 'EXACT' };
   if (exactOnly) return null;
+  // The same question with a different option set (a new employer's dropdown
+  // has other entries). Return it anyway: the caller shapes the stored value
+  // onto this form's options and falls through if it cannot be mapped.
+  if (sameWording.length) return { answer: sameWording[0]!, similarity: 0.9, how: 'EXACT' };
 
   // Fuzzy: brute-force cosine over the profile's bank. An individual's bank is
   // a few hundred rows at most, so this needs no vector index or second

@@ -76,6 +76,8 @@ export const CANONICAL_QUESTIONS: CanonicalQuestion[] = [
     prompt: 'Phone number',
     kind: 'TEXT',
     patterns: [/^phone(?!\s*(ext|extension|type|device))/i, /mobile\s*(number|phone)/i, /telephone(?!\s*ext)/i, /contact number/i],
+    // "Phone Number" over a consent radio is an SMS opt-in, not the number.
+    negativePatterns: [/consent/i, /text\s*message/i, /\bsms\b/i, /opt[- ]?in/i],
   },
   {
     // Workday's optional "Phone Extension". Left blank unless you saved one;

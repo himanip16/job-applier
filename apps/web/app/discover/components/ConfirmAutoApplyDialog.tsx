@@ -85,6 +85,11 @@ export function ConfirmAutoApplyDialog({
           question it cannot answer from your profile, a captcha, a sign-in — is set aside and the rest
           carry on.
         </p>
+        {confirm.overCap ? (
+          <p className="small" style={{ margin: '0 0 .4rem', color: '#b45309' }}>
+            Only the first {count} will be queued; the other {confirm.overCap} stay selected.
+          </p>
+        ) : null}
         {leads.length > 0 && (
           <div className={styles.modalList}>
             <p className="muted" style={{ margin: '0 0 0.5rem' }}>

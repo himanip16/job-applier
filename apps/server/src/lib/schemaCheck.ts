@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { config } from './config.js';
 import { prisma } from './db.js';
@@ -90,6 +90,58 @@ export async function checkTablesExist(): Promise<{ ok: boolean; message?: strin
   }
 }
 
+/** Migration folders on disk that the database has not recorded as applied. */
+export function pendingMigrations(available: string[], applied: string[]): string[] {
+  const done = new Set(applied);
+  return available.filter((dir) => !done.has(dir));
+}
+
+/**
+ * Have all the migrations in prisma/migrations been applied?
+ *
+ * The client and schema can be ahead of the database after pulling a branch:
+ * the column is in schema.prisma, the generated client expects it, and the
+ * first query that touches it fails in the middle of a search with a Prisma
+ * error. Comparing the migration folders with `_prisma_migrations` turns that
+ * into one sentence at boot.
+ *
+ * Databases created with `db push` have no `_prisma_migrations` table at all;
+ * there is nothing to compare, so they are left to the table check.
+ */
+export async function checkMigrationsApplied(): Promise<{ ok: boolean; pending: string[]; message?: string }> {
+  let dirs: string[];
+  try {
+    const entries = await readdir(path.join(config.repoRoot, 'prisma', 'migrations'), { withFileTypes: true });
+    dirs = entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort();
+  } catch {
+    // No migrations folder - nothing to check.
+    return { ok: true, pending: [] };
+  }
+  if (!dirs.length) return { ok: true, pending: [] };
+
+  let applied: string[];
+  try {
+    const rows = await prisma.$queryRaw<Array<{ migration_name: string }>>`
+      SELECT migration_name FROM "_prisma_migrations"
+      WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL
+    `;
+    applied = rows.map((row) => row.migration_name);
+  } catch {
+    // No migration history (db push) or no connection yet - say nothing here.
+    return { ok: true, pending: [] };
+  }
+
+  const pending = pendingMigrations(dirs, applied);
+  if (!pending.length) return { ok: true, pending: [] };
+  return {
+    ok: false,
+    pending,
+    message:
+      `The database has ${pending.length === 1 ? 'a pending migration' : 'pending migrations'} (${pending.join(', ')}). ` +
+      'Run `pnpm prisma migrate deploy` before starting the server.',
+  };
+}
+
 /**
  * The first thing wrong with the install, as one actionable sentence.
  *
@@ -103,6 +155,8 @@ export async function schemaProblem(): Promise<string | null> {
   if (!client.ok) return client.message!;
   const tables = await checkTablesExist();
   if (!tables.ok) return tables.message!;
+  const migrations = await checkMigrationsApplied();
+  if (!migrations.ok) return migrations.message!;
   return null;
 }
 

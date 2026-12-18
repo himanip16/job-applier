@@ -75,12 +75,14 @@ export async function applyResumeToProfile(profileId: string, resumeText: string
     }
   }
 
-  if (Object.keys(data).length) {
-    await prisma.profile.update({ where: { id: profileId }, data });
-  }
-  if (extracted) await replaceHistoryFacts(profileId, extracted);
-
-  const focus = await syncSearchFocus(profileId, resumeText, extracted);
+  // One transaction for the profile row, its history and the search focus: a
+  // failed fact write must not leave a summary that describes a history nobody
+  // stored, and the skills cannot be missed while everything else commits.
+  const focus = await prisma.$transaction(async (tx) => {
+    if (Object.keys(data).length) await tx.profile.update({ where: { id: profileId }, data });
+    if (extracted) await mergeHistoryFacts(tx, profileId, extracted);
+    return syncSearchFocus(tx, profileId, resumeText, extracted);
+  });
   if (focus.length) reported.add('job search focus');
 
   return {
@@ -93,10 +95,9 @@ export async function applyResumeToProfile(profileId: string, resumeText: string
 }
 
 /** One history entry as the `employment.1` / `education.1` fact the engine reads. */
-function historyFact(profileId: string, kind: 'employment' | 'education', index: number, parts: string[]) {
+function historyFact(kind: 'employment' | 'education', index: number, parts: string[]) {
   const label = kind === 'employment' ? 'Experience' : 'Education';
   return {
-    profileId,
     key: `${kind}.${index + 1}`,
     label: `${label} ${index + 1}`,
     value: parts.join(' | '),
@@ -104,19 +105,43 @@ function historyFact(profileId: string, kind: 'employment' | 'education', index:
   };
 }
 
+export interface HistoryMerge {
+  /** Derived rows written from the resume. */
+  written: number;
+  /** Rows left untouched because the candidate edited them. */
+  kept: number;
+  /** Surplus derived rows removed because the resume no longer lists them. */
+  removed: number;
+}
+
 /**
- * Rewrite the employment/education facts from an extraction, keeping the
- * numbering contiguous. A kind with no entries in the new resume is left
- * alone: an extraction that found nothing should not erase a filled history.
+ * The one model the merge touches. `Pick` rather than `Prisma.TransactionClient`
+ * because the transaction handle of an extended client is not assignable to
+ * the base one, and the merge needs nothing else from it.
  */
-export async function replaceHistoryFacts(
+type FactClient = Pick<typeof prisma, 'profileFact'>;
+
+/**
+ * Merge a resume's history into the profile facts without trampling edits.
+ *
+ * `employment.N` / `education.N` are derived rows, but the profile form lets
+ * the candidate edit them, and that edit marks the row `userEdited`. From then
+ * on the row belongs to the candidate: the merge skips it, even when the
+ * resume's entry at that position changed or disappeared. A kind with no
+ * entries in the new resume is left alone entirely - an extraction that found
+ * nothing should not erase a filled history.
+ *
+ * Runs on the caller's transaction so the profile update and its history
+ * commit (or fail) together.
+ */
+export async function mergeHistoryFacts(
+  tx: FactClient,
   profileId: string,
   info: Pick<ExtractedResumeInfo, 'experience' | 'education'>,
-): Promise<void> {
-  const tasks: Prisma.PrismaPromise<unknown>[] = [];
+): Promise<HistoryMerge> {
+  const entries: Array<ReturnType<typeof historyFact>> = [];
 
   if (info.experience.length) {
-    tasks.push(prisma.profileFact.deleteMany({ where: { profileId, key: { startsWith: 'employment.' } } }));
     info.experience.forEach((exp, i) => {
       const parts: string[] = [];
       if (exp.company) parts.push(`Company: ${exp.company}`);
@@ -126,12 +151,11 @@ export async function replaceHistoryFacts(
       if (exp.isCurrent) parts.push('End: Present');
       else if (exp.endDate) parts.push(`End: ${exp.endDate}`);
       if (exp.description) parts.push(`Description: ${exp.description}`);
-      if (parts.length) tasks.push(prisma.profileFact.create({ data: historyFact(profileId, 'employment', i, parts) }));
+      if (parts.length) entries.push(historyFact('employment', i, parts));
     });
   }
 
   if (info.education.length) {
-    tasks.push(prisma.profileFact.deleteMany({ where: { profileId, key: { startsWith: 'education.' } } }));
     info.education.forEach((edu, i) => {
       const parts: string[] = [];
       if (edu.institution) parts.push(`School: ${edu.institution}`);
@@ -142,18 +166,76 @@ export async function replaceHistoryFacts(
       if (edu.endDate) parts.push(`End: ${edu.endDate}`);
       if (edu.gpa) parts.push(`CGPA: ${edu.gpa}`);
       if (edu.honors) parts.push(`Honors: ${edu.honors}`);
-      if (parts.length) tasks.push(prisma.profileFact.create({ data: historyFact(profileId, 'education', i, parts) }));
+      if (parts.length) entries.push(historyFact('education', i, parts));
     });
   }
 
-  if (tasks.length) await prisma.$transaction(tasks);
+  const prefixes = [
+    ...(info.experience.length ? ['employment.'] : []),
+    ...(info.education.length ? ['education.'] : []),
+  ];
+  if (!prefixes.length) return { written: 0, kept: 0, removed: 0 };
+
+  const existing = await tx.profileFact.findMany({
+    where: { profileId, OR: prefixes.map((prefix) => ({ key: { startsWith: prefix } })) },
+    select: { key: true, userEdited: true },
+  });
+  const edited = new Set(existing.filter((f) => f.userEdited).map((f) => f.key));
+
+  let written = 0;
+  let kept = 0;
+  let removed = 0;
+
+  for (const entry of entries) {
+    if (edited.has(entry.key)) {
+      kept += 1;
+      continue;
+    }
+    await tx.profileFact.upsert({
+      where: { profileId_key: { profileId, key: entry.key } },
+      create: { ...entry, profileId },
+      update: { label: entry.label, value: entry.value, kind: entry.kind },
+    });
+    written += 1;
+  }
+
+  // A shorter resume leaves trailing history rows behind; they are derived, so
+  // drop them - unless the candidate edited them.
+  const wanted = new Set(entries.map((entry) => entry.key));
+  for (const fact of existing) {
+    if (wanted.has(fact.key)) continue;
+    if (fact.userEdited) {
+      kept += 1;
+      continue;
+    }
+    await tx.profileFact.delete({ where: { profileId_key: { profileId, key: fact.key } } });
+    removed += 1;
+  }
+
+  return { written, kept, removed };
+}
+
+/**
+ * `mergeHistoryFacts` in its own transaction, for callers that have nothing
+ * else to commit with it.
+ */
+export async function replaceHistoryFacts(
+  profileId: string,
+  info: Pick<ExtractedResumeInfo, 'experience' | 'education'>,
+): Promise<HistoryMerge> {
+  if (!info.experience.length && !info.education.length) {
+    return { written: 0, kept: 0, removed: 0 };
+  }
+  return prisma.$transaction((tx) => mergeHistoryFacts(tx, profileId, info));
 }
 
 /**
  * Keep the job-search focus in step with the resume: the most recent titles
  * name the roles, and the resume's strongest skills become the focus areas.
+ * A row the candidate edited by hand is left alone, like any other fact.
  */
 async function syncSearchFocus(
+  tx: FactClient,
   profileId: string,
   resumeText: string,
   extracted: ExtractedResumeInfo | null,
@@ -170,12 +252,19 @@ async function syncSearchFocus(
   if (secondary && secondary !== primary) updates.push(['preference.secondary_role', 'Also consider', secondary]);
   if (skills.length) updates.push(['preference.target_skills', 'Skills or focus areas', skills.join(', ')]);
 
+  const written: string[] = [];
   for (const [key, label, value] of updates) {
-    await prisma.profileFact.upsert({
+    const existing = await tx.profileFact.findUnique({
+      where: { profileId_key: { profileId, key } },
+      select: { userEdited: true },
+    });
+    if (existing?.userEdited) continue;
+    await tx.profileFact.upsert({
       where: { profileId_key: { profileId, key } },
       update: { value },
       create: { profileId, key, label, value, kind: 'TEXT' },
     });
+    written.push(key);
   }
-  return updates.map(([key]) => key);
+  return written;
 }

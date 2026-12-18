@@ -8,7 +8,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { prisma } from '../../../lib/db.js';
-import { listLeads } from '../../../discovery/leadListing.js';
+import { listLeadIds, listLeads } from '../../../discovery/leadListing.js';
 import { cleanQuery } from '../../../discovery/leadQuery.js';
 import { backCheck } from '../../../discovery/backCheck.js';
 import { companyDirectory } from '../../../discovery/topCompanies.js';
@@ -47,15 +47,24 @@ const LeadQuery = z.object({
   excludeSenior: seniorFlag,
   hiring: flag,
   maxYears: optionalNumber,
+  // Ids only: the selection UI needs the ids behind a filter, not the rows.
+  idsOnly: flag,
 });
 
 export function registerLeadListingRoutes(app: FastifyInstance, requireProfile: RequireProfile) {
   app.get('/api/leads', async (req, reply) => {
     const profile = await requireProfile(req, reply);
     if (!profile) return;
-    const query = LeadQuery.parse(req.query ?? {});
+    const { idsOnly, ...query } = LeadQuery.parse(req.query ?? {});
     const cleaned = cleanQuery(query);
-    const result = await listLeads(profile.id, { ...cleaned, city: cleaned.city || undefined, company: cleaned.company || undefined, tier: cleaned.tier || undefined });
+    const listQuery = { ...cleaned, city: cleaned.city || undefined, company: cleaned.company || undefined, tier: cleaned.tier || undefined };
+    if (idsOnly) {
+      // One light read for "select all matching": no page, no facets, no
+      // back-checking, and capped at what a bulk apply can queue anyway.
+      const { ids, total } = await listLeadIds(profile.id, listQuery, MAX_APPLY_BATCH);
+      return { ids, total };
+    }
+    const result = await listLeads(profile.id, listQuery);
     // A posting that has closed since it was found is not listed: the shown
     // cards are back-checked, and the ones found closed are removed.
     if (cleaned.status === 'NEW' || cleaned.status === 'SHORTLISTED') {

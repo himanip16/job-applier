@@ -202,7 +202,7 @@ export function CommonQuestions() {
                             />
                             <span className={s.toggleSlider} />
                           </span>
-                          <span className={s.rememberText}>Remember</span>
+                          <span className={s.rememberText}>Save to library</span>
                         </label>
                         {renderSaveStatus(saveStates[q.key], () => save(q.key, q.label, currentValue))}
                       </div>

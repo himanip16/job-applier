@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, type Dispatch, type SetStateAction } from 'react';
 import { api, ApiError } from '../../../lib/api';
 import { describeError } from '../../../lib/errors';
 import type { ApplyPrefs } from '../components/ApplyPreferences';
@@ -12,25 +12,23 @@ import { queryString, type View } from '../view';
 export const AUTO_APPLY_MIN_MATCH = 70;
 
 /**
- * One click must never queue an unbounded number of unattended submissions.
- * 50 is a batch a person can still plausibly mean, and the confirm dialog
- * names the exact count before anything is queued.
+ * The most one bulk apply queues - the server's own cap on
+ * /api/leads/apply-bulk. Selecting more is allowed; the bar and the confirm
+ * dialog say that only the first `cap` go out and the rest stay selected.
  */
-export const BULK_APPLY_CAP = 50;
+export const BULK_APPLY_CAP = 500;
+
+/** /api/leads/by-ids takes at most this many ids per request. */
+const BY_IDS_CHUNK = 200;
 
 export interface ConfirmAutoApply {
   ids: string[];
   /** What the dialog titles itself with: "12 ticked jobs", "34 jobs at 70%+ match". */
   which: string;
   leads?: Lead[];
+  /** How many ticked jobs the cap leaves out; they stay selected after. */
+  overCap?: number;
 }
-
-/**
- * Failures that re-ticking would not fix: the job already has a run, or it
- * needs a human. Everything else stays ticked so a retry is one click away.
- * The server sends a code for each failure; the wording is free to change.
- */
-const NON_RETRYABLE = new Set(['ALREADY_APPLIED', 'IN_PROGRESS', 'NEEDS_HUMAN']);
 
 export interface AutoApplyDeps {
   prefs: ApplyPrefs;
@@ -40,7 +38,7 @@ export interface AutoApplyDeps {
   view: View;
   setNotice: (notice: NoticeData | null) => void;
   setLeadErrors: (errors: Record<string, string>) => void;
-  setPicked: (ids: string[]) => void;
+  setPicked: Dispatch<SetStateAction<Set<string>>>;
   reload: () => Promise<void>;
   setBusyAction: (action: string | null) => void;
 }
@@ -91,18 +89,30 @@ export function useAutoApply({
     if (!batch.length) return;
     setBusyAction('collect');
     setNotice(null);
-    // Fetch all picked leads from the server (not just current page)
-    api<{ leads: Lead[] }>('/api/leads/by-ids', {
-      method: 'POST',
-      body: JSON.stringify({ ids: batch }),
-    })
-      .then((r) => {
-        const allIds = r.leads.map((l) => l.id);
+    // by-ids has its own, smaller cap: fetch the batch in chunks.
+    const chunks: string[][] = [];
+    for (let i = 0; i < batch.length; i += BY_IDS_CHUNK) chunks.push(batch.slice(i, i + BY_IDS_CHUNK));
+    Promise.all(
+      chunks.map((chunk) =>
+        api<{ leads: Lead[] }>('/api/leads/by-ids', {
+          method: 'POST',
+          body: JSON.stringify({ ids: chunk }),
+        }),
+      ),
+    )
+      .then((pages) => {
+        const leads = pages.flatMap((r) => r.leads);
+        const allIds = leads.map((l) => l.id);
         const which =
           ids.length > BULK_APPLY_CAP
             ? `the first ${allIds.length} of ${ids.length} ticked jobs`
             : `${allIds.length} ticked job${allIds.length === 1 ? '' : 's'}`;
-        setConfirmAuto({ ids: allIds, which, leads: r.leads });
+        setConfirmAuto({
+          ids: allIds,
+          which,
+          leads,
+          overCap: Math.max(0, ids.length - allIds.length) || undefined,
+        });
       })
       .catch((e) => {
         const described = describeError(e);
@@ -212,17 +222,19 @@ export function useAutoApply({
       autoTailorResume: prefs.tailorResume,
     };
     let failed: Record<string, ApplyBulkFailure> = {};
+    let queuedIds = new Set<string>();
     let atOnce: number | null = null;
-    let alreadyInProgress = 0;
     setApplying(`Queuing ${ids.length} job${ids.length === 1 ? '' : 's'}…`);
     try {
-      const r = await api<{ failed: ApplyBulkFailure[]; concurrency: number; waiting: number }>(
-        '/api/leads/apply-bulk',
-        { method: 'POST', body: JSON.stringify({ ...options, ids }) },
-      );
+      const r = await api<{
+        queued: { id: string; applicationId: string }[];
+        failed: ApplyBulkFailure[];
+        concurrency: number;
+        waiting: number;
+      }>('/api/leads/apply-bulk', { method: 'POST', body: JSON.stringify({ ...options, ids }) });
       failed = Object.fromEntries(r.failed.map((f) => [f.id, f]));
+      queuedIds = new Set(r.queued.map((q) => q.id));
       atOnce = r.concurrency;
-      alreadyInProgress = r.waiting;
     } catch (e) {
       setApplying(null);
       const described = describeError(e);
@@ -240,12 +252,16 @@ export function useAutoApply({
     setApplying(null);
     const failedIds = Object.keys(failed);
     setLeadErrors(Object.fromEntries(failedIds.map((id) => [id, failed[id]?.error ?? 'Could not queue it.'])));
-    // Keep only genuinely retryable failures selected: the ones that need a
-    // human, are already running, or were already submitted would just fail
-    // the same way again.
-    const retryableIds = failedIds.filter((id) => !NON_RETRYABLE.has(failed[id]?.code ?? ''));
-    setPicked(retryableIds);
-    const ok = ids.length - failedIds.length;
+    // Clear what was queued; keep what was skipped or failed ticked, so a
+    // retry is one click. Ids the cap left out were never sent and stay too.
+    setPicked((prev) => {
+      const next = new Set(prev);
+      for (const id of ids) next.delete(id);
+      for (const id of ids) if (!queuedIds.has(id)) next.add(id);
+      return next;
+    });
+    const ok = queuedIds.size;
+    const skipped = ids.length - ok - failedIds.length;
     // Build the message from actual counts
     const parts: string[] = [];
     if (ok > 0) {
@@ -253,8 +269,8 @@ export function useAutoApply({
       if (atOnce) parts.push(`${atOnce} run at a time.`);
       parts.push('You can leave this page. Follow along on Runs.');
     }
-    if (alreadyInProgress > 0) {
-      parts.push(`${alreadyInProgress} already in progress.`);
+    if (skipped > 0) {
+      parts.push(`${skipped} already in progress or skipped.`);
     }
     if (failedIds.length > 0) {
       parts.push(`${failedIds.length} could not be queued — see the rows below.`);

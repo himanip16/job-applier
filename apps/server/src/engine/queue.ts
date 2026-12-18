@@ -5,6 +5,7 @@ import { give, tryTake, runningIds, CONCURRENCY } from './slots.js';
 import { tailorForApplication } from './tailorForApplication.js';
 import { scheduleRetry } from './applicationReliability.js';
 import { logger } from '../lib/logger.js';
+import { config } from '../lib/config.js';
 import { assertWorker, workerId } from '../automation/workerLease.js';
 import { retryableFailure } from '../automation/policy.js';
 import { isEmergencyKillSwitchActive } from './killSwitch.js';
@@ -103,6 +104,14 @@ export async function pumpQueue(): Promise<void> {
   } finally { pumping = false; }
 }
 
+/**
+ * States where the run is waiting on a person or finishing a submit, not
+ * driving the browser. The run timeout must not abort these: the wait has its
+ * own timeout (humanGateTimeoutMs, TTL_SUBMITTING) and the browser slot is
+ * already released while waiting.
+ */
+const NOT_ABORTABLE = new Set(['REVIEW', 'NEEDS_INPUT', 'NEEDS_HUMAN', 'SUBMITTING']);
+
 async function execute(app: { id: string; profileId: string; tailorRequested: boolean }) {
   const startedAt = Date.now();
   logger.info(
@@ -110,7 +119,34 @@ async function execute(app: { id: string; profileId: string; tailorRequested: bo
     '[queue] Starting application execution',
   );
   const timeoutController = new AbortController();
-  const timeoutId = setTimeout(() => timeoutController.abort(), 5 * 60_000);
+  let timeoutId: NodeJS.Timeout | null = null;
+
+  // Reschedulable backstop for a hung browser. On each tick, look at what the
+  // run is doing: a run parked on a person is not stuck, so it gets another
+  // window instead of having its tab closed underneath the human.
+  const armTimeout = () => {
+    timeoutId = setTimeout(() => {
+      timeoutId = null;
+      void prisma.application.findUnique({ where: { id: app.id }, select: { status: true } })
+        .then((current) => {
+          if (current && NOT_ABORTABLE.has(current.status)) {
+            logger.debug({ applicationId: app.id, status: current.status }, '[queue] Run is waiting on a person; extending the time limit');
+            armTimeout();
+            return;
+          }
+          logger.warn(
+            { applicationId: app.id, status: current?.status, timeoutMs: config.applicationRunTimeoutMs },
+            '[queue] Application run exceeded its time limit; aborting',
+          );
+          timeoutController.abort();
+        })
+        .catch(() => timeoutController.abort());
+    }, config.applicationRunTimeoutMs);
+    timeoutId.unref();
+  };
+  armTimeout();
+
+  let run: Promise<void> | null = null;
   try {
     if (app.tailorRequested) {
       logger.info({ applicationId: app.id }, '[queue] Tailoring resume before execution');
@@ -122,14 +158,13 @@ async function execute(app: { id: string; profileId: string; tailorRequested: bo
       logger.warn({ applicationId: app.id }, '[queue] Kill switch became active before execution; stopping');
       return;
     }
-    // Wrap runApplication in a 5-minute timeout to prevent stuck browsers from holding slots forever
+    run = runApplication(app.id, timeoutController.signal);
     await Promise.race([
-      runApplication(app.id, timeoutController.signal),
+      run,
       new Promise<never>((_, reject) => {
-        timeoutId.unref();
         timeoutController.signal.addEventListener('abort', () => {
-          reject(new Error('Timed out after 5 minutes'));
-        });
+          reject(new Error('Application run timed out'));
+        }, { once: true });
       }),
     ]);
     // The runner records expected failures and may resolve normally.
@@ -146,6 +181,16 @@ async function execute(app: { id: string; profileId: string; tailorRequested: bo
       await scheduleRetry(app.id, result.blockedReason ?? 'Transient failure');
     }
   } catch (error) {
+    const timedOut = timeoutController.signal.aborted;
+    if (timedOut) {
+      // The abort closed the page; give the runner a moment to record its own
+      // outcome before deciding whether anything is left to reconcile. Writing
+      // over it here would lose a scheduled retry (the runner writes after us).
+      await Promise.race([
+        run?.catch(() => {}) ?? Promise.resolve(),
+        new Promise((resolve) => { setTimeout(resolve, 20_000).unref(); }),
+      ]);
+    }
     const current = await prisma.application.findUnique({ where: { id: app.id } });
     if (current && current.status !== 'SUBMITTED') {
       if (current.reconciliationRequired || current.status === 'SUBMITTING') {
@@ -155,6 +200,22 @@ async function execute(app: { id: string; profileId: string; tailorRequested: bo
         );
         await prisma.application.updateMany({ where: { id: app.id, executionOwner: workerId },
           data: { status: 'NEEDS_HUMAN', blockedReason: 'Submission may have completed. Confirm the outcome before retrying.' } });
+      } else if (timedOut) {
+        // Leave an outcome the runner already recorded alone; only keep its
+        // retry promise alive, or hand over a run that never stopped.
+        if (current.status === 'FAILED') {
+          if (!current.reconciliationRequired && retryableFailure(current.blockedReason ?? '')) {
+            logger.warn({ applicationId: app.id, reason: current.blockedReason }, '[queue] Failure is retryable; scheduling a retry');
+            await scheduleRetry(app.id, current.blockedReason ?? 'Transient failure');
+          }
+        } else if (!['CANCELLED', 'NEEDS_HUMAN', 'NEEDS_INPUT', 'REVIEW'].includes(current.status)) {
+          logger.warn(
+            { applicationId: app.id, status: current.status },
+            '[queue] Run did not stop after the time limit; handing to a human',
+          );
+          await prisma.application.updateMany({ where: { id: app.id, executionOwner: workerId },
+            data: { status: 'NEEDS_HUMAN', blockedReason: 'The run exceeded its time limit and did not stop cleanly. Check the browser and confirm the outcome.' } });
+        }
       } else {
         logger.error({ error, applicationId: app.id, durationMs: Date.now() - startedAt }, '[queue] Application execution failed');
         await prisma.application.updateMany({ where: { id: app.id, executionOwner: workerId }, data: { status: 'FAILED', blockedReason: String(error) } });
@@ -166,6 +227,7 @@ async function execute(app: { id: string; profileId: string; tailorRequested: bo
     }
     logger.error({ error, applicationId: app.id }, 'Application failed');
   } finally {
+    if (timeoutId) clearTimeout(timeoutId);
     try {
       const result = await prisma.application.findUnique({ where: { id: app.id } });
       await prisma.application.updateMany({ where: { id: app.id, executionOwner: workerId },

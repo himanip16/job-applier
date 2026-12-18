@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { answerForQuestion, questionKey, type QueueQuestion } from '@ja/shared';
+import { answerForQuestion, matchCanonical, questionKey, type QueueQuestion } from '@ja/shared';
 import { prisma, type Prisma } from '../lib/db.js';
 import { rememberAnswer } from '../engine/answerBank.js';
 import { resumeAfterAnswers } from '../engine/resumeAfterAnswers.js';
@@ -51,8 +51,11 @@ async function applyAnswer(profileId: string, rows: Row[], key: string, value: s
   if (mapped.some(m => m.value === null)) throw new Error('Choose an available answer for this question.');
   if (remember) {
     const q = matches[0]!;
+    // Save under the rule's canonical key when there is one ("contact.phone"),
+    // not the form-specific key: the next application then matches it in the
+    // canonical tier without waiting for identical wording and options.
     await rememberAnswer({
-      profileId, canonicalKey: key, rawLabel: q.rawLabel, value,
+      profileId, canonicalKey: matchCanonical(q.rawLabel)?.key ?? key, rawLabel: q.rawLabel, value,
       displayValue: Array.isArray(value) ? value.join(', ') : value,
       fieldKind: q.fieldKind, options: field(q).options ?? undefined,
       source: 'USER', confidence: 1,

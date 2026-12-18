@@ -134,6 +134,8 @@ export interface FindRun {
   } | null;
   report: SearchReport | null;
   error: string | null;
+  /** Stable code for a failed run, e.g. DB_SCHEMA_MISMATCH. Older servers omit it. */
+  errorCode?: string | null;
 }
 
 export interface Company {

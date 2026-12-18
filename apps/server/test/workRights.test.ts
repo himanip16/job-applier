@@ -331,6 +331,30 @@ describe('extractWorkRights', () => {
     expect(result).toBeNull();
   });
 
+  it('reads the citizenship country and residence the candidate form saves', () => {
+    const facts: ProfileFact[] = [
+      {
+        id: '1',
+        profileId: 'profile1',
+        key: 'citizenship.country',
+        label: 'Citizenship country',
+        value: 'India',
+        kind: 'TEXT',
+        policy: 'DECLINE',
+        userEdited: false,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      },
+    ];
+
+    expect(extractWorkRights(facts, 'India')).toMatchObject({
+      citizenships: ['IN'],
+      residenceCountry: 'IN',
+    });
+    // Without a residence hint the same facts cannot place the person.
+    expect(extractWorkRights(facts)).toBeNull();
+  });
+
   it('handles missing permits (returns empty array)', () => {
     const facts: ProfileFact[] = [
       {

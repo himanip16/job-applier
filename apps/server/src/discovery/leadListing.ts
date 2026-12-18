@@ -61,7 +61,12 @@ export async function countWaitingLeads(profileId: string): Promise<number> {
   ).length;
 }
 
-export async function listLeads(profileId: string, query: LeadListQuery) {
+/**
+ * The matching set in list order: the SQL-expressible filters, then the ones
+ * and the ranking that need real rows. Shared by the paginated list and the
+ * ids-only read, so "select all matching" selects exactly what the list shows.
+ */
+async function rankLeads(profileId: string, query: LeadListQuery) {
   // ---- the SQL-expressible part ---------------------------------------------
   const where = buildWhereClause(profileId, query);
   const select = buildSelectClause(query);
@@ -107,9 +112,27 @@ export async function listLeads(profileId: string, query: LeadListQuery) {
   const literalOrder = ['posted', 'discovered', 'title', 'company', 'location'].includes(query.sort);
   const listed = query.company || literalOrder ? sorted : spreadByCompany(sorted);
 
+  return { where, listed, directory, reports };
+}
+
+/**
+ * Just the ids of the matching set, in list order, capped at `max`.
+ *
+ * "Select all N matching" needs the ids behind a filter without paying for
+ * full rows, page reads or facets. `total` is the uncapped count, so the UI
+ * can say when the cap is hiding some.
+ */
+export async function listLeadIds(profileId: string, query: LeadListQuery, max: number) {
+  const { listed } = await rankLeads(profileId, query);
+  return { ids: listed.slice(0, max).map((r) => r.id), total: listed.length };
+}
+
+export async function listLeads(profileId: string, query: LeadListQuery) {
+  const { where, listed, directory, reports } = await rankLeads(profileId, query);
+
   // Clamp rather than 404: deciding on the last lead of the last page would
   // otherwise land you on an empty one, which reads as "everything is gone".
-  const total = kept.length;
+  const total = listed.length;
   const pages = Math.max(1, Math.ceil(total / query.limit));
   const page = Math.min(query.page, pages);
   const pageIds = listed.slice((page - 1) * query.limit, page * query.limit).map((r) => r.id);

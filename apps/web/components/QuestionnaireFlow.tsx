@@ -241,7 +241,7 @@ export function QuestionnaireFlow({
                 onChange={(e) => setRemember(e.target.checked)}
               />
               <span className={s.track} aria-hidden />
-              Remember for future applications
+              Save to library for future applications
             </label>
             {onNavigateToLibrary && (
               <button className={s.link} onClick={onNavigateToLibrary}>

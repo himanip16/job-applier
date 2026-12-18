@@ -24,20 +24,46 @@ const TIMEOUT_MS = 15_000;
 /** What closed postings say on the page, across the sites seen so far. */
 const CLOSED_TEXT = [
   /no longer (?:accepting|taking) applications/i,
-  /(?:job|position|posting|opening|role|requisition|vacancy)(?: you(?:'re| are) looking for)? (?:is |has been )?no longer (?:available|open|active|posted|listed)/i,
-  /(?:job|position|posting|opening|role|requisition|vacancy) (?:is )?(?:not|no longer) (?:available|found)\b(?! in your)/i,
+  // "job is no longer available", "the job you're looking for is not available", ...
+  /(?:job|position|posting|opening|role|requisition|vacancy)(?: you(?:'re| are) looking for)? (?:is |has been )?(?:not|no longer) (?:available|open|active|posted|listed|found)\b(?! in your)/i,
   /(?:job|position|posting|opening|role|requisition|vacancy) (?:has|have) (?:been )?(?:closed|filled|expired|removed|archived)/i,
   /(?:job|position|posting|opening|role|requisition|vacancy) (?:is|was) (?:closed|filled|expired)/i,
-  /(?:this|the) (?:job|position|posting|opening|role) (?:does not|doesn't|no longer) exists?/i,
+  /(?:this|the) (?:job|position|posting|opening|role)(?: you(?:'re| are) looking for)? (?:does not|doesn't|no longer) exists?/i,
   /applications (?:for this (?:job|role|position) )?(?:are|have) (?:now )?closed/i,
   /job (?:not found|expired)/i,
   /this job is unavailable/i,
+  /(?:there are|has|have) no (?:current )?(?:openings|open positions|jobs)\b/i,
 ];
+
+/**
+ * Generic "this page is gone" wording (soft 404s). Weaker evidence than
+ * CLOSED_TEXT: a live page can carry it in an unrelated widget, so
+ * postingStatus only trusts it when nothing on the page looks like a job.
+ */
+const NOT_FOUND_TEXT = [
+  /\bpage (?:was |could )?not found\b/i,
+  /\b(?:the )?page you(?:'re| are) looking for (?:does not|doesn't|no longer) exists?\b/i,
+  /\b404\b[^.]{0,60}\b(?:not found|error|page)\b/i,
+  /\b(?:not found|error)\b[^.]{0,60}\b404\b/i,
+];
+
+const flat = (text: string) => text.replace(/\s+/g, ' ');
 
 /** Whether a page's visible text says the posting has closed. */
 export function saysClosed(text: string): boolean {
-  const flat = text.replace(/\s+/g, ' ');
-  return CLOSED_TEXT.some((re) => re.test(flat));
+  const line = flat(text);
+  return CLOSED_TEXT.some((re) => re.test(line));
+}
+
+/** Whether a page's visible text is a generic not-found page. */
+export function saysNotFound(text: string): boolean {
+  const line = flat(text);
+  return NOT_FOUND_TEXT.some((re) => re.test(line));
+}
+
+/** Something only a real posting page has: structured data or an apply form. */
+function jobEvidence(html: string): boolean {
+  return /"@type"\s*:\s*"JobPosting"|<form\b[\s\S]{0,50000}(?:apply|application|resume|submit)/i.test(html);
 }
 
 /** Paths a careers site bounces a dead posting to. */
@@ -76,16 +102,24 @@ export async function postingStatus(url: string, opts: { requirePositive?: boole
   if (expiredByLd(html)) return 'closed';
   const text = visibleText(html);
   if (saysClosed(text)) return 'closed';
-  if (opts.requirePositive && !/"@type"\s*:\s*"JobPosting"|<form\b[\s\S]{0,50000}(?:apply|application|resume|submit)/i.test(html)) return 'unknown';
+  // A soft 404: the page says it is gone and carries nothing job-shaped.
+  if (saysNotFound(text) && !jobEvidence(html)) return 'closed';
+  if (opts.requirePositive && !jobEvidence(html)) return 'unknown';
   return 'open';
 }
 
 /** A redirect that lost the posting: to the job search, a careers root, or an error page. */
-function bouncedAway(from: string, to: string): boolean {
+export function bouncedAway(from: string, to: string): boolean {
   try {
     const a = new URL(from);
     const b = new URL(to);
     if (ERROR_PATH.test(b.pathname) && !ERROR_PATH.test(a.pathname)) return true;
+    // Climbed back up to a listing, e.g. /company/jobs/123 -> /company/jobs or
+    // /company. A live posting keeps its full path (or moves the id to a query).
+    const segments = (p: string) => p.replace(/\/+$/, '').split('/').filter(Boolean);
+    const fromPath = segments(a.pathname);
+    const toPath = segments(b.pathname);
+    if (toPath.length < fromPath.length && toPath.every((s, i) => s === fromPath[i])) return true;
     // Same posting under a new slug or locale keeps its id somewhere in the URL.
     const id = postingId(a);
     if (id && (b.pathname + b.search + b.hash).includes(id)) return false;

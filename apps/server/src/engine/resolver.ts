@@ -413,7 +413,7 @@ async function resolveWithoutModel(field: FormField, ctx: ResolveContext): Promi
   // 3c. Rule-based work authorization. Deterministic lookup from recorded
   //     citizenship, residence, and permits. Never touches the LLM.
   if (key === 'work_auth.authorized' || key === 'work_auth.sponsorship_required') {
-    const rights = extractWorkRights(ctx.profile.facts);
+    const rights = extractWorkRights(ctx.profile.facts, ctx.profile.country);
     if (rights) {
       const jobCountry = extractJobCountry(ctx.jobLocation);
       const result = workRights(rights, jobCountry);
@@ -546,7 +546,8 @@ async function resolveWithoutModel(field: FormField, ctx: ResolveContext): Promi
 
 function fromInference(field: FormField, inference: Inference, pending: NeedsModel): Resolution {
   const { key, essayError } = pending;
-  if (inference.answerable && inference.confidence >= config.answerConfidenceThreshold) {
+  const risky = refusesInference(key, field.label);
+  if (!risky && inference.answerable && inference.confidence >= config.answerConfidenceThreshold) {
     const raw = inference.values.length ? inference.values : inference.value;
     const shaped = shapeForField(raw, field);
     if (shaped) {
@@ -568,9 +569,11 @@ function fromInference(field: FormField, inference: Inference, pending: NeedsMod
     }
   }
 
-  // 7. Out of options. Stop and ask.
-  const suggestion =
-    inference.values.length > 0
+  // 7. Out of options. Stop and ask. A guess is never offered for a legal or
+  //    financial statement - only a stored answer may fill those.
+  const suggestion = risky
+    ? null
+    : inference.values.length > 0
       ? inference.values
       : inference.value
         ? inference.value
@@ -581,14 +584,33 @@ function fromInference(field: FormField, inference: Inference, pending: NeedsMod
       fieldId: field.id,
       reason: inference.answerable ? 'LOW_CONFIDENCE' : 'NO_MATCH',
       suggestion,
-      suggestionRationale:
-        essayError ||
-        inference.missingInformation ||
-        (inference.answerable
-          ? `Best guess is only ${(inference.confidence * 100).toFixed(0)}% certain, which is below the bar for submitting under your name.`
-          : 'Not answerable from your profile or resume.'),
+      suggestionRationale: risky
+        ? 'Work authorization, sponsorship, salary and notice period are never guessed. Answer this once and it is remembered for next time.'
+        : essayError ||
+          inference.missingInformation ||
+          (inference.answerable
+            ? `Best guess is only ${(inference.confidence * 100).toFixed(0)}% certain, which is below the bar for submitting under your name.`
+            : 'Not answerable from your profile or resume.'),
     },
   };
+}
+
+/**
+ * Questions whose answer is a legal or financial statement about the person.
+ * A model guess here is worse than no answer: a wrong "authorized" or salary
+ * figure gets an application rejected, or accepted under false pretences.
+ */
+const RISKY_LABEL = /authori[sz]|right to work|sponsor|visa|salary|compensation|\bctc\b|notice period/i;
+
+function refusesInference(key: string | undefined, label: string): boolean {
+  return (
+    Boolean(
+      key &&
+        (key.startsWith('work_auth.') ||
+          key.startsWith('compensation.') ||
+          key === 'availability.notice_period'),
+    ) || RISKY_LABEL.test(label)
+  );
 }
 
 function isEssayField(field: FormField): boolean {

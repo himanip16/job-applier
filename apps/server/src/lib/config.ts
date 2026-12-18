@@ -179,6 +179,15 @@ export const config = {
    */
   maxWalkTimeMs: num(process.env.MAX_WALK_TIME_MS, 15 * 60 * 1000),
   /**
+   * Wall-clock cap for one queued application execution, in milliseconds.
+   *
+   * A backstop for a hung browser, not a speed limit. It is not applied while
+   * the run waits on a person (review, a question, a wall) or is mid-submit:
+   * those waits have their own timeouts and do not hold a browser slot. Sized
+   * to match the FILLING TTL so it never undercuts the state machine.
+   */
+  applicationRunTimeoutMs: num(process.env.APPLICATION_RUN_TIMEOUT_MINUTES, 30) * 60 * 1000,
+  /**
    * Maximum time to wait for human intervention (in milliseconds).
    * Prevents an unattended batch from waiting forever on one application.
    */

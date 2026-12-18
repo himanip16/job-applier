@@ -1,4 +1,5 @@
 import { prisma, Prisma } from '../lib/db.js';
+import { logger } from '../lib/logger.js';
 import { DEFAULT_DEEP_SCORE_TOP } from './deepScore.js';
 import {
   findJobs,
@@ -32,17 +33,26 @@ export interface FindRunParams {
 
 /** Runs this process is actually executing; a 'running' row not in here is dead. */
 const liveRuns = new Set<string>();
-/** Serializes progress writes per run so they land in order. */
+/** Serializes writes to a run row (progress and heartbeat) so they land in order. */
 const persistChains = new Map<string, Promise<void>>();
 
-/**
- * A 'running' row untouched for this long is leftovers from a dead process,
- * not a live search: the search itself is capped at 20 minutes and progress is
- * written as companies finish. Until then another process may own it.
- */
-const RUN_STALE_MS = 25 * 60_000;
+/** How often a live run touches its row to prove it is still alive. */
+const HEARTBEAT_MS = 15_000;
 
-const isStaleRun = (run: { updatedAt: Date }, now = Date.now()): boolean =>
+/**
+ * A 'running' row without a heartbeat for this long is leftovers from a dead
+ * process, not a live search: a live run touches its row every HEARTBEAT_MS,
+ * and progress writes keep it fresh between heartbeats. Eight missed beats
+ * tolerates a slow database without mistaking a live search for a dead one.
+ *
+ * This used to be 25 minutes keyed on progress writes alone, so a restart in
+ * the middle of a search left the page showing a frozen "17/439" until the
+ * window passed - and a new search could not start until then either.
+ */
+const RUN_STALE_MS = 2 * 60_000;
+
+/** Whether a 'running' row has gone quiet long enough to belong to a dead process. */
+export const isStaleRun = (run: { updatedAt: Date }, now = Date.now()): boolean =>
   now - run.updatedAt.getTime() > RUN_STALE_MS;
 
 const asParams = (value: unknown): FindRunParams => {
@@ -62,17 +72,70 @@ const boardsOf = (progress: unknown): BoardOutcome[] => {
   return Array.isArray(boards) ? boards : [];
 };
 
-function persistProgress(runId: string, snapshot: SearchProgressSnapshot): void {
+/** Queue a row write behind any earlier write for the same run. */
+function enqueuePersist(runId: string, work: () => Promise<unknown>): void {
   const chain = (persistChains.get(runId) ?? Promise.resolve())
-    .then(() => prisma.discoveryRun.update({ where: { id: runId }, data: { progress: snapshot as unknown as Prisma.InputJsonValue } }))
+    .then(work)
     .then(() => undefined)
     .catch(() => {});
   persistChains.set(runId, chain);
 }
 
+function persistProgress(runId: string, snapshot: SearchProgressSnapshot): void {
+  enqueuePersist(runId, () => prisma.discoveryRun.update({ where: { id: runId }, data: { progress: snapshot as unknown as Prisma.InputJsonValue } }));
+}
+
+/**
+ * Prove the run is alive by touching its row.
+ *
+ * `updatedAt` is how a restarted server tells a live run from a dead one, and
+ * it only moves when a field is written - an empty update leaves it alone.
+ * Re-writing the status the row already has is the smallest touch that works;
+ * the `status: 'running'` guard makes a beat queued after the final update a
+ * no-op instead of resurrecting a finished row.
+ */
+function persistHeartbeat(runId: string): void {
+  enqueuePersist(runId, () => prisma.discoveryRun.updateMany({ where: { id: runId, status: 'running' }, data: { status: 'running' } }));
+}
+
+/**
+ * A failed run's short, safe summary.
+ *
+ * `DiscoveryRun.error` is read by the browser, so it must not carry a driver
+ * message - a missing column once reached the UI as raw Prisma text. The full
+ * error still goes to the log; the row keeps a stable code the page can
+ * explain in its own words.
+ */
+export function summarizeRunError(error: unknown): { code: string; message: string } {
+  const text = error instanceof Error ? error.message : String(error);
+  if (
+    /P2021|P2022|does not exist in the current database|column .* does not exist|relation .* does not exist|table .* does not exist/i.test(
+      text,
+    )
+  ) {
+    return {
+      code: 'DB_SCHEMA_MISMATCH',
+      message: 'The database is missing a table or column this version of the app expects.',
+    };
+  }
+  if (
+    /P1001|P1002|P1008|P1017|ECONNREFUSED|ECONNRESET|ETIMEDOUT|EAI_AGAIN|connection (refused|closed|terminated|timed out)/i.test(
+      text,
+    )
+  ) {
+    return { code: 'DB_UNAVAILABLE', message: 'The database could not be reached.' };
+  }
+  return { code: 'SEARCH_FAILED', message: 'The search stopped before it finished.' };
+}
+
 async function execute(runId: string, profileId: string, params: FindRunParams, completedBoards: BoardOutcome[]): Promise<void> {
   liveRuns.add(runId);
   let latest: SearchProgressSnapshot | null = null;
+  // A single company read can take minutes, and a restart kills the run
+  // without touching its row. The heartbeat is what lets the next process
+  // tell a live run from a dead one quickly, through updatedAt.
+  const heartbeat = setInterval(() => persistHeartbeat(runId), HEARTBEAT_MS);
+  heartbeat.unref();
   try {
     const opts: FindJobsOptions = {
       ...params,
@@ -96,11 +159,14 @@ async function execute(runId: string, profileId: string, params: FindRunParams, 
   } catch (error) {
     // The failure itself must not fail the handler: a second throw here used
     // to escape as an unhandled rejection and take the whole server down.
+    const summary = summarizeRunError(error);
+    logger.error({ err: error, runId, code: summary.code }, 'Find run failed');
     await prisma.discoveryRun.update({
       where: { id: runId },
-      data: { status: 'failed', error: (error as Error).message, finishedAt: new Date() },
+      data: { status: 'failed', error: summary.message, errorCode: summary.code, finishedAt: new Date() },
     }).catch(() => {});
   } finally {
+    clearInterval(heartbeat);
     liveRuns.delete(runId);
     // Let the last queued progress write land before the row is done with.
     const chain = persistChains.get(runId);

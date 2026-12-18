@@ -74,6 +74,37 @@ function messageOf(err: unknown): string | undefined {
   return undefined;
 }
 
+/**
+ * Codes the server puts on a failed background run.
+ *
+ * The stored message is deliberately short and driver-free, so the page owns
+ * the explanation: one code maps to one sentence no matter which Prisma error
+ * caused it.
+ */
+const RUN_ERROR_CODES: Record<string, { title: string; detail: string }> = {
+  DB_SCHEMA_MISMATCH: {
+    title: 'The database is out of date',
+    detail:
+      'This version of the app expects a table or column your database does not have yet. Run `pnpm prisma migrate deploy` (or `pnpm db:push`), then try again.',
+  },
+  DB_UNAVAILABLE: {
+    title: "Can't reach the database",
+    detail: 'Check that Postgres is running, then try again.',
+  },
+  SEARCH_FAILED: {
+    title: 'The search stopped',
+    detail: 'Try again. If it keeps happening, check the server logs.',
+  },
+};
+
+function errorCodeOf(err: unknown): string | undefined {
+  if (err && typeof err === 'object' && 'code' in err) {
+    const code = (err as { code?: unknown }).code;
+    if (typeof code === 'string') return code;
+  }
+  return undefined;
+}
+
 /** The unvarnished text, for a Details disclosure. */
 export function rawError(err: unknown): string | undefined {
   if (err instanceof ApiError) {
@@ -176,6 +207,9 @@ export function describeError(err: unknown, opts: Options = {}): ErrorDescriptio
   if (isAbortError(err)) {
     return { title: 'Cancelled', detail: 'Nothing was changed.' };
   }
+
+  const runError = RUN_ERROR_CODES[errorCodeOf(err) ?? ''];
+  if (runError) return { ...runError, raw };
 
   if (err instanceof ApiError) {
     const described = describeApiError(err);

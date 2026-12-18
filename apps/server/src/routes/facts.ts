@@ -22,8 +22,10 @@ export function registerFactsRoutes(app: FastifyInstance, requireProfile: Requir
     const body = parseResult.data;
     const fact = await prisma.profileFact.upsert({
       where: { profileId_key: { profileId: profile.id, key: body.key } },
-      create: { ...body, profileId: profile.id },
-      update: { label: body.label, value: body.value, kind: body.kind },
+      // Anything saved through this route is the candidate's own edit, so a
+      // later resume merge must leave it alone.
+      create: { ...body, profileId: profile.id, userEdited: true },
+      update: { label: body.label, value: body.value, kind: body.kind, userEdited: true },
     });
     return { fact };
   });

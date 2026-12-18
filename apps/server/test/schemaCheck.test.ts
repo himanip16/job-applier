@@ -14,7 +14,7 @@ const { requireTestDatabase } = await import('./testDb.js');
 requireTestDatabase();
 
 const { prisma } = await import('../src/lib/db.js');
-const { checkGeneratedClient, checkTablesExist, schemaProblem } = await import(
+const { checkGeneratedClient, checkTablesExist, checkMigrationsApplied, pendingMigrations, schemaProblem } = await import(
   '../src/lib/schemaCheck.js'
 );
 
@@ -118,6 +118,23 @@ async function withFailingCount<T>(error: Error, fn: () => Promise<T>): Promise<
     model.count = original;
   }
 }
+
+describe('pending migrations', () => {
+  it('lists the migration folders the database has not applied', () => {
+    expect(pendingMigrations(['a', 'b', 'c'], ['a', 'c'])).toEqual(['b']);
+  });
+
+  it('is empty when every folder is applied, whatever the order', () => {
+    expect(pendingMigrations(['a', 'b'], ['b', 'a'])).toEqual([]);
+  });
+
+  it('stays quiet when there is no migration history to compare', async () => {
+    // The test database is built with db push, so _prisma_migrations may not
+    // exist; that is not a pending-migration problem.
+    const result = await checkMigrationsApplied();
+    expect(result.ok, result.message).toBe(true);
+  });
+});
 
 describe('the one sentence the boot log and the dashboard both print', () => {
   it('is silent on a healthy install', async () => {

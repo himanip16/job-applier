@@ -137,6 +137,9 @@ model ProfileFact {
   kind      FactKind       @default(TEXT)
   /// Policy for sensitive fields: how to handle this value across applications
   policy    SensitivePolicy @default(DECLINE)
+  /// Set when the candidate edits this fact by hand. Derived data (a resume's
+  /// history, search focus) merges around these rows instead of overwriting them.
+  userEdited Boolean       @default(false)
   createdAt DateTime        @default(now())
   updatedAt DateTime        @updatedAt
   profile   Profile         @relation(fields: [profileId], references: [id], onDelete: Cascade)
@@ -1160,7 +1163,11 @@ model DiscoveryRun {
   progress  Json?
   /// The full JobSearchReport, stored when the run finishes.
   report    Json?
+  /// A short, safe message for the UI. Never raw driver text.
   error     String?
+  /// Stable code for a failed run (e.g. DB_SCHEMA_MISMATCH), so the page can
+  /// explain it in its own words while the full error stays in the logs.
+  errorCode String?
   /// The interrupted/failed run this one resumed from, if any.
   resumeOf  String?
   createdAt DateTime  @default(now())

@@ -10,7 +10,7 @@ vi.mock('../src/lib/db.js', () => ({ prisma: {
   answer: { findMany: mocks.saved }, $transaction: mocks.transaction,
 } }));
 vi.mock('../src/engine/answerBank.js', () => ({ rememberAnswer: mocks.remember }));
-vi.mock('../src/routes/applications.js', () => ({ resumeAfterAnswers: mocks.resume }));
+vi.mock('../src/engine/resumeAfterAnswers.js', () => ({ resumeAfterAnswers: mocks.resume }));
 const { registerQuestionQueueRoutes } = await import('../src/routes/questionQueue.js');
 
 const job = { company: 'Acme', title: 'Engineer', location: 'India' };
@@ -33,9 +33,10 @@ beforeEach(() => {
     && !q.application.reconciliationRequired && !q.application.submittedAt));
   mocks.count.mockResolvedValue(43);
   mocks.update.mockImplementation(async ({ where, data }) => {
-    const q = rows.find(q => q.id === where.id && !q.answeredAt);
-    if (!q) return { count: 0 };
-    Object.assign(q, data); return { count: 1 };
+    const ids: string[] = typeof where.id === 'string' ? [where.id] : where.id.in;
+    const matching = rows.filter(q => ids.includes(q.id) && !q.answeredAt);
+    for (const q of matching) Object.assign(q, data);
+    return { count: matching.length };
   });
   mocks.applications.mockImplementation(async ({ where }) => [...new Set(rows.map(q => q.applicationId))]
     .filter(id => (!where.id || where.id.in.includes(id)) && rows.filter(q => q.applicationId === id).every(q => q.answeredAt))
@@ -95,6 +96,9 @@ describe('shared question routes', () => {
     expect(res.statusCode).toBe(200);
     expect(res.json()).toMatchObject({ applied: 20, unlocked: 19 });
     expect(mocks.remember).toHaveBeenCalledTimes(1);
+    // Saved under the rule's canonical key, so the next form skips the gate
+    // even when its wording and options differ.
+    expect(mocks.remember.mock.calls[0]?.[0]).toMatchObject({ canonicalKey: 'work_auth.authorized' });
     expect(rows.slice(0, 20).every(q => q.answerValue === 'Yes' && q.answeredAt)).toBe(true);
     expect(rows[20].answeredAt).toBeNull();
     expect(rows[21].answeredAt).toBeNull();
