@@ -155,7 +155,7 @@ async function runSearch(
   if (!planned.plan.roleTitles.length) return reportNoRoleTitles(report);
 
   const session = await openRunSession(profileId, opts, planned, selection.companies, report);
-  log(`starting read phase: ${selection.companies.length} company(ies) with concurrency ${settings.concurrency} for ${planned.plan.roleTitles.map((t) => `"${t}"`).join(', ')}`);
+  log(`starting read phase: ${selection.companies.length} company(ies) for ${planned.plan.roleTitles.map((t) => `"${t}"`).join(', ')}`);
 
   // Leftovers from an earlier attempt of this run, admitted before any new read.
   await admitUndecidedCatalog(session, selection.cooledCompanies);

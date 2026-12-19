@@ -111,8 +111,8 @@ export async function selectCompanies(
   }
 
   if (settings.forceFullRefresh) {
-    notes.push(`Full refresh: rechecking all ${companies.length} companies with reduced concurrency (${settings.concurrency}).`);
-    log(`full refresh mode: reading ${companies.length} companies with concurrency ${settings.concurrency}`);
+    notes.push(`Full refresh: rechecking all ${companies.length} companies.`);
+    log(`full refresh mode: reading ${companies.length} companies`);
   } else {
     log(`incremental mode: reading ${companies.length} companies whose cooldown has expired${recentlyCrawled.length ? ` (${recentlyCrawled.length} skipped, read recently)` : ''}`);
   }

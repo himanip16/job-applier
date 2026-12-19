@@ -41,6 +41,7 @@ describe('application worker runtime', () => {
     expect(mocks.process).toHaveBeenCalledWith('run-1');
     expect(mocks.finish).toHaveBeenCalledOnce();
     expect(mocks.outbox).toHaveBeenCalledOnce();
+    expect(mocks.findRuns).toHaveBeenCalledOnce();
   });
 
   it('waits for the previous owner to expire before recovering or processing anything', async () => {

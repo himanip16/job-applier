@@ -1,15 +1,9 @@
 import { prisma, type Prisma } from '../lib/db.js';
 import { bus } from '../lib/events.js';
+import { config } from '../lib/config.js';
 import { tailorResume } from '../resume/tailor.js';
 import { renderCandidateContext } from '../llm/candidateContext.js';
 import { renderResume } from '../resume/render.js';
-
-/**
- * How long an application waits on resume tailoring before starting without
- * it. A tailoring is two reasoning-heavy model calls back to back, so the old
- * 90 seconds cut off work that would have finished.
- */
-const TAILOR_TIMEOUT_MS = 180_000;
 
 /**
  * Logged when a bulk run is queued to tailor once it starts. The queue is in
@@ -18,8 +12,40 @@ const TAILOR_TIMEOUT_MS = 180_000;
 export const TAILOR_LATER_NOTE = 'Queued. Your resume will be tailored for this job when its turn comes.';
 
 /**
+ * Compare labels the way a human would: ignore case, punctuation and spacing.
+ * "Java Full Stack Developer - AiDP at Apple" and "java full stack developer
+ * aidp at apple" are the same role.
+ */
+function matchKey(s: string): string {
+  return s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+}
+
+/**
+ * An existing tailored resume that fits this job, if there is one.
+ *
+ * The same posting comes back around - repostings, retries, an application
+ * re-queued after a blocker - and tailoring is two expensive model calls. So
+ * before making a new one, look through everything already made for this
+ * profile: an exact job id wins, otherwise the visible "title at company"
+ * label has to match.
+ */
+async function findReusableResume(
+  profileId: string,
+  job: { id: string; title: string; company: string },
+): Promise<{ id: string; jobId: string | null; label: string } | null> {
+  const rows = await prisma.tailoredResume.findMany({
+    where: { profileId },
+    orderBy: { createdAt: 'desc' },
+    select: { id: true, jobId: true, label: true },
+  });
+  const wanted = matchKey(`${job.title} at ${job.company}`);
+  return rows.find((r) => r.jobId === job.id) ?? rows.find((r) => matchKey(r.label) === wanted) ?? null;
+}
+
+/**
  * Tailor the resume for one application and attach it.
  *
+ * Reuses a resume already tailored for the same job before calling a model.
  * Never throws: a slow or failing model must not hold the application hostage,
  * so it says why and the run goes ahead with the default resume.
  */
@@ -30,6 +56,25 @@ export async function tailorForApplication(applicationId: string): Promise<strin
       include: { job: true, profile: { include: { facts: true, resumes: true } } },
     });
     const { job, profile: full } = app;
+
+    // Already prepared (a retry, or the run was re-queued): nothing to do.
+    if (app.tailoredResumeId) return app.tailoredResumeId;
+
+    const reusable = await findReusableResume(full.id, job);
+    if (reusable) {
+      await prisma.application.update({ where: { id: applicationId }, data: { tailoredResumeId: reusable.id } });
+      // Learn the job id so the next run matches exactly instead of by label.
+      if (!reusable.jobId) {
+        await prisma.tailoredResume.update({ where: { id: reusable.id }, data: { jobId: job.id } });
+      }
+      await bus.emitEvent(
+        applicationId,
+        'LOG',
+        `Reusing the resume already tailored for this job ("${reusable.label}") instead of making a new one.`,
+      );
+      return reusable.id;
+    }
+
     if (!job.descriptionText || job.descriptionText.length < 200) return null;
 
     const base = full.resumes.find((r) => r.isDefault) ?? full.resumes[0];
@@ -55,8 +100,8 @@ export async function tailorForApplication(applicationId: string): Promise<strin
           // Losing the race must also stop the model call, or it keeps
           // running (and billing) after the application has moved on.
           controller.abort();
-          reject(new Error('took longer than 3 minutes'));
-        }, TAILOR_TIMEOUT_MS);
+          reject(new Error(`took longer than ${Math.round(config.tailorTimeoutMs / 60_000)} minutes`));
+        }, config.tailorTimeoutMs);
       }),
     ]).finally(() => clearTimeout(timer));
 
@@ -81,6 +126,12 @@ export async function tailorForApplication(applicationId: string): Promise<strin
       },
     });
     await prisma.application.update({ where: { id: applicationId }, data: { tailoredResumeId: tailored.id } });
+    // The outcome was previously only visible on failure; say it worked too.
+    await bus.emitEvent(
+      applicationId,
+      'LOG',
+      `Tailored resume ready (${Math.round(result.coverage)}% keyword coverage). Using it for this application.`,
+    );
     return tailored.id;
   } catch (err) {
     console.error('Auto-tailor resume failed:', err);
@@ -111,6 +162,8 @@ export async function wantedTailoring(applicationId: string): Promise<boolean> {
         { message: TAILOR_LATER_NOTE },
         { message: { startsWith: 'Tailoring your resume for this job' } },
         { message: { startsWith: 'Resume tailoring skipped' } },
+        { message: { startsWith: 'Reusing the resume already tailored' } },
+        { message: { startsWith: 'Tailored resume ready' } },
       ],
     },
     orderBy: { createdAt: 'desc' },

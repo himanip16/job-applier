@@ -144,7 +144,6 @@ async function execute(app: { id: string; profileId: string; tailorRequested: bo
     }, config.applicationRunTimeoutMs);
     timeoutId.unref();
   };
-  armTimeout();
 
   let run: Promise<void> | null = null;
   try {
@@ -158,10 +157,14 @@ async function execute(app: { id: string; profileId: string; tailorRequested: bo
       logger.warn({ applicationId: app.id }, '[queue] Kill switch became active before execution; stopping');
       return;
     }
+    // Armed only once the browser run starts: preparing the resume has its own
+    // budget (TAILOR_TIMEOUT_MS) and must not eat the run's time limit.
+    armTimeout();
     run = runApplication(app.id, timeoutController.signal);
     await Promise.race([
       run,
       new Promise<never>((_, reject) => {
+        if (timeoutController.signal.aborted) return reject(new Error('Application run timed out'));
         timeoutController.signal.addEventListener('abort', () => {
           reject(new Error('Application run timed out'));
         }, { once: true });

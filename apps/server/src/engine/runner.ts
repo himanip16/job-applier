@@ -51,7 +51,7 @@ export async function runApplication(applicationId: string, abortSignal?: AbortS
   const startedAt = Date.now();
   const app = await prisma.application.findUniqueOrThrow({
     where: { id: applicationId },
-    include: { job: true, profile: { include: { facts: true, resumes: true } } },
+    include: { job: true, profile: { include: { facts: true, resumes: true } }, tailoredResume: true },
   });
 
   logger.info(

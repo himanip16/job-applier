@@ -24,6 +24,22 @@ import { adapterOnlyCompanies, type TargetCompany } from './topCompanies.js';
 /** Minimum gap between starting company reads during a full refresh. */
 const FULL_REFRESH_START_INTERVAL_MS = 500;
 
+/**
+ * Companies one worker reads before it is done with its batch.
+ *
+ * Each worker claims its own batch, so the same company is never read by two
+ * workers. 50 keeps a worker busy for a while without making one slow site
+ * hold up hundreds of companies.
+ */
+const COMPANIES_PER_WORKER = 50;
+
+/**
+ * Ceiling on simultaneous workers. The current catalog needs a handful;
+ * the cap only matters if it grows much larger, and bounds memory and the
+ * number of open sockets.
+ */
+const MAX_WORKERS = 12;
+
 /** Maximum time to spend reading a single company before timing out. */
 const COMPANY_READ_TIMEOUT_MS = 180_000;
 
@@ -232,15 +248,24 @@ export async function readAllCompanies(run: ReadRun): Promise<void> {
   let next = 0;
   const worker = async () => {
     while (next < run.companies.length && !run.signal?.aborted) {
-      const index = next++;
-      await readOneCompany(run, tools, run.companies[index]!, index);
+      // Claim one batch of distinct companies for this worker. The counter is
+      // read and moved synchronously, before the first await, so two workers
+      // can never receive the same batch.
+      const start = next;
+      const end = Math.min(start + COMPANIES_PER_WORKER, run.companies.length);
+      next = end;
+      for (let index = start; index < end && !run.signal?.aborted; index++) {
+        await readOneCompany(run, tools, run.companies[index]!, index);
+      }
     }
     if (run.signal?.aborted) log('worker stopping: the search was aborted');
   };
 
+  // One worker per 50-company batch, so every company is read exactly once.
+  const workers = Math.min(Math.max(1, Math.ceil(run.companies.length / COMPANIES_PER_WORKER)), MAX_WORKERS);
   try {
-    log(`spawning ${Math.min(run.settings.concurrency, run.companies.length)} worker(s) for ${run.companies.length} company(ies)`);
-    await Promise.all(Array.from({ length: Math.min(run.settings.concurrency, run.companies.length) }, worker));
+    log(`spawning ${workers} worker(s) of up to ${COMPANIES_PER_WORKER} companies for ${run.companies.length} company(ies)`);
+    await Promise.all(Array.from({ length: workers }, worker));
     log(`read phase done: ${run.session.report.boards.length} board(s) read, ${run.session.report.boards.filter((b) => b.error).length} error(s)`);
   } finally {
     // Whatever was read - even a partial batch cut short by an abort or the

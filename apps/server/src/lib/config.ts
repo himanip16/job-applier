@@ -158,6 +158,14 @@ export const config = {
    * How often a worker should refresh its lease while processing an application.
    */
   workerHeartbeatIntervalMs: num(process.env.WORKER_HEARTBEAT_INTERVAL_SECONDS, 30) * 1000,
+  /**
+   * How long resume tailoring may run before the application starts without it.
+   *
+   * A tailoring is two reasoning-heavy model calls back to back, so a short cap
+   * mostly means paying for tokens and getting nothing back. Override with
+   * TAILOR_TIMEOUT_MS; the application falls back to the default resume.
+   */
+  tailorTimeoutMs: num(process.env.TAILOR_TIMEOUT_MS, 10 * 60 * 1000),
   /** Screenshots of each step. Off: nobody looked at them, and they are personal data on disk. */
   saveScreenshots: bool(process.env.SAVE_SCREENSHOTS, false),
   /**

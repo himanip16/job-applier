@@ -22,12 +22,6 @@ import type {
   SearchProgressSnapshot,
 } from './findTypes.js';
 
-/** Companies read at once. Each site is still read politely, one request at a time. */
-const CONCURRENCY = 6;
-
-/** Reduced concurrency for full refresh to implement rate limiting. */
-const FULL_REFRESH_CONCURRENCY = 3;
-
 /** Options resolved once, so every phase reads the same values. */
 export interface SearchSettings {
   deps: FindJobsDeps;
@@ -35,7 +29,6 @@ export interface SearchSettings {
   maxCompanies: number;
   deepScoreTop: number;
   forceFullRefresh: boolean;
-  concurrency: number;
 }
 
 const defaultDeps: FindJobsDeps = {
@@ -58,7 +51,6 @@ export function searchSettings(opts: FindJobsOptions): SearchSettings {
     maxCompanies: opts.maxBoards ?? Number.POSITIVE_INFINITY,
     deepScoreTop: opts.deepScoreTop ?? DEFAULT_DEEP_SCORE_TOP,
     forceFullRefresh,
-    concurrency: forceFullRefresh ? FULL_REFRESH_CONCURRENCY : CONCURRENCY,
   };
 }
 

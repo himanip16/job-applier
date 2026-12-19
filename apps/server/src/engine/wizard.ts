@@ -1,7 +1,9 @@
 import type { Page } from 'playwright';
+import path from 'node:path';
 import { normalizeLabel, type AnswerGap, type FormField, type ResolvedAnswer } from '@ja/shared';
 import { prisma, type Prisma } from '../lib/db.js';
 import { config } from '../lib/config.js';
+import { fileExists } from '../lib/files.js';
 import { bus } from '../lib/events.js';
 import { PageClosedError } from '../browser/session.js';
 import { detectBlockers, inlineAccountPending } from '../browser/blockers.js';
@@ -42,8 +44,20 @@ import { logger } from '../lib/logger.js';
  */
 
 export type RunRecord = Prisma.ApplicationGetPayload<{
-  include: { job: true; profile: { include: { facts: true; resumes: true } } };
+  include: { job: true; profile: { include: { facts: true; resumes: true } }; tailoredResume: true };
 }>;
+
+/**
+ * The resume a walk uses, whichever kind it came from: an uploaded ResumeFile
+ * or a tailored version (which is not a ResumeFile row, so it is mapped to the
+ * few fields the walk needs).
+ */
+export interface WalkResume {
+  id: string;
+  filename: string;
+  path: string;
+  text: string | null;
+}
 
 export type WalkOutcome =
   /** The human was asked to clear something and declined. Status is already set. */
@@ -79,7 +93,7 @@ export interface WalkArgs {
 
 export interface WalkContext extends WalkArgs {
   edits: BrowserEdits;
-  resume: RunRecord['profile']['resumes'][number] | undefined;
+  resume: WalkResume | undefined;
   earlierReplies: Awaited<ReturnType<typeof answersFromEarlierRuns>>;
   earlierDerived: Awaited<ReturnType<typeof readAnswerCache>>;
   ctx: ResolveContext;
@@ -209,7 +223,19 @@ export async function walkApplication(args: WalkArgs): Promise<WalkOutcome> {
 
 async function createWalkContext(args: WalkArgs): Promise<WalkContext> {
   const { applicationId, app, meta } = args;
-  const resume =
+  // A resume tailored for this job is the best version we have. It is a
+  // TailoredResume row rather than a ResumeFile, so map it onto the few fields
+  // the walk uses; its files live relative to the storage dir.
+  const tailored = app.tailoredResume?.docxPath
+    ? {
+        id: `tailored-${app.tailoredResume.id}`,
+        filename: path.basename(app.tailoredResume.docxPath),
+        path: path.resolve(config.storageDir, app.tailoredResume.docxPath),
+        text: app.tailoredResume.text,
+      }
+    : undefined;
+  const resume: WalkResume | undefined =
+    (tailored && (await fileExists(tailored.path)) ? tailored : undefined) ??
     app.profile.resumes.find((r) => r.id === app.resumeFileId) ??
     app.profile.resumes.find((r) => r.isDefault) ??
     app.profile.resumes[0];

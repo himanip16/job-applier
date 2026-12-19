@@ -256,17 +256,20 @@ run still missing its Chromium.
 If the download is blocked on your network, set `CHROMIUM_EXECUTABLE_PATH` to a
 Chromium you already have and skip it.
 
-Run the two processes:
+Run everything with one command:
 
 ```bash
-pnpm dev:server   # API + run engine on :8787
-pnpm dev:web      # UI on :3000
+pnpm dev          # API on :8787, UI on :3000, and the worker
 ```
 
-The API also starts the application worker: queued applications and automation
-runs are picked up every five seconds. No separate worker command is needed for
-local use. A database lease allows only one process to execute applications;
-after a restart, recovery can wait up to a minute for the previous lease to expire.
+Or start the pieces yourself: `pnpm dev:server` (API), `pnpm dev:web` (UI) and
+`pnpm dev:worker` (the application/discovery worker).
+
+`pnpm dev` runs the worker in its own process so a file save - which restarts
+the API - does not kill a running "Find new jobs" search. The API also starts
+an in-process copy of the same worker runtime; a database lease allows only one
+process to execute work, so there is never double execution. After a restart,
+recovery can wait up to a minute for the previous lease to expire.
 
 Then open <http://localhost:3000>. The front page lists what is left to set
 up; **Settings** takes the API keys directly, checks each one against the real
