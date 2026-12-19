@@ -106,7 +106,20 @@ function persistHeartbeat(runId: string): void {
  * error still goes to the log; the row keeps a stable code the page can
  * explain in its own words.
  */
+/**
+ * Another search for this profile is running in this process (scheduled
+ * automation discovery, or a second manual search). The per-profile lock in
+ * searchRunState.ts is the only thing being refused; the run itself is fine
+ * and should be retried once the lock frees, not marked failed.
+ */
+export const isSearchBusyError = (error: unknown): boolean =>
+  (error as { code?: string } | null)?.code === 'SEARCH_BUSY' ||
+  /already running for this profile/i.test(error instanceof Error ? error.message : String(error));
+
 export function summarizeRunError(error: unknown): { code: string; message: string } {
+  if (isSearchBusyError(error)) {
+    return { code: 'SEARCH_BUSY', message: 'Another search is already running for this profile.' };
+  }
   const text = error instanceof Error ? error.message : String(error);
   if (
     /P2021|P2022|does not exist in the current database|column .* does not exist|relation .* does not exist|table .* does not exist/i.test(
@@ -128,14 +141,61 @@ export function summarizeRunError(error: unknown): { code: string; message: stri
   return { code: 'SEARCH_FAILED', message: 'The search stopped before it finished.' };
 }
 
+/**
+ * Progress is persisted in batches: after this many finished boards...
+ *
+ * Every write stores the whole progress snapshot (the board list grows all
+ * run), so writing after every company made the payload grow quadratically.
+ * Batching cuts the writes by an order of magnitude; a crash loses at most
+ * one batch, and the resumed run re-reads those companies from the catalog.
+ */
+const PROGRESS_FLUSH_BOARDS = 20;
+/** ...or after this long, whichever comes first. */
+const PROGRESS_FLUSH_MS = 5_000;
+
 async function execute(runId: string, profileId: string, params: FindRunParams, completedBoards: BoardOutcome[]): Promise<void> {
   liveRuns.add(runId);
   let latest: SearchProgressSnapshot | null = null;
+  let pendingBoards = 0;
+  let flushTimer: NodeJS.Timeout | undefined;
+  let lastRowWriteAt = Date.now();
+
   // A single company read can take minutes, and a restart kills the run
   // without touching its row. The heartbeat is what lets the next process
-  // tell a live run from a dead one quickly, through updatedAt.
-  const heartbeat = setInterval(() => persistHeartbeat(runId), HEARTBEAT_MS);
+  // tell a live run from a dead one quickly, through updatedAt. A progress
+  // write moves updatedAt too, so a beat is only written when none has.
+  const heartbeat = setInterval(() => {
+    if (Date.now() - lastRowWriteAt < HEARTBEAT_MS) return;
+    persistHeartbeat(runId);
+    lastRowWriteAt = Date.now();
+  }, HEARTBEAT_MS);
   heartbeat.unref();
+
+  /** Persist the boards accumulated since the last write, if any. */
+  const flushProgress = () => {
+    if (flushTimer) {
+      clearTimeout(flushTimer);
+      flushTimer = undefined;
+    }
+    if (!latest || pendingBoards === 0) return;
+    persistProgress(runId, latest);
+    pendingBoards = 0;
+    lastRowWriteAt = Date.now();
+  };
+
+  const scheduleFlush = () => {
+    if (flushTimer) return;
+    flushTimer = setTimeout(flushProgress, PROGRESS_FLUSH_MS);
+    flushTimer.unref();
+  };
+
+  /** Wait for every queued write, so a final status never races a progress write. */
+  const drainWrites = async () => {
+    const chain = persistChains.get(runId);
+    persistChains.delete(runId);
+    await chain?.catch(() => {});
+  };
+
   try {
     // The row can be interrupted between the worker's query and this call;
     // never start (or restart) a run that is no longer running.
@@ -149,10 +209,15 @@ async function execute(runId: string, profileId: string, params: FindRunParams, 
       completedBoards,
       onProgress: (snapshot) => {
         latest = snapshot;
-        persistProgress(runId, snapshot);
+        pendingBoards++;
+        if (pendingBoards >= PROGRESS_FLUSH_BOARDS) flushProgress();
+        else scheduleFlush();
       },
     };
     const report: JobSearchReport = await findJobs(profileId, opts);
+    clearInterval(heartbeat);
+    flushProgress();
+    await drainWrites();
     const lastSnapshot = latest as SearchProgressSnapshot | null;
     await prisma.discoveryRun.update({
       where: { id: runId },
@@ -166,6 +231,22 @@ async function execute(runId: string, profileId: string, params: FindRunParams, 
   } catch (error) {
     // The failure itself must not fail the handler: a second throw here used
     // to escape as an unhandled rejection and take the whole server down.
+    clearInterval(heartbeat);
+    flushProgress();
+    await drainWrites().catch(() => {});
+    if (isSearchBusyError(error)) {
+      // Not a failure: another search for this profile holds the in-process
+      // lock (scheduled automation discovery runs in this same worker).
+      // Leave the row 'running' and touch it so it is not flipped to
+      // 'interrupted' as stale; liveRuns is cleared in finally, so the
+      // worker's next poll retries this run until the lock frees.
+      logger.warn({ runId, profileId }, '[find] run waiting: another search is already running for this profile');
+      await prisma.discoveryRun.updateMany({
+        where: { id: runId, status: 'running' },
+        data: { status: 'running' },
+      }).catch(() => {});
+      return;
+    }
     const summary = summarizeRunError(error);
     logger.error({ err: error, runId, code: summary.code }, 'Find run failed');
     await prisma.discoveryRun.update({
@@ -174,11 +255,10 @@ async function execute(runId: string, profileId: string, params: FindRunParams, 
     }).catch(() => {});
   } finally {
     clearInterval(heartbeat);
+    if (flushTimer) clearTimeout(flushTimer);
     liveRuns.delete(runId);
-    // Let the last queued progress write land before the row is done with.
-    const chain = persistChains.get(runId);
-    persistChains.delete(runId);
-    await chain?.catch(() => {});
+    // Let the last queued writes land before the row is done with.
+    await drainWrites();
   }
 }
 

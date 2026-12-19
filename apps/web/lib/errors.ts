@@ -95,6 +95,10 @@ const RUN_ERROR_CODES: Record<string, { title: string; detail: string }> = {
     title: 'The search stopped',
     detail: 'Try again. If it keeps happening, check the server logs.',
   },
+  SEARCH_BUSY: {
+    title: 'Another search is running',
+    detail: 'A scheduled search is already running for this profile. Wait for it to finish, then try again.',
+  },
   // Not a failure: the server process went away mid-run (a restart, a file
   // save under `tsx --watch`, a crash) and the run row was marked
   // interrupted. The finished boards are kept, so retrying resumes.

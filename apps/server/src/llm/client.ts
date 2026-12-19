@@ -15,7 +15,7 @@ let cached: LlmProvider | null = null;
  * stealing slots intended for waiting calls.
  */
 const parsed = Number(process.env.LLM_CONCURRENCY);
-const LLM_CONCURRENCY = Number.isSafeInteger(parsed) && parsed > 0 ? parsed : 2;
+export const LLM_CONCURRENCY = Number.isSafeInteger(parsed) && parsed > 0 ? parsed : 2;
 let availableSlots = LLM_CONCURRENCY;
 const waitingLlmCalls: Array<{ go: () => void }> = [];
 

@@ -50,7 +50,11 @@ export function acquireSearchLock(profileId: string, log: Log = () => {}): void 
   if (existingLock && now - existingLock < SEARCH_LOCK_TTL_MS) {
     const heldFor = Math.round((now - existingLock) / 1000);
     log(`search refused: profile ${profileId} already has a search running (lock held ${heldFor}s, ttl ${SEARCH_LOCK_TTL_MS / 1000}s)`);
-    throw new Error('A search is already running for this profile. Please wait for it to complete.');
+    // Coded so background-run handling (findRun.ts) can tell a busy profile
+    // apart from a real failure and retry instead of failing the run.
+    const busy = new Error('A search is already running for this profile. Please wait for it to complete.') as Error & { code?: string };
+    busy.code = 'SEARCH_BUSY';
+    throw busy;
   }
   // Clear a stale lock from a run that crashed or hung past the TTL.
   if (existingLock) {

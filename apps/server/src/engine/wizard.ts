@@ -146,7 +146,7 @@ export async function walkApplication(args: WalkArgs): Promise<WalkOutcome> {
   const state: WalkState = {
     plan: [], allFields: [], answers: new Map(),
     resumeAttached: false, resumeStep: null, resumeFilename: null, coverAttached: false, submitControl: null,
-    step: 0, stuckSignature: null, afterHumanPause: false,
+    step: 1, stuckSignature: null, afterHumanPause: false,
     navigationRetries: 0, handledPrompts: new Set(), rowsDeferredOn: null,
     cascadeRereadOn: null,
     iterationCount: 0,

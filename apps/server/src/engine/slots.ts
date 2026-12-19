@@ -59,6 +59,18 @@ function reclaim(applicationId: string): Promise<void> {
 }
 
 /**
+ * Take a slot for browser work after a non-browser phase that never held one.
+ *
+ * Resume tailoring is LLM work, so the queue runs it before taking a slot at
+ * all; when it finishes, this claims the slot the runner is about to drive.
+ * Like a run returning from a human wait, it queues ahead of new admissions:
+ * `give()` hands freed slots to resuming runs before notifying the pump.
+ */
+export function acquireSlot(applicationId: string): Promise<void> {
+  return reclaim(applicationId);
+}
+
+/**
  * Wait on a person without holding a slot.
  *
  * Once the wait ends, the run takes a slot back before it touches the page

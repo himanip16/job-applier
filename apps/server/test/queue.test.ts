@@ -10,7 +10,7 @@ vi.mock('../src/lib/db.js', () => ({ prisma: {
 } }));
 vi.mock('../src/engine/runner.js', () => ({ runApplication: mocks.run }));
 vi.mock('../src/engine/leadSync.js', () => ({ syncLead: mocks.sync }));
-vi.mock('../src/engine/tailorForApplication.js', () => ({ tailorForApplication: mocks.tailor }));
+vi.mock('../src/resume/applicationResumeService.js', () => ({ prepareApplicationResume: mocks.tailor }));
 vi.mock('../src/engine/applicationReliability.js', () => ({ scheduleRetry: mocks.retry }));
 vi.mock('../src/automation/workerLease.js', () => ({ assertWorker: mocks.assert, workerId: 'worker' }));
 vi.mock('../src/lib/logger.js', () => ({ logger: { error: mocks.error, info: vi.fn(), warn: vi.fn(), debug: vi.fn() } }));
@@ -19,7 +19,7 @@ vi.mock('../src/lib/logger.js', () => ({ logger: { error: mocks.error, info: vi.
 // from starting for these tests to detect the regression.
 const { pumpQueue, activeRuns } = await import('../src/engine/queue.js');
 const { CONCURRENCY, runningIds, whileWaitingOnHuman } = await import('../src/engine/slots.js');
-const application = (id: string) => ({ id, profileId: 'same-person', tailorRequested: false });
+const application = (id: string, tailorRequested = false) => ({ id, profileId: 'same-person', tailorRequested });
 
 beforeEach(() => {
   for (const mock of Object.values(mocks)) mock.mockReset().mockResolvedValue(undefined);
@@ -112,6 +112,70 @@ describe('application queue capacity', () => {
     expect(mocks.run).not.toHaveBeenCalled();
     expect(runningIds()).toEqual([]);
     await expectNextApplicationToRun();
+  });
+
+  it('tailors without holding a browser slot, then takes one for the runner', async () => {
+    let finishTailor!: (value: { tailoredResumeId: string; reused: boolean }) => void;
+    const tailoringWork = new Promise<{ tailoredResumeId: string; reused: boolean }>(resolve => { finishTailor = resolve; });
+    mocks.tailor.mockReturnValue(tailoringWork);
+    mocks.run.mockResolvedValue(undefined);
+    mocks.candidates.mockResolvedValue([application('tailor-first', true)]);
+    try {
+      await pumpQueue();
+      await vi.waitFor(() => expect(mocks.tailor).toHaveBeenCalledWith('tailor-first'));
+      // Tailoring is model work: the run is active, but no browser slot is held
+      // and the runner has not started yet.
+      expect(activeRuns()).toEqual(['tailor-first']);
+      expect(runningIds()).toEqual([]);
+      expect(mocks.run).not.toHaveBeenCalled();
+
+      finishTailor({ tailoredResumeId: 'tr1', reused: false });
+      await vi.waitFor(() => expect(mocks.run).toHaveBeenCalledWith('tailor-first', expect.any(AbortSignal)));
+      await vi.waitFor(() => {
+        expect(activeRuns()).toEqual([]);
+        expect(runningIds()).toEqual([]);
+      });
+    } finally {
+      finishTailor({ tailoredResumeId: 'tr1', reused: false });
+      await vi.waitFor(() => expect(activeRuns()).toEqual([]));
+    }
+  });
+
+  it('bounds concurrent tailoring to the LLM lanes (default 2), not the browser slots', async () => {
+    const finishes = new Map<string, (value: { tailoredResumeId: string | null; reused: boolean }) => void>();
+    mocks.tailor.mockImplementation((id: string) => new Promise(resolve => finishes.set(id, resolve)));
+    mocks.run.mockResolvedValue(undefined);
+    mocks.candidates.mockResolvedValue([
+      application('tailor-1', true), application('tailor-2', true), application('tailor-3', true),
+    ]);
+    const finishAll = () => { for (const finish of finishes.values()) finish({ tailoredResumeId: null, reused: false }); };
+    try {
+      await pumpQueue();
+      await vi.waitFor(() => expect(mocks.tailor).toHaveBeenCalledTimes(2));
+      expect(mocks.tailor.mock.calls.map(call => call[0]).sort()).toEqual(['tailor-1', 'tailor-2']);
+      expect(runningIds()).toEqual([]);
+
+      finishes.get('tailor-1')!({ tailoredResumeId: null, reused: false });
+      finishes.get('tailor-2')!({ tailoredResumeId: null, reused: false });
+      await vi.waitFor(() => expect(mocks.run).toHaveBeenCalledTimes(2));
+      await vi.waitFor(() => expect(activeRuns()).toEqual([]));
+
+      // A lane freed by a finished tailoring lets the next job tailor.
+      mocks.candidates.mockResolvedValue([application('tailor-3', true)]);
+      await pumpQueue();
+      await vi.waitFor(() => expect(mocks.tailor).toHaveBeenCalledWith('tailor-3'));
+      expect(runningIds()).toEqual([]);
+
+      finishes.get('tailor-3')!({ tailoredResumeId: null, reused: false });
+      await vi.waitFor(() => {
+        expect(activeRuns()).toEqual([]);
+        expect(runningIds()).toEqual([]);
+      });
+    } finally {
+      finishAll();
+      await vi.waitFor(() => expect(activeRuns()).toEqual([]));
+      expect(runningIds()).toEqual([]);
+    }
   });
 
   it('does not abort a run parked on a person, and clears the timer when the run ends', async () => {

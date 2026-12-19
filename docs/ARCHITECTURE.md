@@ -195,6 +195,12 @@ rather than resumed blindly.
   be actively filling at once. A run parked on a human gives its slot back, so
   one unanswered question never stalls the queue. Resuming runs are served
   before new jobs so a half-filled form is never starved.
+- **Resume tailoring** (`engine/queue.ts`): model work, not browser work, so it
+  runs *before* a browser slot is taken, in a preparation queue bounded by the
+  LLM lanes (`LLM_CONCURRENCY`). When the resume is ready the application goes
+  back to `QUEUED` with `tailoredResumeId` attached and takes a browser slot
+  (`acquireSlot`) ahead of new admissions; only then does the runner open the
+  page.
 - **LLM concurrency** (`llm/client.ts`): a semaphore, `LLM_CONCURRENCY`
   (default 2), with explicit waiter reservation to avoid slot stealing.
 - **Per-application run timeout**: 5 minutes in the queue; the wizard also has

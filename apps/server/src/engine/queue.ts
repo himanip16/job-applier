@@ -1,8 +1,9 @@
 import { prisma } from '../lib/db.js';
 import { runApplication } from './runner.js';
 import { syncLead } from './leadSync.js';
-import { give, tryTake, runningIds, CONCURRENCY } from './slots.js';
-import { tailorForApplication } from './tailorForApplication.js';
+import { give, tryTake, acquireSlot, runningIds, CONCURRENCY } from './slots.js';
+import { LLM_CONCURRENCY } from '../llm/client.js';
+import { prepareApplicationResume } from '../resume/applicationResumeService.js';
 import { scheduleRetry } from './applicationReliability.js';
 import { logger } from '../lib/logger.js';
 import { config } from '../lib/config.js';
@@ -15,6 +16,19 @@ import { validateApplicationBudget } from './validation/index.js';
 const active = new Set<string>();
 let pumping = false;
 const queuedListeners = new Set<() => void>();
+
+/**
+ * Tailoring is model work, not browser work, so it runs on its own lane count
+ * instead of consuming a browser slot. The bound matches the LLM semaphore:
+ * more in flight than that only queues inside the model client, where the
+ * tailoring timeout keeps ticking while nothing is actually being generated.
+ */
+const MAX_CONCURRENT_TAILORING = LLM_CONCURRENCY;
+let tailoring = 0;
+
+function notifyQueued(): void {
+  for (const listener of queuedListeners) listener();
+}
 
 /** Wake the local worker; polling still covers jobs enqueued by other processes. */
 export function onApplicationQueued(listener: () => void): () => void {
@@ -31,7 +45,7 @@ export async function enqueue(applicationId: string, opts: { tailor?: boolean } 
   });
   if (requested.count) {
     logger.info({ applicationId, tailor, listeners: queuedListeners.size }, '[queue] Application marked executable; waking listeners');
-    for (const listener of queuedListeners) listener();
+    notifyQueued();
   } else {
     logger.warn(
       { applicationId },
@@ -43,12 +57,12 @@ export async function enqueue(applicationId: string, opts: { tailor?: boolean } 
 export function queuedRuns(): string[] { return []; }
 export function activeRuns(): string[] { return [...active]; }
 
-/** Called only by the elected worker. Capacity counts working tabs, not human waits. */
+/** Called only by the elected worker. Capacity counts working tabs, not human waits or resume tailoring. */
 export async function pumpQueue(): Promise<void> {
-  if (pumping || runningIds().length >= CONCURRENCY) {
+  if (pumping) {
     logger.debug(
-      { pumping, running: runningIds().length, concurrency: CONCURRENCY },
-      '[queue] Pump skipped (already pumping or no free slots)',
+      { pumping, running: runningIds().length, concurrency: CONCURRENCY, tailoring },
+      '[queue] Pump skipped (already pumping)',
     );
     return;
   }
@@ -69,14 +83,24 @@ export async function pumpQueue(): Promise<void> {
       take: 100,
     });
     logger.debug(
-      { candidates: candidates.length, running: runningIds().length, concurrency: CONCURRENCY },
+      { candidates: candidates.length, running: runningIds().length, concurrency: CONCURRENCY, tailoring },
       '[queue] Pumped application queue',
     );
     for (const app of candidates) {
       if (active.has(app.id)) continue;
-      if (!tryTake(app.id)) {
-        logger.debug({ applicationId: app.id }, '[queue] No free browser slot; leaving the rest for the next pump');
-        break;
+      // A job that still needs its resume tailored is claimed for ownership
+      // only, not for a browser slot: execute() takes a slot after tailoring,
+      // just before the runner opens the page. Admission is bounded by the
+      // tailoring lanes instead, and skipping (not breaking) lets later jobs
+      // use browser slots that are free right now.
+      if (app.tailorRequested) {
+        if (tailoring >= MAX_CONCURRENT_TAILORING) {
+          logger.debug({ applicationId: app.id, tailoring }, '[queue] Tailoring lanes busy; leaving this job for a later pump');
+          continue;
+        }
+      } else if (!tryTake(app.id)) {
+        logger.debug({ applicationId: app.id }, '[queue] No free browser slot; leaving this job for the next pump');
+        continue;
       }
       try {
         const claim = await prisma.application.updateMany({
@@ -85,7 +109,7 @@ export async function pumpQueue(): Promise<void> {
         });
         if (!claim.count) {
           logger.debug({ applicationId: app.id }, '[queue] Claim lost to another worker; releasing slot');
-          give(app.id, false);
+          if (!app.tailorRequested) give(app.id, false);
           continue;
         }
         logger.info(
@@ -95,9 +119,10 @@ export async function pumpQueue(): Promise<void> {
       } catch (error) {
         // A failed claim must not consume a browser slot on every poll.
         logger.error({ error, applicationId: app.id }, '[queue] Claim failed; releasing slot');
-        give(app.id, false);
+        if (!app.tailorRequested) give(app.id, false);
         throw error;
       }
+      if (app.tailorRequested) tailoring++;
       active.add(app.id);
       void execute(app).catch(error => logger.error({ error, applicationId: app.id }, 'Application execution failed'));
     }
@@ -120,6 +145,16 @@ async function execute(app: { id: string; profileId: string; tailorRequested: bo
   );
   const timeoutController = new AbortController();
   let timeoutId: NodeJS.Timeout | null = null;
+  // The pump counted this run against the tailoring lanes when it claimed it.
+  // Hand the lane back as soon as tailoring ends (or the run dies trying), so
+  // the next job can start tailoring while this one waits for a browser slot.
+  let tailorLaneReleased = !app.tailorRequested;
+  const releaseTailorLane = () => {
+    if (tailorLaneReleased) return;
+    tailorLaneReleased = true;
+    tailoring--;
+    notifyQueued();
+  };
 
   // Reschedulable backstop for a hung browser. On each tick, look at what the
   // run is doing: a run parked on a person is not stuck, so it gets another
@@ -148,9 +183,39 @@ async function execute(app: { id: string; profileId: string; tailorRequested: bo
   let run: Promise<void> | null = null;
   try {
     if (app.tailorRequested) {
-      logger.info({ applicationId: app.id }, '[queue] Tailoring resume before execution');
-      await tailorForApplication(app.id);
-      logger.info({ applicationId: app.id }, '[queue] Resume tailoring finished');
+      logger.info({ applicationId: app.id }, '[queue] Preparing resume before execution');
+      // Show PREPARING while the model works: QUEUED reads as "waiting to
+      // start" for minutes otherwise. Handed back to QUEUED afterwards because
+      // the runner claims QUEUED itself.
+      const marked = await prisma.application.updateMany({
+        where: { id: app.id, status: 'QUEUED', executionOwner: workerId },
+        data: { status: 'PREPARING', blockedReason: 'Preparing your resume for this job.' },
+      });
+      const prepared = await prepareApplicationResume(app.id);
+      logger.info(
+        { applicationId: app.id, tailoredResumeId: prepared.tailoredResumeId, reused: prepared.reused, error: prepared.error },
+        '[queue] Resume preparation finished',
+      );
+      if (marked.count) {
+        await prisma.application.updateMany({
+          where: { id: app.id, status: 'PREPARING', executionOwner: workerId },
+          data: {
+            status: 'QUEUED',
+            // A failure is recorded, not hidden: the run still goes ahead on
+            // the default resume, and the page says why it did.
+            blockedReason: prepared.tailoredResumeId
+              ? null
+              : prepared.error
+                ? `Resume preparation failed: ${prepared.error}. Continuing with your default resume.`
+                : null,
+          },
+        });
+      }
+      releaseTailorLane();
+      // Only now, with the resume ready, does this run need what a browser
+      // slot actually is: a tab being driven. It queues ahead of new pump
+      // admissions for the next slot that frees.
+      await acquireSlot(app.id);
     }
     await assertWorker();
     if (await isEmergencyKillSwitchActive()) {
@@ -230,6 +295,7 @@ async function execute(app: { id: string; profileId: string; tailorRequested: bo
     }
     logger.error({ error, applicationId: app.id }, 'Application failed');
   } finally {
+    releaseTailorLane();
     if (timeoutId) clearTimeout(timeoutId);
     try {
       const result = await prisma.application.findUnique({ where: { id: app.id } });

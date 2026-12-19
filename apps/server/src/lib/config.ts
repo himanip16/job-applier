@@ -166,6 +166,13 @@ export const config = {
    * TAILOR_TIMEOUT_MS; the application falls back to the default resume.
    */
   tailorTimeoutMs: num(process.env.TAILOR_TIMEOUT_MS, 10 * 60 * 1000),
+  /**
+   * Minimum 0-1 match score before an existing tailored resume is reused for a
+   * new job instead of generating another one. The score compares job
+   * descriptions and the resume's own content; a shared title alone is worth
+   * almost nothing. Raise it to tailor more, lower it to reuse more.
+   */
+  resumeReuseThreshold: num(process.env.RESUME_REUSE_THRESHOLD, 0.75),
   /** Screenshots of each step. Off: nobody looked at them, and they are personal data on disk. */
   saveScreenshots: bool(process.env.SAVE_SCREENSHOTS, false),
   /**
