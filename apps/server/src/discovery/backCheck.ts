@@ -1,5 +1,6 @@
 import { prisma } from '../lib/db.js';
 import { eachLimited, postingStatus } from './postingStatus.js';
+import { removePosting } from './removeClosed.js';
 
 /**
  * Check the jobs about to be shown are still open, so a closed posting is not
@@ -33,12 +34,13 @@ export async function backCheck(
 
   const all = eachLimited(due, CHECKS_AT_ONCE, async (lead) => {
     if ((await postingStatus(lead.url).catch(() => 'unknown' as const)) !== 'closed') return;
-    const leadRecord = await prisma.jobLead.findFirst({ where: { id: lead.id, profileId }, select: { postingId: true, status: true } });
+    const leadRecord = await prisma.jobLead.findFirst({ where: { id: lead.id, profileId }, select: { postingId: true, status: true, applicationId: true } });
     if (!leadRecord) return;
     if (leadRecord.postingId) {
-      await prisma.catalogPosting.update({ where: { id: leadRecord.postingId }, data: { availability: 'closed', closedAt: new Date() } });
-    } else if (leadRecord.status === 'NEW') {
-      await prisma.jobLead.update({ where: { id: lead.id }, data: { status: 'EXPIRED' } });
+      // A closed posting is deleted, never kept with a closed marker.
+      await removePosting(leadRecord.postingId).catch(() => {});
+    } else if (leadRecord.status === 'NEW' || leadRecord.status === 'EXPIRED' || (leadRecord.status === 'SHORTLISTED' && !leadRecord.applicationId)) {
+      await prisma.jobLead.deleteMany({ where: { id: lead.id, profileId } }).catch(() => {});
     }
     closed.add(lead.id);
   }).catch(() => {});

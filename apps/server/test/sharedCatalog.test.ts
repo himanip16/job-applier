@@ -4,7 +4,8 @@ import { countryByCode } from '@ja/shared';
 import { prisma } from '../src/lib/db.js';
 import { collectSource, collectionScope } from '../src/discovery/catalog.js';
 import { admit, admitRanked, emptyTally, makeReject, openIntake } from '../src/discovery/leadIntake.js';
-import { retainCatalog } from '../src/discovery/digest.js';
+import { verifyPosting } from '../src/discovery/digest.js';
+import { purgeClosedPostings } from '../src/discovery/removeClosed.js';
 import { extractEvidence } from '../src/discovery/evidence.js';
 import { locationPenalty, locationVerdict, openToIndia } from '../src/discovery/leadCleanup.js';
 import { isStale } from '../src/discovery/jobFilters.js';
@@ -131,13 +132,16 @@ describe('shared catalog with real Postgres', () => {
     expect(await prisma.jobLead.count({ where: { profileId: p.id, status: 'NEW' } })).toBe(100);
   });
 
-  it('keeps last known availability on fetch failures; only complete feeds close missing jobs', async () => {
+  it('keeps last known availability on fetch failures; only complete feeds delete missing jobs', async () => {
     const c = await company();
     const first = await collectSource(c, {}, { fetchJobs: async () => [job('one')] });
     await expect(collectSource(c, {}, { force: true, fetchJobs: async () => { throw new Error('timeout'); } })).rejects.toThrow('timeout');
     expect((await prisma.catalogPosting.findUniqueOrThrow({ where: { id: first[0]!.catalogId } })).availability).toBe('open');
+    const p = await profile();
+    await match(p.id, c, first);
     await collectSource(c, {}, { force: true, fetchJobs: async () => [] });
-    expect((await prisma.catalogPosting.findUniqueOrThrow({ where: { id: first[0]!.catalogId } })).availability).toBe('closed');
+    expect(await prisma.catalogPosting.findMany({ where: { companyId: c.id } })).toEqual([]);
+    expect(await prisma.jobLead.count({ where: { profileId: p.id } })).toBe(0);
     const partial = await company('workday');
     const jobs = await collectSource(partial, {}, { fetchJobs: async () => [job('partial')] });
     await collectSource(partial, {}, { force: true, fetchJobs: async () => [] });
@@ -145,19 +149,37 @@ describe('shared catalog with real Postgres', () => {
     expect((await prisma.sourceSnapshot.findFirstOrThrow({ where: { companyId: partial.id } })).postingIds).toEqual([]);
   });
 
-  it('retains compact dismissed history, keeps saved details, and recognizes a republished ID', async () => {
+  it('deletes a posting verified closed by its own page', async () => {
     const c = await company(); const p = await profile();
-    const jobs = await collectSource(c, {}, { fetchJobs: async () => [job('dismissed'), job('saved')] });
+    const jobs = await collectSource(c, {}, { fetchJobs: async () => [job('closes')] });
     await match(p.id, c, jobs);
-    await prisma.jobLead.updateMany({ where: { profileId: p.id, postingId: jobs.find(j => j.sourcePostingId === 'dismissed')!.catalogId }, data: { status: 'REJECTED' } });
-    await prisma.jobLead.updateMany({ where: { profileId: p.id, postingId: jobs.find(j => j.sourcePostingId === 'saved')!.catalogId }, data: { status: 'SHORTLISTED' } });
-    await prisma.catalogPosting.updateMany({ where: { companyId: c.id }, data: { availability: 'closed', closedAt: new Date(Date.now() - 31 * 86_400_000) } });
-    await retainCatalog();
-    const rows = await prisma.catalogPosting.findMany({ where: { companyId: c.id } });
-    expect(rows.find(r => r.sourcePostingId === 'dismissed')!.descriptionText).toBe('');
-    expect(rows.find(r => r.sourcePostingId === 'saved')!.descriptionText).toContain('Java');
-    const reopened = await collectSource(c, {}, { force: true, fetchJobs: async () => [job('dismissed'), job('saved')] });
-    expect(await match(p.id, c, reopened)).toBe(0);
+    expect(await verifyPosting(jobs[0]!.catalogId!, async () => 'closed')).toBe('closed');
+    expect(await prisma.catalogPosting.count({ where: { companyId: c.id } })).toBe(0);
+    expect(await prisma.jobLead.count({ where: { profileId: p.id } })).toBe(0);
+  });
+
+  it('deletes a posting missing from a complete feed and keeps decided cards detached', async () => {
+    const c = await company(); const p = await profile();
+    const jobs = await collectSource(c, {}, { fetchJobs: async () => [job('dismissed'), job('applied'), job('waiting')] });
+    await match(p.id, c, jobs);
+    const id = (source: string) => jobs.find(j => j.sourcePostingId === source)!.catalogId;
+    await prisma.jobLead.updateMany({ where: { profileId: p.id, postingId: id('dismissed') }, data: { status: 'REJECTED' } });
+    await prisma.jobLead.updateMany({ where: { profileId: p.id, postingId: id('applied') }, data: { status: 'APPLIED' } });
+    await collectSource(c, {}, { force: true, fetchJobs: async () => [] });
+    expect(await prisma.catalogPosting.findMany({ where: { companyId: c.id } })).toHaveLength(0);
+    const leads = await prisma.jobLead.findMany({ where: { profileId: p.id } });
+    expect(leads.map(l => l.status).sort()).toEqual(['APPLIED', 'REJECTED']);
+    expect(leads.every(l => l.postingId === null)).toBe(true);
+  });
+
+  it('purges postings that older code left marked closed', async () => {
+    const c = await company(); const p = await profile();
+    const jobs = await collectSource(c, {}, { fetchJobs: async () => [job('legacy')] });
+    await match(p.id, c, jobs);
+    await prisma.catalogPosting.updateMany({ where: { companyId: c.id }, data: { availability: 'closed', closedAt: new Date() } });
+    expect(await purgeClosedPostings()).toBe(1);
+    expect(await prisma.catalogPosting.count({ where: { companyId: c.id } })).toBe(0);
+    expect(await prisma.jobLead.count({ where: { profileId: p.id } })).toBe(0);
   });
 
   it('remembers a screened-out posting per profile instead of evaluating and counting it again', async () => {

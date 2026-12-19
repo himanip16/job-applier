@@ -32,7 +32,9 @@ export async function wantedTailoring(applicationId: string): Promise<boolean> {
         { message: { startsWith: 'Tailoring your resume for this job' } },
         { message: { startsWith: 'Resume tailoring skipped' } },
         { message: { startsWith: 'Resume tailoring failed' } },
-        { message: { startsWith: 'Reusing the resume already tailored' } },    },
+        { message: { startsWith: 'Reusing the resume already tailored' } },
+      ],
+    },
     orderBy: { createdAt: 'desc' },
     select: { message: true },
   });

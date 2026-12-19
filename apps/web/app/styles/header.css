@@ -2,28 +2,27 @@
 
 header.top {
   border-bottom: 1px solid var(--border);
-  background: color-mix(in srgb, var(--panel) 88%, transparent);
-  backdrop-filter: blur(10px) saturate(1.2);
-  -webkit-backdrop-filter: blur(10px) saturate(1.2);
+  background: var(--panel);
   position: sticky; top: 0; z-index: 30;
 }
 header.top .inner {
-  max-width: var(--content); margin: 0 auto; padding: 0.55rem 1.5rem;
-  display: flex; align-items: center; gap: 1.25rem;
+  max-width: 1200px; margin: 0 auto; padding: 0.8rem 1.25rem;
+  display: flex; align-items: center; gap: 1.15rem;
 }
 .brand {
-  display: inline-flex; align-items: center; gap: 0.5rem;
-  color: var(--text); font-weight: 700; font-size: var(--fs-md);
-  letter-spacing: -0.01em; flex: none;
+  display: inline-flex; align-items: center; gap: 0.65rem;
+  color: var(--text); font-weight: 700; font-size: 1.125rem;
+  letter-spacing: -0.02em; flex: none;
 }
 .brand:hover { text-decoration: none; color: var(--text); }
 .brand .brand-mark {
-  width: 26px; height: 26px; border-radius: 8px;
-  background: linear-gradient(155deg, var(--accent), var(--accent-active));
+  width: 36px; height: 36px; border-radius: 10px;
+  background: var(--accent);
   display: inline-flex; align-items: center; justify-content: center;
-  color: #fff; box-shadow: var(--shadow-sm);
+  color: #fff;
   flex: none;
 }
+.brand .brand-mark svg { width: 16px; height: 16px; }
 
 /*
  * Nav styling is now handled by nav.module.css.

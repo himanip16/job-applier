@@ -6,7 +6,7 @@
   --serif: var(--font-serif, 'Tiempos Headline', Georgia, 'Times New Roman', serif);
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   /* Takes the room between the brand and the account menu and scrolls inside
      it - without min-width:0 the row refuses to shrink and the Tools links
      (Resume Studio and friends) are pushed off the right edge. */
@@ -22,24 +22,25 @@
 .group { list-style: none; margin: 0; padding: 0; display: flex; align-items: center; gap: 2px; }
 
 .link {
-  display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 14px;
+  display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 16px;
   border-radius: 999px; color: var(--ink); text-decoration: none;
-  font-size: 15px; font-weight: 500; white-space: nowrap; transition: background .15s, color .15s;
+  font-size: 16.5px; font-weight: 500; white-space: nowrap; transition: background .15s, color .15s;
 }
-.link:hover { background: rgba(20, 38, 29, .07); }
+.link:hover { background: rgba(20, 38, 29, .06); }
 .link:focus-visible { outline: 3px solid var(--lime); outline-offset: 2px; }
 .icon { flex-shrink: 0; opacity: .75; }
 .label { white-space: nowrap; }
 
 /* The current route is solid forest; count badges stay badges, so the two
    never read as the same kind of selected thing. */
-.active, .active:hover { background: var(--forest); color: #fff; box-shadow: none; }
+.active, .active:hover { background: var(--forest); color: #fff; box-shadow: none; font-weight: 600; }
 .active .icon { color: var(--lime); opacity: 1; }
 .active .badge { background: var(--lime); color: var(--forest); }
 
 .badge {
-  min-width: 20px; height: 20px; padding: 0 6px; display: inline-grid; place-items: center;
-  border-radius: 999px; background: var(--forest); color: var(--lime); font-size: 12px; font-weight: 700;
+  min-width: 28px; height: 20px; padding: 0 7px; display: inline-grid; place-items: center;
+  border-radius: 999px; background: var(--forest); color: #fff; font-size: 12px; font-weight: 700;
+  line-height: 1;
 }
 
 /* The four tool links live behind one pill so the primary nav always fits. */

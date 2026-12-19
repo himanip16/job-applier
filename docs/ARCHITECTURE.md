@@ -191,16 +191,20 @@ rather than resumed blindly.
 ### 2.3 Concurrency model
 
 - **Worker lease**: one browser-owning process per shared database.
-- **Browser slots** (`engine/slots.ts`): `RUN_CONCURRENCY` (default 5) tabs may
+- **Browser slots** (`engine/slots.ts`): `RUN_CONCURRENCY` (default 10) tabs may
   be actively filling at once. A run parked on a human gives its slot back, so
   one unanswered question never stalls the queue. Resuming runs are served
   before new jobs so a half-filled form is never starved.
-- **Resume tailoring** (`engine/queue.ts`): model work, not browser work, so it
-  runs *before* a browser slot is taken, in a preparation queue bounded by the
-  LLM lanes (`LLM_CONCURRENCY`). When the resume is ready the application goes
-  back to `QUEUED` with `tailoredResumeId` attached and takes a browser slot
-  (`acquireSlot`) ahead of new admissions; only then does the runner open the
-  page.
+- **Resume preparation** (`engine/queue.ts`): model work, not browser work, so
+  it has its own concurrency, `PREP_CONCURRENCY` (default: `LLM_CONCURRENCY`,
+  2), independent of `RUN_CONCURRENCY`. A job with `tailorRequested` is
+  admitted on a preparation lane without taking a browser slot and runs
+  *before* slot acquisition; preparation can therefore start while every
+  browser slot is busy, and jobs that need no preparation can execute while
+  the preparation lanes are full. When the resume is ready the application
+  goes back to `QUEUED` with `tailoredResumeId` attached, releases its
+  preparation lane, and takes a browser slot (`acquireSlot`) ahead of new
+  admissions; only then does the runner open the page.
 - **LLM concurrency** (`llm/client.ts`): a semaphore, `LLM_CONCURRENCY`
   (default 2), with explicit waiter reservation to avoid slot stealing.
 - **Per-application run timeout**: 5 minutes in the queue; the wizard also has
@@ -2056,7 +2060,7 @@ Groups:
 | Browser | `HEADLESS` (false), `CHROMIUM_EXECUTABLE_PATH`, `BROWSER_PROFILE_DIR`, `ACTION_DELAY_MS` |
 | Models | `LLM_PROVIDER`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `SUBQ_API_KEY`, `SUBQ_BASE_URL`, `ANTHROPIC_MODEL`, `ANTHROPIC_MODEL_CHEAP`, `GEMINI_MODEL`, `GEMINI_MODEL_CHEAP`, `SUBQ_MODEL`, `SUBQ_MODEL_CHEAP`, `LLM_CONCURRENCY` |
 | Search | `FIRECRAWL_API_KEY`, `FIRECRAWL_BASE_URL`, `JOB_SEARCH_QUERIES`, `JOB_SEARCH_RESULTS_PER_QUERY` |
-| Application policy | `REQUIRE_REVIEW`, `MAX_SUBMITS_PER_HOUR`, `MAX_APPLICATION_RETRIES`, `ANSWER_CONFIDENCE_THRESHOLD`, `MEMORY_REUSE_THRESHOLD`, `MAX_APPLICATION_STEPS`, `RUN_CONCURRENCY` |
+| Application policy | `REQUIRE_REVIEW`, `MAX_SUBMITS_PER_HOUR`, `MAX_APPLICATION_RETRIES`, `ANSWER_CONFIDENCE_THRESHOLD`, `MEMORY_REUSE_THRESHOLD`, `MAX_APPLICATION_STEPS`, `RUN_CONCURRENCY`, `PREP_CONCURRENCY`, `TAILOR_TIMEOUT_MS`, `RESUME_REUSE_THRESHOLD` |
 | Auto-apply | `AUTO_APPLY_ENABLED`, `AUTO_APPLY_MIN_SCORE`, `AUTO_APPLY_MAX_PER_RUN` |
 | Reliability | TTL overrides, `JOB_EXPIRY_DAYS`, scheduler lock/lease timings, human-gate timeout |
 | Secrets | `SECRET_ENCRYPTION_KEY` |

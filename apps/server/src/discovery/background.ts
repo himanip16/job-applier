@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { countryByCode } from '@ja/shared';
 import { prisma } from '../lib/db.js';
 import { collectSource } from './catalog.js';
-import { verifyPosting, retainCatalog } from './digest.js';
+import { verifyPosting } from './digest.js';
+import { purgeClosedPostings } from './removeClosed.js';
 import { sourceById } from './sources/index.js';
 
 /** Atomic Postgres lease; no session advisory locks on pooled connections. */
@@ -45,6 +46,7 @@ export async function refreshPostings() {
   // A disappearance from scoped results requests a check, never a global closure.
   const uncertain = await prisma.catalogPosting.findMany({ where: { needsVerification: true, availability: { not: 'closed' } }, take: 50, orderBy: { lastSeenAt: 'asc' } });
   for (const posting of uncertain) await verifyPosting(posting.id);
-  await retainCatalog();
+  // Closed postings are deleted everywhere else; clean up any legacy marked rows.
+  await purgeClosedPostings();
   return report;
 }

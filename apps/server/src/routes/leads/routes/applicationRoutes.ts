@@ -53,8 +53,9 @@ export function registerApplicationRoutes(app: FastifyInstance, requireProfile: 
   /**
    * Apply to many jobs in one go. Everything is queued here, on the server,
    * before this returns - the page can be closed straight after - and the
-   * queue works through them RUN_CONCURRENCY at a time. Each tailors its
-   * resume when its turn comes, not now.
+   * Preparation runs on its own lanes (`PREP_CONCURRENCY`) and execution on
+   * `RUN_CONCURRENCY` browser tabs; each tailors its resume on a preparation
+   * lane when its turn comes, before taking a tab, not now.
    *
    * NOTE: This is a synchronous version. The async batch endpoint with audit
    * records and proper caps should be used instead for production.

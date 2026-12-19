@@ -11,6 +11,7 @@
 
 import { prisma } from '../lib/db.js';
 import { postingStatus, eachLimited } from '../discovery/postingStatus.js';
+import { removePosting } from '../discovery/removeClosed.js';
 import { logger } from '../lib/logger.js';
 
 export interface JobCleanupOptions {
@@ -198,12 +199,14 @@ export async function cleanupJobs(opts: JobCleanupOptions = {}): Promise<JobClea
  * - The job itself (if no other applications exist)
  */
 async function deleteJobAndRelatedData(jobId: string, applications: Array<{ id: string; status: string; profileId: string }>): Promise<void> {
+  const url = (await prisma.job.findUnique({ where: { id: jobId }, select: { url: true } }))?.url;
+
   // Delete job leads for each profile (except APPLIED ones)
   for (const app of applications) {
     await prisma.jobLead.deleteMany({
       where: {
         profileId: app.profileId,
-        url: (await prisma.job.findUnique({ where: { id: jobId }, select: { url: true } }))?.url,
+        url,
         status: { not: 'APPLIED' },
       },
     });
@@ -221,6 +224,17 @@ async function deleteJobAndRelatedData(jobId: string, applications: Array<{ id: 
       applications: { none: {} },
     },
   });
+
+  // A closed posting is deleted from the shared catalog too, never marked closed.
+  if (url) {
+    const postings = await prisma.catalogPosting.findMany({
+      where: { OR: [{ url }, { applyUrl: url }] },
+      select: { id: true },
+    });
+    for (const posting of postings) {
+      await removePosting(posting.id);
+    }
+  }
 }
 
 // Run if executed directly

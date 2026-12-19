@@ -11,9 +11,9 @@ const eligible = (profileId: string): Prisma.ApplicationWhereInput => ({
   status: { in: ['NEEDS_INPUT', 'NEEDS_HUMAN', 'FAILED'] },
 });
 
-async function pending(profileId: string) {
+async function pending(profileId: string, applicationId?: string) {
   return prisma.pendingQuestion.findMany({
-    where: { answeredAt: null, application: eligible(profileId) },
+    where: { answeredAt: null, ...(applicationId ? { applicationId } : {}), application: eligible(profileId) },
     include: { application: { select: {
       id: true, prioritized: true,
       job: { select: { id: true, title: true, company: true, location: true } },
@@ -168,7 +168,8 @@ export function registerQuestionQueueRoutes(app: FastifyInstance, requireProfile
   app.post('/api/questions/reuse', async (req, reply) => {
     const profile = await requireProfile(req, reply);
     if (!profile) return;
-    const rows = await pending(profile.id);
+    const { applicationId } = z.object({ applicationId: z.string().optional() }).parse(req.body ?? {});
+    const rows = await pending(profile.id, applicationId);
     const saved = await prisma.answer.findMany({ where: { profileId: profile.id, source: 'USER',
       canonicalKey: { in: [...new Set(rows.filter(q => q.reason !== 'POLICY').map(keyOf))] } },
       orderBy: { updatedAt: 'desc' } });
@@ -184,6 +185,7 @@ export function registerQuestionQueueRoutes(app: FastifyInstance, requireProfile
     }
     // Also retry any completed rows whose enqueue failed on a previous request.
     const completed = await prisma.application.findMany({ where: { ...eligible(profile.id),
+      ...(applicationId ? { id: applicationId } : {}),
       pending: { some: { answeredAt: { not: null } }, none: { answeredAt: null } } }, select: { id: true } });
     for (const a of completed) affected.add(a.id);
     return { reused: used.size, ...(await resumeComplete([...affected])) };

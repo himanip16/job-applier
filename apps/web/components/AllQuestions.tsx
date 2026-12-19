@@ -105,13 +105,26 @@ function Notice({ kind, children, onDismiss }: {
   );
 }
 
+/** Restrict the queue to the questions waiting on one application. */
+function scopeQueue(queue: QuestionQueue, applicationId?: string): QuestionQueue {
+  if (!applicationId) return queue;
+  const groups = queue.groups.flatMap((g) => {
+    const applications = g.applications.filter((a) => a.id === applicationId);
+    return applications.length ? [{ ...g, applications }] : [];
+  });
+  return { ...queue, groups, unlockable: groups.length ? 1 : 0 };
+}
+
 /** One answer is confirmed once, then written to every compatible waiting form. */
-export function AllQuestions({ onClose, onNavigateToLibrary, auto = false }: {
+export function AllQuestions({ onClose, onNavigateToLibrary, auto = false, applicationId }: {
   onClose: () => void;
   onNavigateToLibrary?: () => void;
   auto?: boolean;
+  /** Show only the questions blocking this application (from /questions?app=<id>). */
+  applicationId?: string;
 }) {
   const [queue, setQueue] = useState<QuestionQueue | null>(null);
+  const [scopeLabel, setScopeLabel] = useState<{ company: string; title: string } | null>(null);
   const [questions, setQuestions] = useState<Question[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -126,8 +139,13 @@ export function AllQuestions({ onClose, onNavigateToLibrary, auto = false }: {
 
   async function load() {
     const version = ++loadVersion.current;
-    const next = await api<QuestionQueue>('/api/questions');
-    if (version !== loadVersion.current) return next;
+    const raw = await api<QuestionQueue>('/api/questions');
+    if (version !== loadVersion.current) return raw;
+    if (applicationId) {
+      const app = raw.groups.flatMap((g) => g.applications).find((a) => a.id === applicationId);
+      if (app) setScopeLabel((prev) => prev ?? { company: app.company, title: app.title });
+    }
+    const next = scopeQueue(raw, applicationId);
     setQueue(next);
     setQuestions(convertToQuestions(next.groups, processedRef.current, cancelledRef.current));
     return next;
@@ -136,7 +154,10 @@ export function AllQuestions({ onClose, onNavigateToLibrary, auto = false }: {
   useEffect(() => {
     let mounted = true;
     setBusy(true);
-    api<{ reused: number; resumeFailed: string[] }>('/api/questions/reuse', { method: 'POST' })
+    api<{ reused: number; resumeFailed: string[] }>('/api/questions/reuse', {
+      method: 'POST',
+      ...(applicationId ? { body: JSON.stringify({ applicationId }) } : {}),
+    })
       .then(r => {
         if (!mounted) return;
         if (r.resumeFailed.length) setError('Saved answers were applied, but some applications could not resume. Reopen this queue to retry.');
@@ -151,7 +172,7 @@ export function AllQuestions({ onClose, onNavigateToLibrary, auto = false }: {
       .catch(e => { if (mounted) setError(friendlyError(e, { title: "Couldn't load questions" })); })
       .finally(() => { if (mounted) setBusy(false); });
     return () => { mounted = false; loadVersion.current++; };
-  }, []);
+  }, [applicationId]);
 
   useEffect(() => {
     if (!note) return;
@@ -308,7 +329,7 @@ export function AllQuestions({ onClose, onNavigateToLibrary, auto = false }: {
       {note && <Notice kind="note" onDismiss={() => setNote(null)}>{note}</Notice>}
       {error && <Notice kind="error" onDismiss={() => setError(null)}>{error}</Notice>}
       <QuestionnaireFlow
-        title="Answer once"
+        title={scopeLabel ? `Questions for ${scopeLabel.company}` : 'Answer once'}
         questions={questions}
         initialIndex={0}
         onAnswer={handleAnswer}

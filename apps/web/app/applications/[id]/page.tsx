@@ -447,11 +447,13 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
           <StoppedPanel applicationId={id} detail={detail} setAside={handoff === 'SET_ASIDE'} tabOpen={tabOpen} onDone={refresh} />
         ))}
 
-      {/* Questions from a run that has since ended are stale: a restart re-asks them. */}
-      {open.length > 0 && detail.status === 'NEEDS_INPUT' && (closedOn === openKey ? (
+      {/* Questions waiting on this application, also when the run ended in
+          FAILED or NEEDS_HUMAN: they are still answerable from the queue. */}
+      {open.length > 0 && !isSubmitted && detail.status !== 'CANCELLED' && (closedOn === openKey ? (
         <div className="panel spread" style={{ alignItems: 'center' }}>
           <p className="sub" style={{ margin: 0 }}>
-            {open.length} question{open.length === 1 ? '' : 's'} waiting for you. The run is paused until they are answered.
+            {open.length} question{open.length === 1 ? '' : 's'} waiting for you.
+            {detail.status === 'NEEDS_INPUT' && ' The run is paused until they are answered.'}
           </p>
           <button className="primary" onClick={() => setClosedOn(null)}>Answer</button>
         </div>

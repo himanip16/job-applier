@@ -18,12 +18,20 @@ let pumping = false;
 const queuedListeners = new Set<() => void>();
 
 /**
- * Tailoring is model work, not browser work, so it runs on its own lane count
- * instead of consuming a browser slot. The bound matches the LLM semaphore:
- * more in flight than that only queues inside the model client, where the
- * tailoring timeout keeps ticking while nothing is actually being generated.
+ * How many applications may prepare their resume at once.
+ *
+ * Preparation is model work, not browser work, so this is a lane count
+ * separate from browser slots (`RUN_CONCURRENCY`) and configured on its own
+ * (`PREP_CONCURRENCY`). It defaults to `LLM_CONCURRENCY` so the queue never
+ * admits more preparations than the model client can actually run; more in
+ * flight than that would only wait inside the semaphore while the tailoring
+ * timeout kept ticking.
  */
-const MAX_CONCURRENT_TAILORING = LLM_CONCURRENCY;
+const parsedPrepConcurrency = Number(process.env.PREP_CONCURRENCY);
+export const PREP_CONCURRENCY =
+  Number.isSafeInteger(parsedPrepConcurrency) && parsedPrepConcurrency > 0
+    ? parsedPrepConcurrency
+    : LLM_CONCURRENCY;
 let tailoring = 0;
 
 function notifyQueued(): void {
@@ -61,7 +69,7 @@ export function activeRuns(): string[] { return [...active]; }
 export async function pumpQueue(): Promise<void> {
   if (pumping) {
     logger.debug(
-      { pumping, running: runningIds().length, concurrency: CONCURRENCY, tailoring },
+      { pumping, running: runningIds().length, concurrency: CONCURRENCY, tailoring, prepConcurrency: PREP_CONCURRENCY },
       '[queue] Pump skipped (already pumping)',
     );
     return;
@@ -83,19 +91,20 @@ export async function pumpQueue(): Promise<void> {
       take: 100,
     });
     logger.debug(
-      { candidates: candidates.length, running: runningIds().length, concurrency: CONCURRENCY, tailoring },
+      { candidates: candidates.length, running: runningIds().length, concurrency: CONCURRENCY, tailoring, prepConcurrency: PREP_CONCURRENCY },
       '[queue] Pumped application queue',
     );
     for (const app of candidates) {
       if (active.has(app.id)) continue;
       // A job that still needs its resume tailored is claimed for ownership
       // only, not for a browser slot: execute() takes a slot after tailoring,
-      // just before the runner opens the page. Admission is bounded by the
-      // tailoring lanes instead, and skipping (not breaking) lets later jobs
-      // use browser slots that are free right now.
+      // just before the runner opens the page. Its admission is bounded by the
+      // independent preparation lanes instead, so it can start even while
+      // every browser slot is busy; skipping (not breaking) lets later jobs
+      // use free browser slots even while the preparation lanes are full.
       if (app.tailorRequested) {
-        if (tailoring >= MAX_CONCURRENT_TAILORING) {
-          logger.debug({ applicationId: app.id, tailoring }, '[queue] Tailoring lanes busy; leaving this job for a later pump');
+        if (tailoring >= PREP_CONCURRENCY) {
+          logger.debug({ applicationId: app.id, tailoring, prepConcurrency: PREP_CONCURRENCY }, '[queue] Preparation lanes busy; leaving this job for a later pump');
           continue;
         }
       } else if (!tryTake(app.id)) {

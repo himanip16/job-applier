@@ -118,7 +118,7 @@ async function collect(
       }
     }
     log(`${company.name}: source returned ${jobs.length} posting(s)`);
-    // Validate before any write: malformed responses must never close jobs.
+    // Validate before any write: malformed responses must never delete jobs.
     for (const job of jobs) {
       if (!job.url || !job.title || typeof job.descriptionText !== 'string') throw new Error('Incomplete source response');
       if (!/^https?:$/.test(new URL(job.url).protocol)) throw new Error('Invalid posting URL');
@@ -170,13 +170,6 @@ async function collect(
           ids.push(old.id);
           continue;
         }
-        // Detect reposts: job was previously closed but is now open again
-        const isRepost = old && old.availability === 'closed' && old.closedAt;
-        if (isRepost) {
-          const repostMsg = `Job "${job.title}" was previously closed on ${old.closedAt?.toISOString().split('T')[0]} and has reopened.`;
-          warnings.push(repostMsg);
-          hints.onWarning?.(repostMsg);
-        }
 
         const row = await tx.catalogPosting.upsert({
           where: { companyId_sourcePostingId: { companyId: company.id, sourcePostingId: id } },
@@ -194,13 +187,30 @@ async function collect(
         }
       }
       const complete = fullFeed && warnings.length === 0 && !rateLimited;
-      if (complete) await tx.catalogPosting.updateMany({
-        where: { companyId: company.id, sourcePostingId: { notIn: allSourceIds }, availability: { not: 'closed' } }, data: { availability: 'closed', closedAt: now },
-      });
-      if (!complete) await tx.catalogPosting.updateMany({
-        where: { id: { in: previous.postingIds.filter(id => !ids.includes(id)) }, availability: { not: 'closed' }, needsVerification: false },
-        data: { needsVerification: true },
-      });
+      if (complete) {
+        // A complete board listing every opening is authoritative: anything
+        // missing from it is gone, so delete it (and its active cards) rather
+        // than keeping a closed marker.
+        const missing = await tx.catalogPosting.findMany({
+          where: { companyId: company.id, sourcePostingId: { notIn: allSourceIds } },
+          select: { id: true },
+        });
+        const missingIds = missing.map(row => row.id);
+        if (missingIds.length) {
+          await tx.jobLead.deleteMany({
+            where: {
+              postingId: { in: missingIds },
+              OR: [{ status: { in: ['NEW', 'EXPIRED'] } }, { status: 'SHORTLISTED', applicationId: null }],
+            },
+          });
+          await tx.catalogPosting.deleteMany({ where: { id: { in: missingIds } } });
+        }
+      } else {
+        await tx.catalogPosting.updateMany({
+          where: { id: { in: previous.postingIds.filter(id => !ids.includes(id)) }, needsVerification: false },
+          data: { needsVerification: true },
+        });
+      }
       const snapshotIds = ids;
       await tx.sourceSnapshot.update({ where, data: { postingIds: snapshotIds, fetchedCount, keptCount: ids.length, fetchedAt: now, complete, warnings, lastError: null, leaseToken: null, leaseUntil: null } });
       await tx.company.update({

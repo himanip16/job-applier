@@ -13,7 +13,7 @@
  */
 import { logger } from '../lib/logger.js';
 
-export const CONCURRENCY = Math.max(1, Number(process.env.RUN_CONCURRENCY) || 5);
+export const CONCURRENCY = Math.max(1, Number(process.env.RUN_CONCURRENCY) || 10);
 
 const holding = new Set<string>();
 /** Runs coming back from a wait. Served before new jobs, so a half-filled form is never starved. */

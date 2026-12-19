@@ -6,7 +6,7 @@ import { friendlyError } from '../../lib/errors';
 import { Icon } from '../../components/Icon';
 import { CommonQuestions } from '../../components/CommonQuestions';
 import { renderInput, isAnswered, type AnswerValue } from '../../components/QuestionField';
-import s from '../profile/profile.module.css';
+import s from './answers.module.css';
 
 interface Answer {
   id: string;
@@ -59,7 +59,13 @@ export default function AnswersPage() {
     try {
       const result = await api<{ affected: { queued: number; waiting: number } }>(`/api/answers/${id}`, {
         method: 'PATCH',
-        body: JSON.stringify({ rawLabel: draftLabel.trim(), displayValue: Array.isArray(draft) ? draft.join(', ') : draft.trim(), value: draft, expectedUpdatedAt: impact.updatedAt, expectedAffected: impact.queued + impact.waiting }),
+        body: JSON.stringify({
+          rawLabel: draftLabel.trim(),
+          displayValue: Array.isArray(draft) ? draft.join(', ') : draft.trim(),
+          value: draft,
+          expectedUpdatedAt: impact.updatedAt,
+          expectedAffected: impact.queued + impact.waiting,
+        }),
       });
       setEditing(null);
       setError(null);
@@ -67,14 +73,23 @@ export default function AnswersPage() {
       await load();
     } catch (e) {
       setError(friendlyError(e, { title: "Couldn't save that answer" }));
-    } finally { setSaving(false); }
+    } finally {
+      setSaving(false);
+    }
   }
 
   async function edit(a: Answer) {
-    setEditing(a.id); setDraft(a.value ?? a.displayValue); setDraftLabel(a.rawLabel);
-    setImpact(null); setError(null); setNote(null);
-    try { setImpact(await api(`/api/answers/${a.id}/impact`)); }
-    catch (e) { setError(friendlyError(e, { title: "Couldn't check that answer" })); }
+    setEditing(a.id);
+    setDraft(a.value ?? a.displayValue);
+    setDraftLabel(a.rawLabel);
+    setImpact(null);
+    setError(null);
+    setNote(null);
+    try {
+      setImpact(await api(`/api/answers/${a.id}/impact`));
+    } catch (e) {
+      setError(friendlyError(e, { title: "Couldn't check that answer" }));
+    }
   }
 
   async function add() {
@@ -96,101 +111,159 @@ export default function AnswersPage() {
 
   async function remove(id: string, label: string) {
     if (!confirm(`Forget your answer to "${label}"? You will be asked again next time.`)) return;
-    await api(`/api/answers/${id}`, { method: 'DELETE' });
-    await load();
+    try {
+      await api(`/api/answers/${id}`, { method: 'DELETE' });
+      setError(null);
+      if (editing === id) setEditing(null);
+      await load();
+    } catch (e) {
+      setError(friendlyError(e, { title: "Couldn't forget that answer" }));
+    }
   }
 
   return (
     <div className={s.page}>
       <header className={s.header}>
-        <div>
-          <span className={s.eyebrow}>Your answers</span>
-          <h1>Answers</h1>
-          <p>How you answer the questions application forms ask. Everything here is filled in for you, however a form words the question.</p>
-        </div>
+        <span className={s.eyebrow}>Your answers</span>
+        <h1>Answers</h1>
+        <p className={s.sub}>Answer once. We fill it in on every application, however the form words the question.</p>
       </header>
 
       <CommonQuestions />
 
-      <section className={s.section}>
-        <div className={s.sectionHead}>
-          <div className={s.sectionTitle}>
-            <span className={s.sectionIcon}><Icon name="message" size={18} /></span>
-            <div>
-              <h2>Remembered from your applications</h2>
-              <p>Answers you gave when a form asked something new. Reused automatically next time; edit anything that has gone stale.</p>
-            </div>
+      <section className={s.remembered} aria-labelledby="remembered-heading">
+        <div className={s.rememberedHead}>
+          <div>
+            <h2 className={s.rememberedTitle} id="remembered-heading">Remembered from your applications</h2>
+            <p className={s.rememberedSub}>Answers you gave when a form asked something new. Reused automatically next time; edit anything that has gone stale.</p>
           </div>
-          <div className="row" style={{ gap: '.5rem', flexWrap: 'nowrap' }}>
-            {answers.length > 0 && <span className={s.counter}><strong>{answers.length}</strong> remembered</span>}
-            {!adding && <button className={s.ghostBtn} onClick={() => setAdding(true)}>Add question</button>}
+          <div className={s.rememberedActions}>
+            {answers.length > 0 && (
+              <span className={s.countBadge}><strong>{answers.length}</strong> remembered</span>
+            )}
+            {!adding && (
+              <button type="button" className={s.addBtn} onClick={() => { setAdding(true); setError(null); }}>
+                <Icon name="plus" size={15} />
+                Add question
+              </button>
+            )}
           </div>
         </div>
-        {error && <div className="notice bad" role="alert">{error}</div>}
-        {note && <div className="notice good" role="status">{note}</div>}
+
+        {error && <div className={s.noticeBad} role="alert">{error}</div>}
+        {note && <div className={s.noticeGood} role="status">{note}</div>}
+
         {adding && (
-          <div className={s.answers} style={{ marginBottom: '.75rem' }}>
-            <div className={s.answer} style={{ gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr) auto' }}>
+          <div className={s.addForm}>
+            <div className={s.addFields}>
               <input
                 autoFocus
+                aria-label="Question, as a form would ask it"
                 placeholder="Question, as a form would ask it"
                 value={newLabel}
                 onChange={(e) => setNewLabel(e.target.value)}
                 onKeyDown={(e) => { if (e.key === 'Escape') setAdding(false); }}
               />
               <input
+                aria-label="Your answer"
                 placeholder="Your answer"
                 value={newValue}
                 onChange={(e) => setNewValue(e.target.value)}
-                onKeyDown={(e) => { if (e.key === 'Enter') void add(); if (e.key === 'Escape') setAdding(false); }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') void add();
+                  if (e.key === 'Escape') setAdding(false);
+                }}
               />
-              <div className="row" style={{ gap: '.3rem', flexWrap: 'nowrap' }}>
-                <button className={`primary ${s.ghostBtn}`} disabled={!newLabel.trim() || !newValue.trim()} onClick={add}>Save</button>
-                <button className={s.ghostBtn} onClick={() => { setAdding(false); setNewLabel(''); setNewValue(''); }}>Cancel</button>
-              </div>
+            </div>
+            <div className={s.editorActions}>
+              <button
+                type="button"
+                className={`${s.rowBtn} ${s.rowBtnPrimary}`}
+                disabled={!newLabel.trim() || !newValue.trim()}
+                onClick={add}
+              >
+                Save question
+              </button>
+              <button
+                type="button"
+                className={s.rowBtn}
+                onClick={() => { setAdding(false); setNewLabel(''); setNewValue(''); }}
+              >
+                Cancel
+              </button>
             </div>
           </div>
         )}
+
         {answers.length === 0 && !adding ? (
-          <div className={s.locked}>Nothing yet. When a form asks something new, your answer is kept here. You can also add questions yourself.</div>
+          <div className={s.stateCard}>
+            Nothing yet. When a form asks something new, your answer is kept here. You can also add questions yourself.
+          </div>
         ) : answers.length > 0 && (
-          <div className={s.answers}>
+          <div className={`${s.card} ${adding ? s.cardSpaced : ''}`}>
             {answers.map((a) => (
-              <div className={s.answer} key={a.id} style={{ gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr) auto' }}>
-                <div>
+              <div className={s.customRow} key={a.id}>
+                <div className={s.customInfo}>
                   {editing === a.id ? (
-                    <input aria-label="Question wording" disabled={a.canonicalKey?.startsWith('shared:') || saving} value={draftLabel} onChange={(e) => setDraftLabel(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') setEditing(null); }} />
+                    <div className={s.editorField}>
+                      <span>Question wording</span>
+                      <input
+                        className={s.editorInput}
+                        aria-label="Question wording"
+                        disabled={Boolean(a.canonicalKey?.startsWith('shared:')) || saving}
+                        value={draftLabel}
+                        onChange={(e) => setDraftLabel(e.target.value)}
+                        onKeyDown={(e) => { if (e.key === 'Escape') setEditing(null); }}
+                      />
+                    </div>
                   ) : (
-                    <div style={{ fontSize: 'var(--fs-sm)' }}>{a.rawLabel}</div>
+                    <div className={s.customQuestion}>
+                      <span className={`${s.dot} ${s.dotDone}`} aria-hidden />
+                      {a.rawLabel}
+                    </div>
                   )}
-                  <div className="muted small" style={{ marginTop: '.15rem' }}>
+                  <p className={s.customMeta}>
                     {a.source === 'USER' ? 'You answered' : a.source === 'INFERRED' ? `Worked out from your resume · ${Math.round(a.confidence * 100)}% sure` : 'From your profile'}
                     {a.timesUsed > 0 && ` · used ${a.timesUsed}×`}
-                  </div>
+                  </p>
                 </div>
-                {editing === a.id ? (
-                  <div>
-                    <fieldset disabled={saving} style={{ border: 0, margin: 0, padding: 0 }}>
-                      {renderInput(a, draft, setDraft)}
-                    </fieldset>
-                    <p className="small muted" role="status" style={{ marginTop: '.5rem' }}>
-                      {impact ? `Updates ${impact.queued} queued and ${impact.waiting} waiting applications, plus future matching forms.` : 'Checking affected applications…'}
-                    </p>
-                    {!!impact?.inProgress && <p className="small notice warn">{impact.inProgress} applications are active or awaiting review. Finish or stop them before editing, so an older answer cannot be submitted.</p>}
-                  </div>
-                ) : (
-                  <div style={{ fontSize: 'var(--fs-sm)', fontWeight: 600 }}>{a.displayValue}</div>
-                )}
-                <div className="row" style={{ gap: '.3rem', flexWrap: 'nowrap' }}>
+
+                <div className={s.customSide}>
                   {editing === a.id ? (
                     <>
-                      <button className={`primary ${s.ghostBtn}`} disabled={saving || !impact || impact.inProgress > 0 || !isAnswered(draft)} onClick={() => save(a.id)}>{saving ? 'Updating…' : 'Save & update forms'}</button>
-                      <button className={s.ghostBtn} disabled={saving} onClick={() => setEditing(null)}>Cancel</button>
+                      <div className={s.editorField}>
+                        <span>Your answer</span>
+                        <fieldset disabled={saving} style={{ border: 0, margin: 0, padding: 0, minWidth: 0 }}>
+                          {renderInput(a, draft, setDraft)}
+                        </fieldset>
+                      </div>
+                      <p className={s.editorHelp} role="status">
+                        {impact ? `Updates ${impact.queued} queued and ${impact.waiting} waiting applications, plus future matching forms.` : 'Checking affected applications…'}
+                      </p>
+                      {!!impact?.inProgress && (
+                        <p className={s.editorWarn}>
+                          {impact.inProgress} applications are active or awaiting review. Finish or stop them before editing, so an older answer cannot be submitted.
+                        </p>
+                      )}
+                      <div className={s.rowActions}>
+                        <button
+                          type="button"
+                          className={`${s.rowBtn} ${s.rowBtnPrimary}`}
+                          disabled={saving || !impact || impact.inProgress > 0 || !isAnswered(draft)}
+                          onClick={() => save(a.id)}
+                        >
+                          {saving ? 'Updating…' : 'Save & update forms'}
+                        </button>
+                        <button type="button" className={s.rowBtn} disabled={saving} onClick={() => setEditing(null)}>Cancel</button>
+                      </div>
                     </>
                   ) : (
                     <>
-                      <button className={s.ghostBtn} disabled={saving} onClick={() => edit(a)}>Edit</button>
-                      <button className={`ghost ${s.ghostBtn}`} style={{ color: 'var(--muted)' }} onClick={() => remove(a.id, a.rawLabel)}>Forget</button>
+                      <div className={s.customValue}>{a.displayValue}</div>
+                      <div className={s.rowActions}>
+                        <button type="button" className={s.rowBtn} disabled={saving} onClick={() => edit(a)}>Edit</button>
+                        <button type="button" className={`${s.rowBtn} ${s.rowBtnDanger}`} disabled={saving} onClick={() => remove(a.id, a.rawLabel)}>Forget</button>
+                      </div>
                     </>
                   )}
                 </div>

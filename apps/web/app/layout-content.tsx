@@ -62,7 +62,7 @@ function ClientLayout({ children }: { children: ReactNode }) {
             Job Applier
           </Link>
           <Nav />
-          <AccountMenu />
+          {pathname !== '/answers' && <AccountMenu />}
         </div>
       </header>
       <AuthGate>
