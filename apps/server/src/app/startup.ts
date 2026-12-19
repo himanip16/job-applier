@@ -10,6 +10,7 @@ import { initNotificationService } from '../engine/notificationService.js';
 import { interruptStaleFindRuns } from '../discovery/findRun.js';
 import { clearStaleSearchLocks } from '../discovery/searchRunState.js';
 import { pruneScreenedPostings } from '../discovery/screenMemory.js';
+import { reconcileResumeFiles } from '../services/resumeService.js';
 
 /**
  * Load persistent state before accepting requests. In particular, saved keys
@@ -40,6 +41,18 @@ export async function prepareRuntime() {
     return 0;
   });
   if (prunedScreens) logger.info({ pruned: prunedScreens }, 'Pruned expired screening memory');
+
+  // Resume rows are the only pointer to their file on disk. Hash the old ones
+  // so a re-upload is recognised, and say which files are already gone before
+  // an application discovers it mid-form.
+  const resumes = await reconcileResumeFiles().catch((error) => {
+    logger.error({ error }, 'Reconciling resume files failed');
+    return { hashed: 0, missing: [] };
+  });
+  if (resumes.hashed) logger.info({ hashed: resumes.hashed }, 'Backfilled resume content hashes');
+  if (resumes.missing.length) {
+    logger.warn({ missing: resumes.missing }, 'Resume rows whose file is missing from storage; re-upload or remove them');
+  }
 }
 
 /** Start background work only after the process is listening. */

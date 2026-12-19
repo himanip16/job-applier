@@ -967,6 +967,12 @@
   white-space: nowrap;
 }
 
+/* The row-checkbox column: as narrow as the box itself. */
+.pickCol {
+  width: 2.2rem;
+  padding-right: 0;
+}
+
 /* A header that sorts: a label until hovered, with an arrow that says which
    column is in charge and which way it runs. */
 .sortHeader {

@@ -25,6 +25,19 @@ export function requireTestDatabase(): string {
 }
 
 /**
+ * Delete every resume row and the file each points at.
+ *
+ * Tests share the real storage directory even though they use the test
+ * database, so deleting only the rows leaves an orphan file per upload behind.
+ */
+export async function deleteResumeFiles(): Promise<void> {
+  const { unlink } = await import('node:fs/promises');
+  const rows = await prisma.resumeFile.findMany({ select: { path: true } });
+  await prisma.resumeFile.deleteMany({});
+  await Promise.all(rows.map((row) => unlink(row.path).catch(() => {})));
+}
+
+/**
  * Reset the test database by truncating all tables.
  *
  * This is used by tests that need a clean slate between test runs.

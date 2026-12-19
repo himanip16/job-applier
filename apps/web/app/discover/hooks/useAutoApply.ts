@@ -273,7 +273,12 @@ export function useAutoApply({
       parts.push(`${skipped} already in progress or skipped.`);
     }
     if (failedIds.length > 0) {
-      parts.push(`${failedIds.length} could not be queued — see the rows below.`);
+      // Some of these rows may be off-page or gone entirely, so the reasons
+      // are also summarized here, not only shown on the rows.
+      const reasons = [...new Set(failedIds.map((id) => failed[id]?.error).filter(Boolean))].slice(0, 3);
+      parts.push(
+        `${failedIds.length} could not be queued${reasons.length ? ` (${reasons.join('; ')})` : ''} — they stay selected.`,
+      );
     }
     setNotice({ type: 'good', text: parts.join(' ') });
     try {

@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import path from 'node:path';
 import { NOT_YOURS, ownedResumeFile } from '../auth/ownership.js';
-import { uploadResume, setDefaultResume } from '../services/resumeService.js';
+import { uploadResume, setDefaultResume, ResumeUploadError } from '../services/resumeService.js';
 import { currentUser } from '../auth/sessions.js';
 import { prisma, type Prisma } from '../lib/db.js';
 import { applyResumeToProfile, replaceHistoryFacts } from '../resume/applyToProfile.js';
@@ -25,11 +25,13 @@ export function registerResumeUploadRoutes(app: FastifyInstance, requireProfile:
     preHandler: async (req, reply) => {
       const user = await currentUser(req);
       if (!user) return reply.code(401).send({ error: 'Sign in to use this.', code: 'AUTH_REQUIRED' });
-      const profile =
-        (await prisma.profile.findUnique({ where: { userId: user.id } })) ??
-        (await prisma.profile.create({
-          data: { userId: user.id, email: user.email, fullName: '', firstName: '', lastName: '' },
-        }));
+      // Upsert, not find-then-create: two uploads arriving together would both
+      // miss and one would fail the unique userId constraint.
+      const profile = await prisma.profile.upsert({
+        where: { userId: user.id },
+        update: {},
+        create: { userId: user.id, email: user.email, fullName: '', firstName: '', lastName: '' },
+      });
       (req as any).profile = profile;
     }
   }, async (req, reply) => {
@@ -63,6 +65,8 @@ export function registerResumeUploadRoutes(app: FastifyInstance, requireProfile:
       return {
         resume: { ...result.resume, text: undefined },
         words: result.words,
+        // A repeat upload of the same bytes returns the existing resume.
+        duplicate: result.duplicate,
         warning: [result.warning, applied.warning].filter(Boolean).join(' ') || undefined,
         filled: applied.updated,
         experience: applied.experience,
@@ -71,7 +75,8 @@ export function registerResumeUploadRoutes(app: FastifyInstance, requireProfile:
       };
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to upload resume';
-      return reply.code(500).send({ error: message });
+      req.log.error({ err }, 'Resume upload failed');
+      return reply.code(err instanceof ResumeUploadError ? err.statusCode : 500).send({ error: message });
     }
   });
 

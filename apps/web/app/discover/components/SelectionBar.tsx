@@ -26,6 +26,7 @@ export function SelectionBar({
   applyPreferences,
   matchingTotal,
   allPicked,
+  allMatchingSelected,
   pageCount,
   onSelectAllMatching,
   selectingAll,
@@ -57,6 +58,8 @@ export function SelectionBar({
   matchingTotal: number;
   /** Whether every row on the page is ticked. */
   allPicked: boolean;
+  /** Whether every id behind the filter (up to the cap) is already ticked. */
+  allMatchingSelected: boolean;
   pageCount: number;
   /** Fetch the ids behind the filter and add them all to the selection. */
   onSelectAllMatching: () => void;
@@ -70,7 +73,7 @@ export function SelectionBar({
 }) {
   if (pickedCount === 0) return null;
   const overCap = pickedCount > cap;
-  const canSelectAllMatching = allPicked && pageCount > 0 && pickedCount < matchingTotal;
+  const canSelectAllMatching = allPicked && pageCount > 0 && pickedCount < matchingTotal && !allMatchingSelected;
 
   return (
     <div

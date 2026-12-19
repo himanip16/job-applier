@@ -89,7 +89,7 @@ export function registerResumeRoutes(app: FastifyInstance, requireProfile: Requi
       data: {
         profileId: full.id,
         jobId,
-        baseResumeId: base?.id ?? 'inline',
+        baseResumeId: base?.id ?? null,
         label: `${jobTitle} at ${companyName}`,
         text: result.text,
         txtPath: rendered.txtPath,

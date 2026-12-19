@@ -69,7 +69,7 @@ export async function tailorForApplication(applicationId: string): Promise<strin
       data: {
         profileId: full.id,
         jobId: job.id,
-        baseResumeId: base?.id ?? 'inline',
+        baseResumeId: base?.id ?? null,
         label: `${job.title} at ${job.company}`,
         text: result.text,
         txtPath: rendered.txtPath,

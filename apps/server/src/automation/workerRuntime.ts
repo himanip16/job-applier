@@ -6,6 +6,7 @@ import { cleanupOldOutboxEvents, deliverOutboxEvents } from '../engine/outbox.js
 import { cleanupOldEvents } from '../lib/events.js';
 import { acquireWorker, assertWorker, renewWorker } from './workerLease.js';
 import { enqueueDueSchedules, finishDispatchedRuns, processAutomationRun } from './service.js';
+import { startRunningFindRuns } from '../discovery/findRun.js';
 
 /** Shared by the API and standalone worker. Only the lease holder runs work. */
 export function startApplicationWorker(onLeaseLost: () => void = () => process.exit(1)): () => void {
@@ -122,6 +123,14 @@ export function startApplicationWorker(onLeaseLost: () => void = () => process.e
     await enqueueDueSchedules();
     const run = await prisma.automationRun.findFirst({ where: { status: 'QUEUED' }, orderBy: { createdAt: 'asc' } });
     if (!stopped && !draining && run) await processAutomationRun(run.id);
+  });
+  // "Find new jobs" runs are started here rather than in the HTTP process:
+  // an API restart must not kill a search. A run left 'running' by a restart
+  // is resumed from its saved boards.
+  repeat('find runs', 5000, async () => {
+    if (!ready || draining) return;
+    await assertWorker();
+    await startRunningFindRuns();
   });
   repeat('run completion', 5000, async () => {
     if (!ready || draining) return;

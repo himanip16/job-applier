@@ -137,6 +137,13 @@ async function execute(runId: string, profileId: string, params: FindRunParams, 
   const heartbeat = setInterval(() => persistHeartbeat(runId), HEARTBEAT_MS);
   heartbeat.unref();
   try {
+    // The row can be interrupted between the worker's query and this call;
+    // never start (or restart) a run that is no longer running.
+    const row = await prisma.discoveryRun.findUnique({ where: { id: runId }, select: { status: true } });
+    if (row?.status !== 'running') {
+      logger.debug({ runId, status: row?.status }, '[find] run is no longer running; not starting it');
+      return;
+    }
     const opts: FindJobsOptions = {
       ...params,
       completedBoards,
@@ -192,7 +199,7 @@ export async function startFindRun(
   let completedBoards: BoardOutcome[] = [];
   let resumeOf: string | null = null;
 
-  const { run, started } = await prisma.$transaction(async (tx) => {
+  const run = await prisma.$transaction(async (tx) => {
     // Cast to text: the function returns void, which Prisma cannot deserialize.
     await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${profileId})::bigint)::text`;
     const running = await tx.discoveryRun.findFirst({
@@ -202,7 +209,7 @@ export async function startFindRun(
     if (running) {
       // Never interrupt a fresh run because this process has not seen it:
       // another server may be executing it. Only a stale row is leftovers.
-      if (!isStaleRun(running)) return { run: running, started: false };
+      if (!isStaleRun(running)) return running;
       await tx.discoveryRun.update({
         where: { id: running.id },
         data: { status: 'interrupted', finishedAt: new Date() },
@@ -221,21 +228,45 @@ export async function startFindRun(
       }
     }
 
-    const created = await tx.discoveryRun.create({
-      data: { profileId, kind: 'find', status: 'running', params: params as unknown as Prisma.InputJsonValue, resumeOf },
+    return tx.discoveryRun.create({
+      data: {
+        profileId,
+        kind: 'find',
+        status: 'running',
+        params: params as unknown as Prisma.InputJsonValue,
+        // Boards finished by an earlier attempt, carried into this run: the
+        // worker reads them back out of progress when it picks the run up.
+        ...(completedBoards.length ? { progress: { boards: completedBoards } as unknown as Prisma.InputJsonValue } : {}),
+        resumeOf,
+      },
     });
-    return { run: created, started: true };
   });
 
-  if (started) {
-    // Background work is never awaited, so its rejection has no owner. Without
-    // this catch an unhandled rejection kills the process and every API call
-    // 500s until it restarts.
-    void execute(run.id, profileId, params, completedBoards).catch((error) => {
-      console.error('[find] run failed outside its own handler', error);
+  // The run is executed by the worker runtime (startRunningFindRuns), not by
+  // this request's process, so an API restart never kills the search.
+  return run;
+}
+
+/**
+ * Execute every running find run this process is not already executing.
+ *
+ * The worker runtime calls this, and the database lease makes it the only
+ * executor. A run left 'running' by a restarted process is picked up here and
+ * resumes from the boards saved in its progress, so a restart pauses a search
+ * for seconds instead of losing it.
+ */
+export async function startRunningFindRuns(): Promise<void> {
+  const runs = await prisma.discoveryRun.findMany({
+    where: { kind: 'find', status: 'running', id: { notIn: [...liveRuns] } },
+    orderBy: { createdAt: 'asc' },
+  });
+  for (const run of runs) {
+    // execute() claims the id in liveRuns synchronously, so the next pass
+    // cannot start the same run twice.
+    void execute(run.id, run.profileId, asParams(run.params), boardsOf(run.progress)).catch((error) => {
+      logger.error({ err: error, runId: run.id }, '[find] run failed outside its own handler');
     });
   }
-  return run;
 }
 
 /** The newest run for this profile; a stale 'running' row nobody owns is interrupted. */

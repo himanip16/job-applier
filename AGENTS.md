@@ -170,6 +170,36 @@ the 30-day expiry of decided leads, then pruned at startup.
   Delete a row to force one posting through screening again. Changing the
   profile's search country/titles does not clear markers; they expire.
 
+## Resume files - one row, one file, one default
+
+`ResumeFile` is the only pointer to a resume on disk, so a row and its file
+must agree. The upload path (`services/resumeService.ts`) enforces that:
+
+- **Duplicates**: every upload is hashed (SHA-256, stored in `sha256`) and
+  `@@unique([profileId, sha256])` makes a re-upload idempotent: it returns the
+  existing row (`duplicate: true`) instead of copying the file again. If the
+  existing row's file is missing, the upload *repairs* it (new path, same row).
+- **One default**: `uploadResume` and `setDefaultResume` both take
+  `SELECT ... FROM profiles WHERE id = $1 FOR UPDATE` for the rest of their
+  transaction. That row lock is the mutex across requests, workers and server
+  processes; an in-memory lock would not survive more than one process. A
+  partial unique index (`resume_files_one_default_per_profile`, in
+  `20261219140000_resume_file_integrity`) is the database-level backstop.
+  Prisma cannot express it, so `prisma db push` on a fresh database will not
+  create it - run `prisma migrate deploy` for a fully constrained database.
+- **Paths**: `path` is unique and absolute. Files are written under a random
+  name with `wx` (never overwriting), and are unlinked if the row is not kept.
+- **Missing files**: `fileAttacher.ts` stats the file before handing it to
+  Playwright, falls back to another resume that exists (default first) and logs
+  it; `prepareRuntime` hashes legacy rows and warns about rows whose file is
+  gone. Queries: `SELECT id, filename, path FROM resume_files;`.
+- **Tailored resumes**: `TailoredResume.baseResumeId` is nullable (tailoring
+  from pasted text has no base) and `ON DELETE SET NULL` - deleting a resume
+  must not delete the tailored versions made from it.
+- The upload route upserts the profile (concurrent first uploads used to race
+  the unique `userId`), and maps `ResumeUploadError` to its 4xx status instead
+  of a blanket 500.
+
 ## LLM Providers - Gemini, Anthropic, SubQ
 
 ### Where Providers Live

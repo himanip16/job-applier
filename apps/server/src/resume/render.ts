@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { mkdir, writeFile } from 'node:fs/promises';
+import { randomBytes } from 'node:crypto';
 import {
   AlignmentType,
   Document,
@@ -43,7 +44,10 @@ export async function renderResume(
   const dir = path.join(config.storageDir, 'resumes', 'tailored');
   await mkdir(dir, { recursive: true });
 
-  const base = `${sanitise(opts.profileName)}-${sanitise(opts.slug)}-${Date.now()}`;
+  // The timestamp orders the files; the random tail keeps two tailorings for
+  // the same person, company and title from overwriting each other when they
+  // finish in the same millisecond.
+  const base = `${sanitise(opts.profileName)}-${sanitise(opts.slug)}-${Date.now()}-${randomBytes(4).toString('hex')}`;
   const txtAbsolute = path.join(dir, `${base}.txt`);
   const docxAbsolute = path.join(dir, `${base}.docx`);
 

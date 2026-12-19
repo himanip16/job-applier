@@ -2,15 +2,18 @@ import { prisma } from '../lib/db.js';
 import { config } from '../lib/config.js';
 import { logger } from '../lib/logger.js';
 
+type Tx = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
+
 /**
  * Check if the emergency kill switch is active.
  */
-export async function isEmergencyKillSwitchActive(): Promise<boolean> {
+export async function isEmergencyKillSwitchActive(tx?: Tx): Promise<boolean> {
   if (config.emergencyKillSwitchEnabled) {
     return true;
   }
 
-  const killSwitch = await prisma.emergencyKillSwitch.findFirst();
+  const db = tx ?? prisma;
+  const killSwitch = await db.emergencyKillSwitch.findFirst();
   return killSwitch?.enabled ?? false;
 }
 

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { countryByCode, countryFromText } from '@ja/shared/countries';
 import { api, ApiError, needsProfile } from '../../lib/api';
-import { describeError, friendlyError, isAbortError } from '../../lib/errors';
+import { describeError, friendlyError, isAbortError, isRunInterrupted } from '../../lib/errors';
 import { Icon, type IconName } from '../../components/Icon';
 import { ApplyPreferences, useApplyPrefs } from './components/ApplyPreferences';
 import { AttentionBanner } from './components/AttentionBanner';
@@ -168,8 +168,11 @@ export default function DiscoverPage() {
     if (needsProfile(e)) {
       setNoProfile(true);
     } else {
-      const { detail: text, raw } = describeError(e);
-      setNotice({ type: 'bad', title: LIST_ERROR_TITLE, text, raw });
+      const described = describeError(e);
+      // The specific cause (signed out, can't reach the server, rate
+      // limited) makes a better headline than the same "couldn't load" for
+      // every failure; unknown errors keep the list-specific title.
+      setNotice({ type: 'bad', title: described.title, text: described.detail, raw: described.raw, kind: 'list' });
     }
   }, []);
 
@@ -177,7 +180,8 @@ export default function DiscoverPage() {
     setNotice((n) => {
       if (!n || n.type !== 'bad') return n;
       // Clear errors that are clearly related to list loading/refreshing
-      const isListError = n.title === LIST_ERROR_TITLE ||
+      const isListError = n.kind === 'list' ||
+        n.title === LIST_ERROR_TITLE ||
         n.title?.includes('refresh') ||
         n.title?.includes('could not refresh') ||
         n.title?.includes('Dismissed');
@@ -533,7 +537,10 @@ export default function DiscoverPage() {
     } catch (e) {
       // If aborted, return quietly without showing an error
       if (abortController.signal.aborted || isAbortError(e)) return;
-      console.error(`[discover] "${action}" failed`, e);
+      // An interrupted run is expected (the server restarted) and the notice
+      // below already offers the retry that resumes it. Logging it as a
+      // console error would raise Next's dev overlay over that notice.
+      if (!isRunInterrupted(e)) console.error(`[discover] "${action}" failed`, e);
       const described = describeError(e);
       setNotice({
         type: 'bad',
@@ -574,7 +581,11 @@ export default function DiscoverPage() {
         throw failure;
       }
       if (run.status === 'interrupted') {
-        throw new Error('The server restarted in the middle of the search. Retry to pick up where it stopped.');
+        // Coded like a failed run, so callers can tell this expected,
+        // resumable stop from a real failure (see describeError).
+        const interrupted = new Error('The server restarted in the middle of the search. Retry to pick up where it stopped.') as Error & { code?: string };
+        interrupted.code = 'RUN_INTERRUPTED';
+        throw interrupted;
       }
     }
   }
@@ -585,26 +596,37 @@ export default function DiscoverPage() {
     findAbortController.current = new AbortController();
     const abortController = findAbortController.current;
     void api<{ run: FindRun | null }>('/api/discovery/find/status')
-      .then(async ({ run }) => {
-        if (run?.report) setLastReport(run.report);
-        if (abortController.signal.aborted || run?.status !== 'running') return;
+      .then(async ({ run: activeRun }) => {
+        if (activeRun?.report) setLastReport(activeRun.report);
+        if (abortController.signal.aborted || activeRun?.status !== 'running') return;
         setBusyAction('find');
         setReport(null);
         try {
-          const finished = await watchFindRun(run.id, abortController.signal);
+          const finished = await watchFindRun(activeRun.id, abortController.signal);
           setReport(finished);
           setLastReport(finished);
           await load().catch(() => {});
         } catch (e) {
           if (!abortController.signal.aborted) {
             const described = describeError(e);
+            const interrupted = isRunInterrupted(e);
             setNotice({
               type: 'bad',
               title: "Couldn't refresh new jobs.",
-              text: e instanceof ApiError && e.kind === 'network'
+              text: interrupted || (e instanceof ApiError && e.kind === 'network')
                 ? described.detail
                 : 'Showing results from your last update.',
               raw: described.raw,
+              // After a reload there is no lastRun to retry with, so restart
+              // the search from the persisted run's own options. run() picks
+              // up the interrupted run server-side and records lastRun afresh.
+              onRetry: interrupted
+                ? () => void run('find', {
+                    country: activeRun.params?.country ?? WORLDWIDE,
+                    companyName: '',
+                    fullRefresh: activeRun.params?.mode === 'full',
+                  })
+                : undefined,
             });
           }
         } finally {
@@ -710,7 +732,14 @@ export default function DiscoverPage() {
     } finally {
       setBusyLeadId(null);
     }
-  }
+  }, [prefs.writeCoverLetter, prefs.tailorResume, load]);
+
+  // Stable per-row callbacks: with LeadRow memoized, ticking a box re-renders
+  // that row (its `picked` changed) and nothing else.
+  const applyLead = useCallback((lead: Lead) => { void decide(lead, 'apply'); }, [decide]);
+  const shortlistLead = useCallback((lead: Lead) => { void decide(lead, 'shortlist'); }, [decide]);
+  const markApplied = useCallback((lead: Lead) => { void decide(lead, 'applied'); }, [decide]);
+  const rejectLead = useCallback((lead: Lead) => setRejecting(lead), []);
 
   /** Read the ticked postings properly - exactly those, not the whole queue. */
   async function rescorePicked() {
@@ -718,7 +747,8 @@ export default function DiscoverPage() {
       setNotice({ type: 'bad', text: modelBlock });
       return;
     }
-    const batch = picked.slice(0, pageInfo.maxRescoreBatch);
+    const pickedList = [...picked];
+    const batch = pickedList.slice(0, pageInfo.maxRescoreBatch);
     if (!batch.length) return;
     setBusyAction('rescore');
     setNotice(null);
@@ -730,8 +760,8 @@ export default function DiscoverPage() {
       });
       const failed = r.results.filter((x) => !x.ok);
       setLeadErrors(Object.fromEntries(failed.map((x) => [x.id, x.error ?? 'Could not read it.'])));
-      const rest = picked.slice(batch.length);
-      setPicked([...failed.map((x) => x.id), ...rest]);
+      const rest = pickedList.slice(batch.length);
+      setPicked(new Set([...failed.map((x) => x.id), ...rest]));
       const restMsg = rest.length > 0 ? ` ${rest.length} more still ticked.` : '';
       setNotice({
         type: 'good',
@@ -773,13 +803,30 @@ export default function DiscoverPage() {
     }
   }
 
-  const pageIds = leads.map((l) => l.id);
-  const allPicked = pageIds.length > 0 && pageIds.every((id) => pickedSet.has(id));
+  const allPicked = pageIds.length > 0 && pageIds.every((id) => picked.has(id));
   // Ticks survive page and filter changes on purpose; the bar needs to say
   // how many are on this page versus kept for later.
-  const pickedHere = pageIds.filter((id) => pickedSet.has(id)).length;
+  const pickedHere = pageIds.filter((id) => picked.has(id)).length;
   const filtered = FILTER_KEYS.some((k) => !isDefault(view, k));
-  const canPick = view.status === 'NEW';
+  // Eligibility, as far as the list knows: a selected lead can be queued when
+  // it is undecided and has no run attached. Rows whose status is not fetched
+  // yet count as eligible (the count shows a "~") and the server checks the
+  // rest - support for the board, country, salary and so on.
+  const pickEntries = [...picked];
+  const eligibilityExact = pickEntries.every((id) => pickMeta[id]);
+  const eligibleCount = pickEntries.reduce((n, id) => {
+    const m = pickMeta[id];
+    if (!m) return n + 1;
+    return n + ((m.status === 'NEW' || m.status === 'SHORTLISTED') && !m.applicationId ? 1 : 0);
+  }, 0);
+  // Selected ids the current filter hides. Exact unless the ids reply was
+  // itself capped by the bulk-apply limit.
+  const hiddenPicked = matchingIds ? pickEntries.filter((id) => !matchingIds.ids.has(id)).length : 0;
+  const hiddenExact = !!matchingIds && matchingIds.ids.size >= matchingIds.total;
+  // Every id the filter has (up to the cap) is already selected: the
+  // "select all matching" prompt has nothing left to offer.
+  const allMatchingSelected =
+    !!matchingIds && matchingIds.ids.size > 0 && [...matchingIds.ids].every((id) => picked.has(id));
   // A skill chip that shows on most of the cards on screen ("full stack" on a
   // page of full-stack jobs) differentiates nothing, so the cards hide it.
   const commonTags = useMemo(() => {
@@ -920,21 +967,28 @@ export default function DiscoverPage() {
         <FilterBar view={view} typed={typed} facets={facets} total={pageInfo.total} tabTotal={counts[view.status] ?? pageInfo.total} onTyped={setTyped} onChange={change} />
 
         <SelectionBar
-          picked={picked}
-          pickedHere={pickedHere}
+          pickedCount={picked.size}
+          eligibleCount={eligibleCount}
+          eligibilityExact={eligibilityExact}
           max={pageInfo.maxRescoreBatch}
-          allPicked={allPicked}
-          pageCount={leads.length}
+          cap={BULK_APPLY_CAP}
           busy={busyAction === 'rescore'}
-          onToggleAll={toggleAllPicks}
           onClear={clearPicks}
           onRescore={rescorePicked}
           rescoreDisabledReason={modelBlock}
           applying={autoApply.applying}
-          onAutoApply={() => autoApply.askPicked(picked)}
+          onAutoApply={() => autoApply.askPicked([...picked])}
           autoApplyDisabledReason={applyBlock}
-          currentStatus={view.status}
           applyPreferences={<ApplyPreferences prefs={prefs} onChange={setPrefs} />}
+          matchingTotal={pageInfo.total}
+          allPicked={allPicked}
+          allMatchingSelected={allMatchingSelected}
+          pageCount={leads.length}
+          onSelectAllMatching={selectAllMatching}
+          selectingAll={busyAction === 'select-all'}
+          hiddenCount={hiddenPicked}
+          hiddenExact={hiddenExact}
+          onClearHidden={hiddenExact ? clearHiddenPicks : undefined}
         />
 
       {loading ? (
@@ -968,11 +1022,23 @@ export default function DiscoverPage() {
             )}
           </div>
         ) : (
-          <div className={styles.panel}>
+          <div className={styles.panel} ref={listRef} tabIndex={-1}>
             <div className={styles.tableWrap}>
               <table className={styles.table}>
                 <thead>
                   <tr>
+                    <th scope="col" className={styles.pickCol}>
+                      <input
+                        type="checkbox"
+                        aria-label="Select this page"
+                        checked={allPicked}
+                        disabled={!leads.length}
+                        ref={(el) => {
+                          if (el) el.indeterminate = !allPicked && pickedHere > 0;
+                        }}
+                        onChange={toggleAllPicks}
+                      />
+                    </th>
                     {COLUMNS.map((col) => {
                       const active = col.sort !== undefined && view.sort === col.sort;
                       const ascending = active && view.dir === 'asc';
@@ -1011,15 +1077,12 @@ export default function DiscoverPage() {
                       lead={lead}
                       busy={busyLeadId === lead.id}
                       error={leadErrors[lead.id]}
-                      picked={pickedSet.has(lead.id)}
-                      onPick={() => {
-                        setPicked((p) => (p.includes(lead.id) ? p.filter((x) => x !== lead.id) : [...p, lead.id]));
-                      }}
-                      onApply={() => decide(lead, 'apply')}
-                      onShortlist={() => decide(lead, 'shortlist')}
-                      onApplied={() => decide(lead, 'applied')}
-                      onReject={() => setRejecting(lead)}
-                      canPick={canPick}
+                      picked={picked.has(lead.id)}
+                      onPick={pickLead}
+                      onApply={applyLead}
+                      onShortlist={shortlistLead}
+                      onApplied={markApplied}
+                      onReject={rejectLead}
                       commonTags={commonTags}
                     />
                   ))}
@@ -1077,7 +1140,11 @@ export default function DiscoverPage() {
             invalidate();
             setRejecting(null);
             setNotice({ type: 'good', text: msg });
-            setPicked((ids) => ids.filter((id) => id !== rejectedId));
+            setPicked((ids) => {
+              const next = new Set(ids);
+              next.delete(rejectedId);
+              return next;
+            });
             updateRows((rows) => view.status === 'ALL' || view.status === 'REJECTED'
               ? rows.map((row) => (row.id === rejectedId ? { ...row, status: 'REJECTED' } : row))
               : rows.filter((row) => row.id !== rejectedId));

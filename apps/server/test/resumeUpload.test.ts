@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { Document, Packer, Paragraph } from 'docx';
 
-const { requireTestDatabase } = await import('./testDb.js');
+const { requireTestDatabase, deleteResumeFiles } = await import('./testDb.js');
 requireTestDatabase();
 
 const { prisma } = await import('../src/lib/db.js');
@@ -15,7 +15,7 @@ const multipart = (await import('@fastify/multipart')).default;
 let app: ReturnType<typeof Fastify>;
 
 beforeEach(async () => {
-  await prisma.resumeFile.deleteMany({});
+  await deleteResumeFiles();
   await prisma.profile.deleteMany({});
   await prisma.user.deleteMany({});
   app = Fastify();

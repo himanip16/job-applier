@@ -101,7 +101,7 @@ flowchart LR
 | **Candidate** | Signs in, maintains the profile, triages leads, answers questions, reviews and approves submissions, records outcomes. |
 | **Web UI** | Next.js App Router front end. Talks REST to the API, streams run events over SSE, proxies `/api`, `/artifacts`, `/files` in development. |
 | **API server** | Fastify HTTP surface, auth, discovery, resume tailoring, tracker, settings, SSE. Also starts the worker and scheduler after listening. |
-| **Application worker** | Elected by a database lease. Claims queued applications, drives browser tabs, runs automation schedules, delivers outbox events, performs recovery. |
+| **Application worker** | Elected by a database lease. Claims queued applications, drives browser tabs, runs automation schedules, executes and resumes "Find new jobs" discovery runs, delivers outbox events, performs recovery. |
 | **Scheduler** | `node-cron` loops for employer discovery, posting refresh, daily digest, and a 5-minute application sweep. |
 | **PostgreSQL** | The queue, the lock manager, the audit log and the domain store. There is no separate message broker. |
 | **Chromium** | One persistent profile per candidate. All employer interaction happens here. |
@@ -183,8 +183,10 @@ sequenceDiagram
 ```
 
 The ordering matters: settings are loaded **before** the first request can ask
-an LLM for work, and a `DiscoveryRun` still marked `running` at boot is known to
-belong to a dead process, so it is interrupted rather than resumed blindly.
+an LLM for work, and a `DiscoveryRun` still marked `running` at boot is either
+resumed or interrupted: the worker resumes it when its heartbeat is fresh, and
+a stale heartbeat means the owning process is dead, so it is interrupted
+rather than resumed blindly.
 
 ### 2.3 Concurrency model
 

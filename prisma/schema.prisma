@@ -154,14 +154,24 @@ model ResumeFile {
   label           String
   filename        String
   mimeType        String
-  path            String
+  /// One file on disk belongs to at most one row.
+  path            String           @unique
   bytes           Int
+  /// SHA-256 of the uploaded bytes. Uploading the same file twice for a
+  /// profile returns the first row instead of copying the file again. Null on
+  /// rows saved before this was recorded; a re-upload fills it in.
+  sha256          String?
+  /// At most one per profile, enforced by a partial unique index in the
+  /// migration (Prisma cannot express it) as well as the upload lock.
   isDefault       Boolean          @default(false)
   text            String?
   createdAt       DateTime         @default(now())
   profile         Profile          @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  applications    Application[]    @relation("ApplicationResumeFile")
   tailoredResumes TailoredResume[] @relation("TailoredResumeBase")
 
+  @@unique([profileId, sha256])
+  @@index([profileId])
   @@map("resume_files")
 }
 
@@ -299,6 +309,7 @@ model Application {
   job                    Job                  @relation(fields: [jobId], references: [id], onDelete: Cascade)
   profile                Profile              @relation(fields: [profileId], references: [id], onDelete: Cascade)
   tailoredResume         TailoredResume?      @relation("ApplicationTailoredResume", fields: [tailoredResumeId], references: [id])
+  resumeFile             ResumeFile?          @relation("ApplicationResumeFile", fields: [resumeFileId], references: [id], onDelete: SetNull)
   artifacts              Artifact[]
   autoApplyDecisions     AutoApplyDecision[]
   deadLetterRecords      DeadLetterRecord[]
@@ -681,7 +692,9 @@ model TailoredResume {
   id           String        @id @default(cuid())
   profileId    String
   jobId        String?
-  baseResumeId String
+  /// The uploaded resume this was tailored from, when there was one. Null for
+  /// a tailoring made from pasted text.
+  baseResumeId String?
   label        String
   text         String
   /// Paths to the generated files, relative to the storage dir.
@@ -698,7 +711,9 @@ model TailoredResume {
   coverage     Float         @default(0)
   createdAt    DateTime      @default(now())
   applications Application[] @relation("ApplicationTailoredResume")
-  baseResume   ResumeFile    @relation("TailoredResumeBase", fields: [baseResumeId], references: [id], onDelete: Cascade)
+  /// Deleting the source resume must not delete the tailored versions made
+  /// from it: they hold their own text and applications may point at them.
+  baseResume   ResumeFile?   @relation("TailoredResumeBase", fields: [baseResumeId], references: [id], onDelete: SetNull)
   job          Job?          @relation("TailoredResumeJob", fields: [jobId], references: [id])
 
   @@index([profileId, createdAt])

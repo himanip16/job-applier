@@ -11,7 +11,7 @@ import styles from '../discover.module.css';
  */
 export type NoticeData =
   | { type: 'good' | 'info'; text: string; details?: string }
-  | { type: 'bad'; title?: string; text?: string; raw?: string; onRetry?: () => void };
+  | { type: 'bad'; title?: string; text?: string; raw?: string; onRetry?: () => void; kind?: 'list' };
 
 export function Notice({
   notice,

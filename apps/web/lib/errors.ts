@@ -95,6 +95,13 @@ const RUN_ERROR_CODES: Record<string, { title: string; detail: string }> = {
     title: 'The search stopped',
     detail: 'Try again. If it keeps happening, check the server logs.',
   },
+  // Not a failure: the server process went away mid-run (a restart, a file
+  // save under `tsx --watch`, a crash) and the run row was marked
+  // interrupted. The finished boards are kept, so retrying resumes.
+  RUN_INTERRUPTED: {
+    title: 'The server restarted mid-search',
+    detail: 'The server restarted in the middle of the search. Retry to pick up where it stopped.',
+  },
 };
 
 function errorCodeOf(err: unknown): string | undefined {
@@ -125,6 +132,11 @@ export function rawError(err: unknown): string | undefined {
   } catch {
     return String(err);
   }
+}
+
+/** True for a find run cut off by a server restart: expected, and resumable by retrying. */
+export function isRunInterrupted(err: unknown): boolean {
+  return errorCodeOf(err) === 'RUN_INTERRUPTED';
 }
 
 /** True when a request was cancelled on purpose, so callers can stay quiet. */

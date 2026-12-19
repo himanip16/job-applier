@@ -5,6 +5,8 @@ import { validateApplicationEligibility } from './validation/index.js';
 import { isEmergencyKillSwitchActive } from './killSwitch.js';
 import { logger } from '../lib/logger.js';
 
+type Tx = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
+
 /**
  * Application reliability layer.
  *
@@ -31,8 +33,10 @@ import { logger } from '../lib/logger.js';
 export async function hasScheduledInterview(
   profileId: string,
   companyName: string,
+  tx?: Tx,
 ): Promise<{ hasInterview: boolean; applicationId?: string; scheduledAt?: Date }> {
-  const scheduledRound = await prisma.interviewRound.findFirst({
+  const db = tx ?? prisma;
+  const scheduledRound = await db.interviewRound.findFirst({
     where: {
       application: {
         profileId,
@@ -133,8 +137,6 @@ export async function claimLeadForApplication(
  * and per-run limit checks; opening a second transaction inside that one would
  * both break the guarantee and risk a lock-order cycle.
  */
-type Tx = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
-
 export async function claimLeadInTransaction(
   tx: Tx,
   profileId: string,
@@ -208,7 +210,7 @@ export async function claimLeadInTransaction(
     }
 
     // Check for scheduled interviews at the same company
-    const interviewCheck = await hasScheduledInterview(profileId, ownedLead.companyName);
+    const interviewCheck = await hasScheduledInterview(profileId, ownedLead.companyName, tx);
     if (interviewCheck.hasInterview) {
       return {
         success: false,
@@ -218,7 +220,7 @@ export async function claimLeadInTransaction(
     }
 
     // Check emergency kill switch
-    const killSwitchActive = await isEmergencyKillSwitchActive();
+    const killSwitchActive = await isEmergencyKillSwitchActive(tx);
     if (killSwitchActive) {
       return { success: false, reason: 'Emergency kill switch is active - all applications are blocked', code: 'KILL_SWITCH' };
     }

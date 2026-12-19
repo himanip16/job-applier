@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   acquire: vi.fn(), renew: vi.fn(), assert: vi.fn(), recover: vi.fn(), pump: vi.fn(),
-  due: vi.fn(), process: vi.fn(), finish: vi.fn(), outbox: vi.fn(), findRun: vi.fn(), queued: vi.fn(),
+  due: vi.fn(), process: vi.fn(), finish: vi.fn(), outbox: vi.fn(), findRun: vi.fn(), findRuns: vi.fn(), queued: vi.fn(),
   staleSubmits: vi.fn(),
 }));
 vi.mock('../src/lib/db.js', () => ({ prisma: {
@@ -14,6 +14,7 @@ vi.mock('../src/automation/workerLease.js', () => ({ acquireWorker: mocks.acquir
 vi.mock('../src/engine/queue.js', () => ({ pumpQueue: mocks.pump, recoverInterruptedRuns: mocks.recover, onApplicationQueued: mocks.queued }));
 vi.mock('../src/engine/outbox.js', () => ({ deliverOutboxEvents: mocks.outbox }));
 vi.mock('../src/automation/service.js', () => ({ enqueueDueSchedules: mocks.due, processAutomationRun: mocks.process, finishDispatchedRuns: mocks.finish }));
+vi.mock('../src/discovery/findRun.js', () => ({ startRunningFindRuns: mocks.findRuns }));
 const { startApplicationWorker } = await import('../src/automation/workerRuntime.js');
 const { tryTake, give } = await import('../src/engine/slots.js');
 

@@ -135,6 +135,27 @@ describe('paging through the queue', () => {
   });
 });
 
+describe('ids only', () => {
+  // "Select all N matching" needs the ids behind a filter without the rows.
+  it('returns the matching ids in list order', async () => {
+    const page = await leads('?limit=3');
+    const res = await app.inject({ method: 'GET', url: '/api/leads?limit=3&idsOnly=true' });
+    expect(res.statusCode).toBe(200);
+    const body = res.json() as { ids: string[]; total: number };
+    // Same pipeline as the list, so the same total and the same order.
+    expect(body.total).toBe(page.total);
+    expect(body.ids.slice(0, page.leads.length)).toEqual(page.leads.map((l) => l.id));
+  });
+
+  it('applies the same filters as the list', async () => {
+    const page = await leads('?q=zebra');
+    const res = await app.inject({ method: 'GET', url: '/api/leads?q=zebra&idsOnly=true' });
+    const body = res.json() as { ids: string[]; total: number };
+    expect(body.total).toBe(page.total);
+    expect(body.ids).toHaveLength(page.leads.length);
+  });
+});
+
 describe('sorting', () => {
   it('sorts by score either way', async () => {
     expect((await leads('?sort=score&dir=asc')).leads[0]!.score).toBe(11);

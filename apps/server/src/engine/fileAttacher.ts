@@ -1,7 +1,7 @@
 import path from 'node:path';
-import { access } from 'node:fs/promises';
 import type { AtsAdapter } from '../ats/types.js';
 import { bus } from '../lib/events.js';
+import { fileExists } from '../lib/files.js';
 import { attachFile, fileBoxShowsFile } from '../browser/fill.js';
 import type { FormField } from '@ja/shared';
 import type { WalkContext, WalkState } from './wizard.js';
@@ -21,24 +21,26 @@ export async function attachStepFiles(
     resumeInput &&
     (!state.resumeAttached ||
       (state.resumeStep !== state.step &&
-        !(await fileBoxShowsFile(page, resumeInput.selector, resume?.filename ?? ''))));
+        !(await fileBoxShowsFile(page, resumeInput.selector, state.resumeFilename ?? resume?.filename ?? ''))));
   if (resumeInput && resumeWanted) {
     if (!resume) throw new Error('This form wants a resume and none is uploaded to your profile.');
     // A resume row can outlive its file (storage cleaned, database restored
     // from a backup). Playwright would raise a bare ENOENT halfway through the
     // form, so check first and fall back to another uploaded resume that still
-    // exists on disk.
+    // exists on disk - the profile's default first, then the rest.
     let chosen = resume;
-    if (!(await exists(path.resolve(chosen.path)))) {
-      for (const candidate of app.profile.resumes) {
-        if (candidate.id === resume.id || !candidate.path) continue;
-        if (await exists(path.resolve(candidate.path))) {
+    if (!(await fileExists(path.resolve(chosen.path)))) {
+      const candidates = [...app.profile.resumes]
+        .filter((candidate) => candidate.id !== resume.id && candidate.path)
+        .sort((a, b) => Number(b.isDefault) - Number(a.isDefault));
+      for (const candidate of candidates) {
+        if (await fileExists(path.resolve(candidate.path))) {
           chosen = candidate;
           break;
         }
       }
     }
-    if (!(await exists(path.resolve(chosen.path)))) {
+    if (!(await fileExists(path.resolve(chosen.path)))) {
       throw new Error(
         `The file for your resume "${resume.filename}" is missing from storage. ` +
           'Re-upload it, or make another resume the default, then try again.',
@@ -56,6 +58,7 @@ export async function attachStepFiles(
     else await attachFile(page, resumeInput.selector, path.resolve(chosen.path));
     state.resumeAttached = true;
     state.resumeStep = state.step;
+    state.resumeFilename = chosen.filename;
     attached = true;
     await bus.emitEvent(applicationId, 'FILE_ATTACHED', `Attached ${chosen.filename}.`);
     state.plan.push({
@@ -99,14 +102,5 @@ export async function prepareCoverLetter(
       jobTitle: meta.title,
       jobDescription: meta.descriptionText,
     });
-  }
-}
-
-async function exists(filePath: string): Promise<boolean> {
-  try {
-    await access(filePath);
-    return true;
-  } catch {
-    return false;
   }
 }

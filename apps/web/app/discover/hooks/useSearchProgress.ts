@@ -36,7 +36,9 @@ export function useSearchProgress(
           kind === 'find'
             ? ((await api<{ run: FindRun | null }>('/api/discovery/find/status')).run?.progress ?? null)
             : (await api<{ progress: SearchProgress | null }>('/api/discovery/progress')).progress;
-        if (stopped || !p || new Date(p.startedAt).getTime() < since.current) return;
+        // Progress without a startedAt is a resumed run's saved boards, not a
+        // live snapshot; it is ignored until the run starts writing again.
+        if (stopped || !p?.startedAt || new Date(p.startedAt).getTime() < since.current) return;
         setProgress(p);
         if (p.newLeads > shown) {
           shown = p.newLeads;

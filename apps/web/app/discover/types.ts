@@ -133,6 +133,8 @@ export interface FindRun {
     newLeads: number;
   } | null;
   report: SearchReport | null;
+  /** The options the run was started with, so a reloaded page can retry the same search. */
+  params?: { country?: string; mode?: 'incremental' | 'full' } | null;
   error: string | null;
   /** Stable code for a failed run, e.g. DB_SCHEMA_MISMATCH. Older servers omit it. */
   errorCode?: string | null;

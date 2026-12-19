@@ -96,6 +96,9 @@ export interface WalkState {
   // it on step 1, and some tenants (F5) ask again on My Experience with an
   // empty, required box of their own.
   resumeStep: number | null;
+  // The name of the file actually attached, which may not be the profile's
+  // first resume when its file is missing from storage.
+  resumeFilename: string | null;
   coverAttached: boolean;
   submitControl: AdvanceControl | null;
   step: number;
@@ -128,7 +131,7 @@ export async function walkApplication(args: WalkArgs): Promise<WalkOutcome> {
   );
   const state: WalkState = {
     plan: [], allFields: [], answers: new Map(),
-    resumeAttached: false, resumeStep: null, coverAttached: false, submitControl: null,
+    resumeAttached: false, resumeStep: null, resumeFilename: null, coverAttached: false, submitControl: null,
     step: 0, stuckSignature: null, afterHumanPause: false,
     navigationRetries: 0, handledPrompts: new Set(), rowsDeferredOn: null,
     cascadeRereadOn: null,
