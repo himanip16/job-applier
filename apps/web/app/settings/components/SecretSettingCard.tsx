@@ -16,6 +16,8 @@ interface SecretSettingCardProps {
   autoComplete: string;
   savedName: string;
   savedValue?: string;
+  /** Extra verifiable detail shown beside the masked value, e.g. "12 characters". */
+  savedDetail?: string;
   connectedLabel?: string;
   saveLabel?: string;
   busyLabel?: string;
@@ -39,6 +41,7 @@ export function SecretSettingCard({
   autoComplete,
   savedName,
   savedValue = '••••••••',
+  savedDetail,
   connectedLabel = 'Saved',
   saveLabel = 'Save',
   busyLabel = 'Saving…',
@@ -48,6 +51,7 @@ export function SecretSettingCard({
   onChange,
 }: SecretSettingCardProps) {
   const [value, setValue] = useState('');
+  const [showValue, setShowValue] = useState(false);
   const [editing, setEditing] = useState(!setting.set);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<{ ok: boolean; detail: string } | null>(null);
@@ -62,6 +66,7 @@ export function SecretSettingCard({
         method: 'PUT', body: JSON.stringify(body),
       });
       setValue('');
+      setShowValue(false);
       setEditing(false);
       setResult(response.check ?? { ok: true, detail: 'Saved.' });
       await onChange();
@@ -95,16 +100,17 @@ export function SecretSettingCard({
           <span className={`${s.dot} ${s.dotFirecrawl}`} aria-hidden />
           <div className={s.rowMain}>
             <span className={s.rowName}>{savedName}</span>
-            <span className={s.rowMeta}><code>{savedValue}</code>{setting.origin === 'env' && ' · from .env'}</span>
+            <span className={s.rowMeta}><code>{savedValue}</code>{savedDetail && ` · ${savedDetail}`}{setting.origin === 'env' && ' · from .env'}</span>
           </div>
           <span className={s.inUse}><CheckIcon /> {connectedLabel}</span>
-          <button className={s.pill} disabled={busy} onClick={() => setEditing(true)}>Replace</button>
+          <button className={s.pill} disabled={busy} onClick={() => { setShowValue(false); setEditing(true); }}>Replace</button>
           {setting.origin === 'saved' && <button className={s.quiet} disabled={busy} onClick={clear}>Remove</button>}
         </div>
       ) : (
         <form className={s.inline} onSubmit={save}>
-          <input type="password" placeholder={placeholder} value={value} onChange={(event) => setValue(event.target.value)} autoComplete={autoComplete} spellCheck={false} aria-label={inputLabel} />
-          {setting.set && <button type="button" className={`ghost ${s.pill}`} onClick={() => setEditing(false)} disabled={busy}>Cancel</button>}
+          <input type={showValue ? 'text' : 'password'} placeholder={placeholder} value={value} onChange={(event) => setValue(event.target.value)} autoComplete={autoComplete} spellCheck={false} aria-label={inputLabel} />
+          <button type="button" className={`ghost ${s.pill}`} onClick={() => setShowValue((shown) => !shown)} disabled={busy || !value} aria-pressed={showValue}>{showValue ? 'Hide' : 'Show'}</button>
+          {setting.set && <button type="button" className={`ghost ${s.pill}`} onClick={() => { setShowValue(false); setEditing(false); }} disabled={busy}>Cancel</button>}
           <button type="submit" className={`primary ${s.pill}`} disabled={busy || !value.trim()}>{busy ? busyLabel : saveLabel}</button>
         </form>
       )}

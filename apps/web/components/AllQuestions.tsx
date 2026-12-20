@@ -19,23 +19,39 @@ export interface QuestionQueue {
 }
 
 function mapQuestionType(fieldKind: string, options?: { label: string }[]): QuestionType {
-  switch (fieldKind) {
-    case 'boolean': return 'yes_no';
-    case 'text': return 'text';
-    case 'select':
-      // If options are just Yes/No (case-insensitive), render as yes_no buttons instead of dropdown
-      if (options && options.length === 2) {
+  // fieldKind is the Prisma FieldKind enum (uppercase): SELECT/RADIO are
+  // single-choice, MULTISELECT/CHECKBOX_GROUP are multi-choice. This used
+  // to switch on lowercase values that never occur in the database, so
+  // every choice question fell through to 'text' -> 'multi_select' below,
+  // and the server rejected its array answer for single-choice fields
+  // ("Choose an available answer for this question.").
+  switch (fieldKind?.toUpperCase()) {
+    case 'BOOLEAN': return 'yes_no';
+    // A lone checkbox is a yes/no, usually consent (see QuestionField).
+    case 'CONSENT':
+    case 'CHECKBOX': return 'consent';
+    case 'SELECT':
+    case 'RADIO': {
+      // Extraction sometimes stores no options for these; a choice
+      // control with nothing to choose from cannot be answered, so
+      // fall back to free text (the server accepts any string then).
+      if (!options?.length) return 'text';
+      // Bare Yes/No renders as the two big pills. Every other label set
+      // (True/False, "Yes - I consent to...", ...) needs its exact labels,
+      // because yes_no answers with 'yes'/'no', which only matches a
+      // bare Yes/No option.
+      if (options?.length === 2) {
         const normalized = options.map(o => o.label.toLowerCase().trim());
-        if ((normalized.includes('yes') && normalized.includes('no')) ||
-            (normalized.includes('true') && normalized.includes('false'))) {
+        if (normalized.includes('yes') && normalized.includes('no')) {
           return 'yes_no';
         }
       }
       return 'single_select';
-    case 'multiselect': return 'multi_select';
-    case 'consent': return 'consent';
-    case 'checkbox': return 'multi_select';
-    case 'multi_checkbox': return 'multi_select';
+    }
+    case 'MULTISELECT':
+    case 'CHECKBOX_GROUP':
+    case 'MULTI_CHECKBOX': return 'multi_select';
+    case 'UNKNOWN': return options?.length ? 'single_select' : 'text';
     default: return 'text';
   }
 }
@@ -56,7 +72,9 @@ function convertToQuestions(
       // Infer type from question content if fieldKind is unclear
       if (type === 'text') {
         if (hasOptions) {
-          type = 'multi_select';
+          // Only MULTISELECT/CHECKBOX_GROUP accept an array answer;
+          // any other field with options is single-choice.
+          type = 'single_select';
         } else if (label.includes('agree') || label.includes('consent') || label.includes('confirm') || label.includes('acknowledge')) {
           type = 'consent';
         } else if (label.includes('please click all that apply') || label.includes('select all that apply')) {
@@ -131,6 +149,7 @@ export function AllQuestions({ onClose, onNavigateToLibrary, auto = false, appli
   const [note, setNote] = useState<string | null>(null);
   const [answered, setAnswered] = useState<Set<string>>(new Set());
   const [skipped, setSkipped] = useState<Set<string>>(new Set());
+  const [deleted, setDeleted] = useState<Set<string>>(new Set());
   const [cancelledApps, setCancelledApps] = useState<Set<string>>(new Set());
   const processedRef = useRef(new Set<string>());
   const cancelledRef = useRef(new Set<string>());
@@ -184,13 +203,16 @@ export function AllQuestions({ onClose, onNavigateToLibrary, auto = false, appli
     loadVersion.current++;
     setBusy(true); setError(null); setNote(null);
     try {
+      // QuestionnaireFlow consent answers are booleans; the queue API
+      // stores a lone checkbox as 'yes'/'no' (as QuestionField does).
+      const value = typeof answer === 'boolean' ? (answer ? 'yes' : 'no') : answer;
       const result = await api<{
         results: { key: string; ok: boolean; error?: string }[];
         unlocked: number; resumeFailed: string[];
       }>('/api/questions/answers', {
         method: 'POST',
         body: JSON.stringify({
-          answers: [{ key: questionId, value: answer, remember }],
+          answers: [{ key: questionId, value, remember }],
         }),
       });
 
@@ -228,6 +250,43 @@ export function AllQuestions({ onClose, onNavigateToLibrary, auto = false, appli
       ...prev,
       groups: prev.groups.filter(g => g.key !== questionId),
     });
+  }
+
+  /** Permanently delete the question (unlike Skip, which only hides it for
+   *  this session). The server deletes the pending rows and resumes any
+   *  application left with no open questions. */
+  async function handleDeleteQuestion(questionId: string) {
+    const q = questions.find((x) => x.id === questionId);
+    if (!q) return;
+    const n = q.affectedApplications.length;
+    if (!window.confirm(
+      `Delete "${q.text}"? It will be removed from ${n} application${n === 1 ? '' : 's'} waiting on it, and ${n === 1 ? 'that application' : 'those applications'} will try to continue without answering it. This cannot be undone.`,
+    )) return;
+    loadVersion.current++;
+    setBusy(true); setError(null); setNote(null);
+    try {
+      const result = await api<{ unlocked: number; resumeFailed: string[] }>('/api/questions/delete', {
+        method: 'POST',
+        body: JSON.stringify({ key: questionId, ...(applicationId ? { applicationId } : {}) }),
+      });
+      processedRef.current.add(questionId);
+      setDeleted(prev => new Set(prev).add(questionId));
+      setQuestions(prev => prev.filter((x) => x.id !== questionId));
+      setQueue(prev => prev && {
+        ...prev,
+        groups: prev.groups.filter(g => g.key !== questionId),
+      });
+      if (result.resumeFailed.length) {
+        setError('Question deleted. Some applications could not resume; reopen this queue to retry.');
+      } else {
+        setNote(`Question deleted. ${result.unlocked} application${result.unlocked === 1 ? '' : 's'} can continue without it.`);
+      }
+    } catch (e) {
+      setError(friendlyError(e, { title: "Couldn't delete that question" }));
+    } finally {
+      setBusy(false);
+      void load().catch(e => setError(friendlyError(e, { title: 'Could not refresh questions' })));
+    }
   }
 
   async function handleToggleStar(questionId: string, appId: string) {
@@ -296,7 +355,7 @@ export function AllQuestions({ onClose, onNavigateToLibrary, auto = false, appli
   }
 
   if (questions.length === 0 && queue) {
-    const totalProcessed = answered.size + skipped.size;
+    const totalProcessed = answered.size + skipped.size + deleted.size;
     return (
       <div className={s.page}>
         <header className={s.header}>
@@ -312,6 +371,7 @@ export function AllQuestions({ onClose, onNavigateToLibrary, auto = false, appli
           <div className={s.progressRow}>
             <span>
               <strong>{answered.size}</strong> answered · <strong>{skipped.size}</strong> skipped
+              {deleted.size > 0 && <> · <strong>{deleted.size}</strong> deleted</>}
             </span>
             <span className={s.muted}>
               {queue.unlockable} application{queue.unlockable === 1 ? '' : 's'} can continue
@@ -334,6 +394,7 @@ export function AllQuestions({ onClose, onNavigateToLibrary, auto = false, appli
         initialIndex={0}
         onAnswer={handleAnswer}
         onSkip={handleSkip}
+        onDeleteQuestion={handleDeleteQuestion}
         onNavigateToLibrary={onNavigateToLibrary}
         onSaveAndClose={onClose}
         onFinish={handleFinish}
@@ -345,7 +406,7 @@ export function AllQuestions({ onClose, onNavigateToLibrary, auto = false, appli
         }}
         removesAnswered
         answeredCount={answered.size}
-        totalCount={answered.size + skipped.size + questions.length}
+        totalCount={answered.size + skipped.size + deleted.size + questions.length}
       />
     </div>
   );

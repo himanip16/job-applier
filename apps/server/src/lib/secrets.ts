@@ -74,7 +74,7 @@ export const EDITABLE_SETTINGS = {
   },
   APPLE_ID: {
     label: 'Apple ID',
-    help: 'The Apple Account Apple Careers applications sign in with. Blank uses your profile email.',
+    help: 'Your Apple ID — the email address or phone number Apple Careers applications sign in with. Blank uses your profile email.',
     where: '',
     secret: false,
   },

@@ -69,6 +69,9 @@ export type ResolutionSource = z.infer<typeof ResolutionSource>;
 
 export const ResolvedAnswer = z.object({
   savedAnswerId: z.string().optional(),
+  /** Bank row's updatedAt when this answer was read from it. The submission
+   *  freshness guard compares it to the row's current updatedAt. */
+  savedAnswerUpdatedAt: z.string().optional(),
   fieldId: z.string(),
   /** Machine value: string | string[] | boolean | number. */
   value: z.union([z.string(), z.array(z.string()), z.boolean(), z.number(), z.null()]),

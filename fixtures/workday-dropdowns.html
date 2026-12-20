@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Workday Button Dropdowns</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 44rem; margin: 2rem auto; }
+    label { display: block; margin: .8rem 0 .2rem; font-weight: 600; }
+    [data-automation-id="menu"], [role="listbox"] {
+      background: white; border: 1px solid #ccc; border-radius: 4px;
+      box-shadow: 0 2px 8px rgba(0,0,0,.15); min-width: 220px; padding: .25rem;
+    }
+    [role="menuitem"], [role="option"] { padding: .4rem .6rem; cursor: pointer; }
+    [role="menuitem"]:hover, [role="option"]:hover { background: #eef2ff; }
+  </style>
+</head>
+<body>
+  <!-- Shapes read off PayPal's Workday "My Information" step:
+       a <button aria-haspopup="listbox"> showing the choice, a text input
+       beside it holding the submitted value, and the open menu portalled
+       to <body> as role=menu of menuItems - no aria-controls, no listbox. -->
+  <form>
+    <div class="field">
+      <label for="phoneNumber--phoneType">Phone Device Type *</label>
+      <div class="box">
+        <button type="button" id="phoneNumber--phoneType" name="phoneType"
+          aria-haspopup="listbox" aria-expanded="false"
+          aria-label="Phone Device Type Select One Required" value="">Select One</button>
+        <input type="text" id="phoneTypeValue" value="" />
+      </div>
+    </div>
+
+    <div class="field">
+      <label for="address--countryRegion">State *</label>
+      <div class="box">
+        <button type="button" id="address--countryRegion" name="countryRegion"
+          aria-haspopup="listbox" aria-expanded="false"
+          aria-label="State Select One" value="">Select One</button>
+        <input type="text" id="countryRegionValue" value="" />
+      </div>
+    </div>
+
+    <div class="field">
+      <label for="regionButton">Region</label>
+      <div class="box">
+        <button type="button" id="regionButton" aria-haspopup="listbox" aria-expanded="false">Select One</button>
+        <input type="text" id="regionSearch" placeholder="Search" autocomplete="off" />
+      </div>
+    </div>
+  </form>
+
+  <!-- Portalled menus, as Workday draws them. -->
+  <div id="phone-menu" data-automation-id="menu" role="menu" hidden>
+    <div role="menuitem" data-automation-id="menuItem" data-value="mobile-guid">Mobile</div>
+    <div role="menuitem" data-automation-id="menuItem" data-value="work-guid">Work</div>
+    <div role="menuitem" data-automation-id="menuItem" data-value="home-guid">Home</div>
+  </div>
+
+  <!-- State: the menu opens on click with only its search box; the options
+       are listed once something is typed. -->
+  <div id="state-menu" data-automation-id="menu" role="menu" hidden>
+    <input type="search" id="stateSearch" placeholder="Search" autocomplete="off" />
+    <div id="stateOptions"></div>
+  </div>
+
+  <!-- Region: nothing opens on click at all; the listbox appears only
+       after typing in the box beside the button. -->
+  <div id="region-menu" role="listbox" hidden></div>
+
+<script>
+  const toggle = (button, menu) => {
+    const open = menu.hidden;
+    document.querySelectorAll('[data-automation-id="menu"], [role="listbox"]').forEach((m) => { m.hidden = true; });
+    menu.hidden = !open;
+    button.setAttribute('aria-expanded', String(open));
+  };
+  const pickInto = (button, holder, menu) => (value, label) => {
+    button.textContent = label;
+    button.value = value;
+    if (holder) holder.value = value;
+    menu.hidden = true;
+    button.setAttribute('aria-expanded', 'false');
+  };
+
+  const phoneButton = document.getElementById('phoneNumber--phoneType');
+  const phoneMenu = document.getElementById('phone-menu');
+  phoneButton.addEventListener('click', () => toggle(phoneButton, phoneMenu));
+  phoneMenu.querySelectorAll('[role="menuitem"]').forEach((opt) =>
+    opt.addEventListener('click', () =>
+      pickInto(phoneButton, document.getElementById('phoneTypeValue'), phoneMenu)(opt.dataset.value, opt.textContent.trim())));
+
+  const stateButton = document.getElementById('address--countryRegion');
+  const stateMenu = document.getElementById('state-menu');
+  const stateSearch = document.getElementById('stateSearch');
+  const stateOptions = document.getElementById('stateOptions');
+  const STATES = ['Bihar', 'Karnataka', 'Kerala', 'Maharashtra', 'Tamil Nadu', 'Telangana', 'West Bengal'];
+  const renderStates = (q) => {
+    stateOptions.innerHTML = '';
+    for (const name of STATES.filter((s) => s.toLowerCase().includes(q.toLowerCase()))) {
+      const el = document.createElement('div');
+      el.setAttribute('role', 'menuitem');
+      el.setAttribute('data-automation-id', 'menuItem');
+      el.textContent = name;
+      el.addEventListener('click', () =>
+        pickInto(stateButton, document.getElementById('countryRegionValue'), stateMenu)(name.toLowerCase(), name));
+      stateOptions.appendChild(el);
+    }
+  };
+  stateButton.addEventListener('click', () => toggle(stateButton, stateMenu));
+  stateSearch.addEventListener('input', () => renderStates(stateSearch.value));
+
+  const regionButton = document.getElementById('regionButton');
+  const regionSearch = document.getElementById('regionSearch');
+  const regionMenu = document.getElementById('region-menu');
+  const REGIONS = ['North', 'South', 'East', 'West'];
+  regionSearch.addEventListener('input', () => {
+    const q = regionSearch.value.toLowerCase();
+    regionMenu.innerHTML = '';
+    for (const name of REGIONS.filter((r) => r.toLowerCase().includes(q))) {
+      const el = document.createElement('div');
+      el.setAttribute('role', 'option');
+      el.textContent = name;
+      el.addEventListener('click', () => {
+        pickInto(regionButton, regionSearch, regionMenu)(name.toLowerCase(), name);
+        regionMenu.hidden = true;
+      });
+      regionMenu.appendChild(el);
+    }
+    regionMenu.hidden = !regionSearch.value;
+  });
+</script>
+</body>
+</html>

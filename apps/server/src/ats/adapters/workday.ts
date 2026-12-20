@@ -310,6 +310,7 @@ export const workdayAdapter: AtsAdapter = {
     'Takes "Autofill with Resume", so Workday parses your resume into the experience step.',
     'Cookie notice is declined (necessary cookies only).',
     'Search-prompt dropdowns ("How did you hear about us?") are searched and picked, not typed into.',
+    'Button dropdowns (Phone Device Type, State) are picked from their own menu, searching inside it when it lists only after typing.',
     'After signing in, goes back to the application if Workday lands on Candidate Home.',
   ],
 };

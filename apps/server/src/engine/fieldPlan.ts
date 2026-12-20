@@ -10,6 +10,8 @@ import type { FormField, ResolvedAnswer } from '@ja/shared';
  */
 export interface FieldPlanEntry {
   savedAnswerId?: string;
+  /** Bank row's updatedAt at fill time; see submission freshness guard. */
+  savedAnswerUpdatedAt?: string;
   fieldId: string;
   label: string;
   kind: FormField['kind'];
@@ -26,6 +28,7 @@ export interface FieldPlanEntry {
 export function entry(field: FormField, answer: ResolvedAnswer | undefined, filled: boolean): FieldPlanEntry {
   return {
     savedAnswerId: answer?.savedAnswerId,
+    savedAnswerUpdatedAt: answer?.savedAnswerUpdatedAt,
     fieldId: field.id,
     label: field.label,
     kind: field.kind,

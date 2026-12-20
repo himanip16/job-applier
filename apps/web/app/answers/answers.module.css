@@ -1,10 +1,9 @@
 /*
- * Answers page.
- *
- * The page is one quiet column: a short intro, a progress card, a segmented
- * filter, then one white card per group of questions. The visual language is
- * the cream/forest system in styles/pages/theme.css: warm paper ground, white
- * cards with hairline borders, forest pills for anything selected.
+ * Answers page — saved answers only (questions needing an answer live on
+ * /questions), plus the CommonQuestions styles, which moved there with it.
+ * One quiet column in the cream/forest system in styles/pages/theme.css:
+ * warm paper ground, white cards with hairline borders, forest pills for
+ * anything selected.
  */
 
 .page {
@@ -45,6 +44,48 @@
   color: #34423a;
   font-size: 1.04rem;
   line-height: 1.55;
+}
+
+.sub a {
+  color: #1b3328;
+  font-weight: 650;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* ---- bank summary strip -------------------------------------------------- */
+
+.statStrip {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.85rem;
+  margin: 0 0 2rem;
+}
+
+.stat {
+  padding: 1rem 1.25rem;
+  border: 1px solid #e8e1d5;
+  border-radius: 15px;
+  background: #fff;
+}
+
+.stat dt {
+  margin: 0 0 0.3rem;
+  color: #6d6c64;
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.stat dd {
+  margin: 0;
+  color: #13231b;
+  font-size: 1.6rem;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
 }
 
 /* ---- shared states ----------------------------------------------------- */
@@ -270,10 +311,7 @@
   padding: 1.02rem 1.45rem 1.02rem 1.5rem;
 }
 
-.card > .row + .row,
-.card > .customRow + .customRow,
-.card > .row + .customRow,
-.card > .customRow + .row {
+.card > .row + .row {
   border-top: 1px solid #e9e3d8;
 }
 
@@ -528,10 +566,10 @@ span.label {
   transform: translateY(-50%);
 }
 
-/* ---- remembered answers (below the common questions) ------------------ */
+/* ---- saved answers ------------------------------------------------------ */
 
 .remembered {
-  margin-top: 2.5rem;
+  margin-top: 1.75rem;
 }
 
 .rememberedHead {
@@ -587,21 +625,21 @@ span.label {
   display: inline-flex;
   align-items: center;
   gap: 0.4rem;
-  height: 36px;
-  padding: 0 0.9rem;
-  border: 1px solid #d8d2c6;
+  height: 38px;
+  padding: 0 1rem;
+  border: 1px solid #1b3328;
   border-radius: 10px;
-  background: #fff;
-  color: #1b2922;
-  font-size: 0.85rem;
+  background: #1b3328;
+  color: #fff;
+  font-size: 0.87rem;
   font-weight: 650;
   white-space: nowrap;
 }
 
 .addBtn:hover:not(:disabled) {
-  border-color: #c4bcad;
-  background: #faf8f2;
-  color: #13231b;
+  border-color: #2c4a3a;
+  background: #2c4a3a;
+  color: #fff;
 }
 
 .noticeGood,
@@ -627,28 +665,183 @@ span.label {
   color: var(--bad);
 }
 
-.customRow {
+/* Search + source filter over the already-loaded bank (client-side only). */
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.9rem 1.25rem;
+  flex-wrap: wrap;
+  margin-bottom: 1rem;
+}
+
+.searchWrap {
+  position: relative;
+  display: block;
+  flex: 1 1 260px;
+  max-width: 380px;
+}
+
+.searchIcon {
+  position: absolute;
+  top: 50%;
+  left: 0.85rem;
+  color: #8a8b84;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+.searchWrap input {
+  width: 100%;
+  height: 40px;
+  padding: 0 0.95rem 0 2.4rem;
+  border: 1px solid #d8d2c6;
+  border-radius: 999px;
+  background: #fff;
+  color: #1b2922;
+  font: inherit;
+  font-size: 0.92rem;
+}
+
+.searchWrap input::placeholder {
+  color: #8a8b84;
+}
+
+.searchWrap input:focus {
+  border-color: #1b3328;
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(27, 51, 40, 0.1);
+}
+
+.chips {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  height: 34px;
+  padding: 0 0.85rem;
+  border: 1px solid #d8d2c6;
+  border-radius: 999px;
+  background: #fff;
+  color: #4d5751;
+  font-size: 0.83rem;
+  font-weight: 650;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 140ms var(--ease), color 140ms var(--ease), border-color 140ms var(--ease);
+}
+
+.chip:hover:not(:disabled) {
+  border-color: #c4bcad;
+  background: #faf8f2;
+  color: #13231b;
+}
+
+.chipActive,
+.chipActive:hover:not(:disabled) {
+  border-color: #1b3328;
+  background: #1b3328;
+  color: #fff;
+}
+
+/* One card per saved answer. */
+
+.answerList {
+  display: grid;
+  gap: 0.85rem;
+}
+
+.answerCard {
+  padding: 1.15rem 1.45rem 1.1rem 1.5rem;
+  border: 1px solid #e7e0d4;
+  border-radius: 15px;
+  background: #fff;
+  transition: border-color 140ms var(--ease), box-shadow 140ms var(--ease);
+}
+
+.answerCard:hover {
+  border-color: #ddd3bf;
+  box-shadow: 0 4px 16px rgba(20, 38, 29, 0.06);
+}
+
+.answerCardEditing {
+  border-color: #c9bfa9;
+  background: #fffdf9;
+  box-shadow: 0 4px 16px rgba(20, 38, 29, 0.06);
+}
+
+.cardTop {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 1.5rem;
-  padding: 1.05rem 1.45rem 1.05rem 1.5rem;
+  gap: 1rem;
 }
 
-.customInfo {
-  flex: 1;
-  min-width: 0;
+.cardQuestion {
+  margin: 0;
+  color: #13231b;
+  font-size: 1.02rem;
+  font-weight: 700;
+  letter-spacing: -0.005em;
+  line-height: 1.4;
 }
 
-.customQuestion {
+.badgeRow {
+  margin-top: 0.6rem;
+}
+
+.badge {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  height: 26px;
+  padding: 0 0.65rem;
+  border-radius: 999px;
+  font-size: 0.76rem;
+  font-weight: 650;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.badgeUser {
+  background: var(--good-soft);
+  color: var(--good);
+}
+
+.badgeProfile {
+  background: #ebe7df;
+  color: #4d5751;
+}
+
+.badgeInferred {
+  background: var(--info-soft);
+  color: var(--info);
+}
+
+.valuePanel {
+  margin: 0.8rem 0 0;
+  padding: 0.8rem 1rem;
+  border-radius: 11px;
+  background: #faf8f2;
+  color: #233129;
+  font-size: 0.98rem;
+  font-weight: 550;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.cardFoot {
   display: flex;
   align-items: center;
-  gap: 0.6rem;
-  margin-bottom: 0.35rem;
-  color: #13231b;
-  font-size: 0.98rem;
-  font-weight: 700;
-  line-height: 1.4;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-top: 0.85rem;
+  flex-wrap: wrap;
 }
 
 .customMeta {
@@ -658,21 +851,35 @@ span.label {
   line-height: 1.4;
 }
 
-.customValue {
-  margin: 0.15rem 0 0;
-  color: #233129;
-  font-size: 0.92rem;
-  font-weight: 550;
-  line-height: 1.45;
+.emptyCard h3 {
+  margin: 0 0 0.4rem;
+  color: #13231b;
+  font-size: 1.05rem;
+  font-weight: 700;
 }
 
-.customSide {
-  display: flex;
-  flex: 0 1 46%;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 0.65rem;
-  min-width: 0;
+.emptyCard p {
+  margin: 0;
+}
+
+.textLinkBtn {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: #1b3328;
+  font: inherit;
+  font-weight: 650;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.textLinkBtn:hover:not(:disabled) {
+  border: 0;
+  background: transparent;
+  color: #1b3328;
 }
 
 .rowActions {
@@ -883,19 +1090,47 @@ span.label {
     font-size: 1.9rem;
   }
 
-  .row,
-  .customRow {
+  .row {
     align-items: stretch;
     flex-direction: column;
     gap: 0.85rem;
     padding: 1rem 1.05rem;
   }
 
-  .control,
-  .customSide {
+  .control {
     align-items: stretch;
     justify-content: flex-start;
     flex-basis: auto;
+  }
+
+  .statStrip {
+    grid-template-columns: 1fr 1fr 1fr;
+    gap: 0.6rem;
+  }
+
+  .stat {
+    padding: 0.8rem 0.9rem;
+  }
+
+  .stat dd {
+    font-size: 1.3rem;
+  }
+
+  .toolbar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .searchWrap {
+    max-width: none;
+  }
+
+  .answerCard {
+    padding: 1rem 1.05rem;
+  }
+
+  .cardTop {
+    flex-direction: column;
   }
 
   .control .textInput,

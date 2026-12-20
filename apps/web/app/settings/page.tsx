@@ -121,6 +121,10 @@ export default function SettingsPage() {
           if (process.env.NODE_ENV !== 'production') console.warn(`Missing setting: ${config.key}`);
           return null;
         }
+        // The job-site password is filled in together with the profile
+        // email, so name that email here and show the saved length below:
+        // the two things needed to verify what was stored.
+        const isJobSitePassword = config.key === 'JOB_SITE_PASSWORD';
         return (
           <SecretSettingCard
             key={config.key}
@@ -131,13 +135,14 @@ export default function SettingsPage() {
             autoComplete={config.autoComplete}
             savedName={config.savedName}
             savedValue={config.savedValue ?? setting.preview}
+            savedDetail={isJobSitePassword && setting.set && setting.valueLength ? `${setting.valueLength} characters` : undefined}
             connectedLabel={config.connectedLabel}
             saveLabel={config.saveLabel}
             busyLabel={config.busyLabel}
             verify={config.verify}
             removeConfirm={config.removeConfirm}
             onChange={load}
-            description={config.description}
+            description={isJobSitePassword && data.profileEmail ? <>When an application asks you to <strong>Create Account</strong> or <strong>Sign In</strong> (Workday and similar), it is filled with <strong>{data.profileEmail}</strong> and this password. If the account already exists it signs in instead. Google, Microsoft and Okta sign-ins still wait for you.</> : config.description}
             emptyHint={config.emptyHint}
           />
         );

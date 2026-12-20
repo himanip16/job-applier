@@ -607,3 +607,60 @@ describe('button dropdowns (input[type="button"] with aria-haspopup)', () => {
     await page.close();
   }, 60_000);
 });
+
+describe('Workday button dropdowns (PayPal My Information shapes)', () => {
+  /**
+   * PayPal's Workday step: a <button aria-haspopup="listbox">, a companion
+   * value input beside it, and the open menu portalled to <body> as
+   * role=menu of menuItems. The handler used to wait for a page-global
+   * role=listbox of role=options, which this widget never renders - so
+   * State stood at "Select One" while a manually picked Mobile stuck.
+   */
+  const fieldOf = async (page: Page, needle: string) => {
+    const fields = await extractFields(page, { harvestComboboxOptions: false });
+    const field = fields.find((f) => f.label.toLowerCase().includes(needle.toLowerCase()));
+    expect(field, `missing field ${needle}`).toBeTruthy();
+    return field!;
+  };
+
+  it('extracts Phone Device Type, State and Region as workday-dropdowns, once each', async () => {
+    const page = await open('workday-dropdowns.html');
+    const fields = await extractFields(page, { harvestComboboxOptions: false });
+    for (const label of ['Phone Device Type', 'State', 'Region']) {
+      const matches = fields.filter((f) => f.label.toLowerCase().includes(label.toLowerCase()));
+      expect(matches, label).toHaveLength(1);
+      expect(matches[0]).toMatchObject({ widget: 'workday-dropdown', kind: 'SELECT' });
+    }
+    await page.close();
+  }, 60_000);
+
+  it('keeps the Mobile Phone Device Type selection (PayPal, regression)', async () => {
+    const page = await open('workday-dropdowns.html');
+    const field = await fieldOf(page, 'Phone Device Type');
+    await fillField(page, field, 'Mobile');
+    const check = await verifyFilled(page, field, 'Mobile');
+    expect(check.ok).toBe(true);
+    expect(check.actual).toBe('mobile');
+    expect(await page.locator('#phoneNumber--phoneType').innerText()).toBe('Mobile');
+    await page.close();
+  }, 60_000);
+
+  it('picks State by searching the opened menu, which lists only after typing', async () => {
+    const page = await open('workday-dropdowns.html');
+    const field = await fieldOf(page, 'State');
+    await fillField(page, field, 'Karnataka');
+    const check = await verifyFilled(page, field, 'Karnataka');
+    expect(check.ok).toBe(true);
+    expect(check.actual).toBe('karnataka');
+    await page.close();
+  }, 60_000);
+
+  it('picks from a listbox that appears only after typing beside the button', async () => {
+    const page = await open('workday-dropdowns.html');
+    const field = await fieldOf(page, 'Region');
+    await fillField(page, field, 'South');
+    const check = await verifyFilled(page, field, 'South');
+    expect(check.ok).toBe(true);
+    await page.close();
+  }, 60_000);
+});

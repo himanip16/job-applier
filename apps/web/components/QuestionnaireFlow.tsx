@@ -40,6 +40,8 @@ interface Props {
   initialIndex?: number;
   onAnswer: (questionId: string, answer: Answer, remember: boolean) => void;
   onSkip?: (questionId: string) => void;
+  /** Permanently delete this question (unlike Skip, which is session-local). */
+  onDeleteQuestion?: (questionId: string) => void;
   onNavigateToLibrary?: () => void;
   onSaveAndClose?: () => void;
   onFinish?: () => void;
@@ -59,6 +61,7 @@ export function QuestionnaireFlow({
   initialIndex = 0,
   onAnswer,
   onSkip,
+  onDeleteQuestion,
   onNavigateToLibrary,
   onSaveAndClose,
   onFinish,
@@ -71,7 +74,9 @@ export function QuestionnaireFlow({
   const [index, setIndex] = useState(initialIndex);
   const [answers, setAnswers] = useState<Record<string, Answer>>({});
   const [saved, setSaved] = useState<Set<string>>(new Set());
-  const [remember, setRemember] = useState(true);
+  // Saving to the library is the standard path. Only policy (sensitive)
+  // questions are opt-in, and they start unchecked.
+  const [rememberPolicy, setRememberPolicy] = useState(false);
 
   // Parent removes answered/skipped questions, so the index must stay put and be clamped
   const safeIndex = Math.min(index, Math.max(questions.length - 1, 0));
@@ -104,7 +109,7 @@ export function QuestionnaireFlow({
 
   const save = () => {
     if (!canSave) return;
-    onAnswer(q.id, answer ?? false, remember);
+    onAnswer(q.id, answer ?? false, q.category === 'POLICY' ? rememberPolicy : true);
     if (!removesAnswered) {
       setSaved(new Set(saved).add(q.id));
     }
@@ -188,7 +193,24 @@ export function QuestionnaireFlow({
               />
             )}
 
-            {q.type === 'single_select' && (
+            {q.type === 'single_select' && (q.options && q.options.length <= 6 ? (
+              // Short option lists (most radio groups) pick one, like the
+              // multi-select chips but with radio behaviour: the answer
+              // stays a single string the server accepts for SELECT/RADIO.
+              <div className={s.chips} role="group" aria-label="Choose one">
+                {q.options.map((o) => (
+                  <label key={o} className={`${s.chip} ${answer === o ? s.chipOn : ''}`}>
+                    <input
+                      type="radio"
+                      name={q.id}
+                      checked={answer === o}
+                      onChange={() => set(o)}
+                    />
+                    {o}
+                  </label>
+                ))}
+              </div>
+            ) : (
               <select
                 className={s.input}
                 value={(answer as string) ?? ''}
@@ -201,7 +223,7 @@ export function QuestionnaireFlow({
                   </option>
                 ))}
               </select>
-            )}
+            ))}
 
             {q.type === 'multi_select' && (
               <div className={s.chips} role="group" aria-label="Select all that apply">
@@ -234,15 +256,19 @@ export function QuestionnaireFlow({
           </div>
 
           <div className={s.remember}>
-            <label className={s.switch}>
-              <input
-                type="checkbox"
-                checked={remember}
-                onChange={(e) => setRemember(e.target.checked)}
-              />
-              <span className={s.track} aria-hidden />
-              Save to library for future applications
-            </label>
+            {q.category === 'POLICY' ? (
+              <label className={s.switch}>
+                <input
+                  type="checkbox"
+                  checked={rememberPolicy}
+                  onChange={(e) => setRememberPolicy(e.target.checked)}
+                />
+                <span className={s.track} aria-hidden />
+                Save to library for future applications
+              </label>
+            ) : (
+              <span className={s.muted}>Saved to your answer library for future applications.</span>
+            )}
             {onNavigateToLibrary && (
               <button className={s.link} onClick={onNavigateToLibrary}>
                 Answer Library
@@ -268,6 +294,14 @@ export function QuestionnaireFlow({
               >
                 Skip for now
               </button>
+              {onDeleteQuestion && (
+                <button
+                  className={s.deleteBtn}
+                  onClick={() => onDeleteQuestion(q.id)}
+                >
+                  Delete question
+                </button>
+              )}
             </div>
             <button className={s.primary} disabled={!canSave} onClick={save}>
               {isLast ? 'Save and finish' : 'Save and next'}

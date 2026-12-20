@@ -17,8 +17,9 @@ const MAIN_ITEMS: NavItem[] = [
   { href: '/discover', label: 'Discover', hint: 'Find openings that match you, then sort them' },
   { href: '/watchlist', label: 'Watchlist', hint: 'Companies we keep checking for new jobs' },
   { href: '/runs', label: 'Auto-apply', hint: 'Applications being filled in, live' },
+  { href: '/questions', label: 'Questions', hint: 'Questions still needing your answer' },
   { href: '/tracker', label: 'Interviews', hint: 'Outcomes, rounds and questions asked' },
-  { href: '/answers', label: 'Answers', hint: 'Your saved answers to common questions' },
+  { href: '/answers', label: 'Answers', hint: 'Saved answers reused on future applications' },
   { href: '/resume', label: 'Tools', hint: 'Resume Studio' },
 ];
 

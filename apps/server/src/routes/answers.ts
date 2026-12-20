@@ -65,7 +65,7 @@ export function registerAnswerRoutes(app: FastifyInstance, requireProfile: Requi
       }
       const apps = await tx.application.findMany({ where: editableApplications(profile.id), include: { job: true, pending: true } });
       const impact = answerImpact(current, apps);
-      if (impact.inProgress) return { status: 409, error: `${impact.inProgress} applications are active or awaiting review. Finish or stop them before changing this saved answer so they cannot submit an older value.` };
+      if (impact.inProgress) return { status: 409, error: `${impact.inProgress} application${impact.inProgress === 1 ? '' : 's'} using this answer ${impact.inProgress === 1 ? 'is' : 'are'} being filled or submitted right now. Let ${impact.inProgress === 1 ? 'it' : 'them'} finish before changing this saved answer so ${impact.inProgress === 1 ? 'it' : 'they'} cannot submit an older value.` };
       if (body.expectedAffected !== undefined && body.expectedAffected !== impact.queued + impact.waiting) {
         return { status: 409, error: 'The affected applications changed. Reopen the editor to review the new count.' };
       }

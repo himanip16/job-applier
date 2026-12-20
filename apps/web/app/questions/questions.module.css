@@ -1,0 +1,53 @@
+/*
+ * Standing questions section on /questions.
+ *
+ * Every question that still needs an answer lives on this page: the
+ * per-application queue above it (AllQuestions) and these standing
+ * profile questions below. Saved answers are on /answers instead.
+ * Width matches the answers page column CommonQuestions was built for.
+ */
+
+.section {
+  max-width: 908px;
+  margin: 3rem auto 0;
+  padding: 0 1.5rem 4rem;
+  box-sizing: border-box;
+}
+
+.header {
+  margin-bottom: 1.25rem;
+}
+
+.eyebrow {
+  display: block;
+  margin-bottom: 0.5rem;
+  color: #59635d;
+  font-size: 0.8rem;
+  font-weight: 700;
+  letter-spacing: 0.095em;
+  line-height: 1;
+  text-transform: uppercase;
+}
+
+.title {
+  margin: 0 0 0.6rem;
+  color: #13231b;
+  font-size: 1.45rem;
+  font-weight: 750;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+}
+
+.sub {
+  max-width: 590px;
+  margin: 0;
+  color: #34423a;
+  font-size: 1rem;
+  line-height: 1.55;
+}
+
+@media (max-width: 680px) {
+  .section {
+    padding: 0 1rem 3rem;
+  }
+}

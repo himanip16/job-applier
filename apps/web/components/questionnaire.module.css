@@ -25,6 +25,12 @@
 }
 .textBtn:hover:not(:disabled) { color: var(--ink); }
 .textBtn:disabled { opacity: .4; cursor: not-allowed; }
+.deleteBtn {
+  background: none; border: 0; padding: 8px 4px; font: inherit; font-size: 15px;
+  font-weight: 500; color: var(--muted); cursor: pointer; border-radius: 6px;
+}
+.deleteBtn:hover:not(:disabled) { color: #a8321f; }
+.deleteBtn:disabled { opacity: .4; cursor: not-allowed; }
 
 .progress { margin-bottom: 32px; }
 .progressRow { display: flex; justify-content: space-between; font-size: 15px; margin-bottom: 10px; }
@@ -158,7 +164,7 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .page, .header, .progress, .layout, .card, .answer, .remember, .footer, .side,
-  .title, .textBtn, .bar, .barFill, .eyebrow, .question, .description, .note,
+  .title, .textBtn, .deleteBtn, .bar, .barFill, .eyebrow, .question, .description, .note,
   .pills, .pill, .input, .chips, .chip, .consent, .switch, .track, .link, .primary,
   .sideLabel, .sideCount, .sideText, .apps, .app, .avatar, .appInfo, .appTitle,
   .appCompany, .star, .cancel {

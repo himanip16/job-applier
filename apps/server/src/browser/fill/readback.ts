@@ -3,7 +3,7 @@ import { normalizeLabel, type FormField } from '@ja/shared';
 import { cssEscape, labelTextFor } from './common.js';
 import { GROUP_PRESSED, groupButtonText } from './groups.js';
 import { bestOption, showsChosenOption } from './options.js';
-import { workdayChosen, workdayPlain, workdaySelection, workdayShows } from './workday.js';
+import { workdayChosen, workdayDropdownShown, workdayPlain, workdaySelection, workdayShows } from './workday.js';
 
 /**
  * Read the value back. A fill that React discarded, or a dropdown that closed
@@ -60,7 +60,9 @@ export async function verifyFilled(
       return { ok: wants.every((w) => workdayShows(workdayPlain(w) || w, shown)), actual: workdayPlain(shown) };
     }
     if (field.widget === 'workday-dropdown') {
-      const shown = normalizeLabel(await page.locator(field.selector).first().innerText().catch(() => ''));
+      // Button text, an input-button's value, or the companion holder beside
+      // it - innerText alone reads the last two as empty (see workdayDropdownShown).
+      const shown = normalizeLabel(await workdayDropdownShown(page, field));
       return { ok: wants.every((w) => shown === w || showsChosenOption(field, w, shown)), actual: shown };
     }
     if (field.widget === 'button-group') {
@@ -166,7 +168,7 @@ export async function readShown(page: Page, field: FormField): Promise<string[] 
       const chosen = await workdayChosen(page, field);
       return chosen.length ? asOptions(chosen) : fromText(workdayPlain(await workdaySelection(page, field)));
     }
-    if (field.widget === 'workday-dropdown') return fromText(await el.innerText().catch(() => ''));
+    if (field.widget === 'workday-dropdown') return fromText(await workdayDropdownShown(page, field));
     if (field.kind === 'CHECKBOX') return (await el.isChecked().catch(() => false)) ? ['Yes'] : [];
     if (field.kind === 'SELECT' && (await el.evaluate((n) => n.tagName === 'SELECT').catch(() => false))) {
       if (!(await el.inputValue().catch(() => ''))) return [];

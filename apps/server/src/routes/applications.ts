@@ -3,13 +3,15 @@ import { z } from 'zod';
 import { prisma, Prisma } from '../lib/db.js';
 import { enqueue, activeRuns } from '../engine/queue.js';
 import { submitAnswers, decideReview, continueRun } from '../engine/runner.js';
-import { rememberAnswer } from '../engine/answerBank.js';
 import { resumeAfterAnswers } from '../engine/resumeAfterAnswers.js';
 export { resumeAfterAnswers } from '../engine/resumeAfterAnswers.js';
+import { answerForQuestion } from '@ja/shared';
+import {
+  applyGroupedAnswer, loadPendingQuestions, pendingField, pendingQuestionKey, resumeCompletedApplications,
+} from '../engine/answerSubmission.js';
 import { isParked, blockerKey } from '../engine/waiters.js';
 import { syncLead } from '../engine/leadSync.js';
 import { adapterFor } from '../ats/registry.js';
-import { matchCanonical, normalizeLabel } from '@ja/shared';
 import { NOT_YOURS, ownedApplication } from '../auth/ownership.js';
 import { config } from '../lib/config.js';
 import { tabLeftOpen } from '../browser/session.js';
@@ -208,58 +210,68 @@ export function registerApplicationRoutes(app: FastifyInstance, requireProfile: 
       })
       .parse(req.body);
 
+    // The popup is just a scoped view of the shared queue: resolve each
+    // answer to its questionKey and submit through the same grouped save
+    // as /api/questions/*, so answering here also fills every other
+    // application blocked on the same question and remembers once.
+    const rows = await loadPendingQuestions(profile.id);
+    const mine = rows.filter(r => r.applicationId === req.params.id);
+    const byId = new Map(mine.map(r => [r.id, r]));
+    const submissions = new Map<string, { key: string; value: string | string[]; remember: boolean }>();
+    const submittedMine: typeof mine = [];
     for (const a of answers) {
-      if (a.questionId) {
-        const question = await prisma.pendingQuestion.findUnique({
-          where: { id: a.questionId },
-        });
-        if (!question || question.applicationId !== req.params.id) {
-          continue;
-        }
-        await prisma.pendingQuestion.update({
-          where: { id: a.questionId },
-          data: {
-            answeredAt: new Date(),
-            answerValue: a.value as Prisma.InputJsonValue,
-            remember: a.remember,
-          },
-        });
-        if (a.remember) {
-          const canonical = matchCanonical(question.rawLabel);
-          const application = await prisma.application.findUnique({
-            where: { id: req.params.id },
-            include: { job: true },
-          });
-          await rememberAnswer({
-            profileId: profile.id,
-            canonicalKey: canonical?.key,
-            rawLabel: question.rawLabel,
-            value: a.value,
-            displayValue: Array.isArray(a.value) ? a.value.join(', ') : a.value,
-            fieldKind: question.fieldKind,
-            options: (question.options ?? undefined) as { label: string }[] | undefined,
-            source: 'USER',
-            confidence: 1,
-            scope: canonical?.perCompany ? 'PER_COMPANY' : 'GLOBAL',
-            companyKey: application ? normalizeLabel(application.job.company) : undefined,
-          });
-        }
+      const row = a.questionId ? byId.get(a.questionId) : undefined;
+      if (!row) continue;
+      submittedMine.push(row);
+      const key = pendingQuestionKey(row);
+      const existing = submissions.get(key);
+      if (existing) {
+        existing.remember = existing.remember || a.remember;
+        continue;
+      }
+      submissions.set(key, { key, value: a.value, remember: a.remember });
+    }
+    if (!submissions.size) {
+      return reply.code(409).send({ error: 'These questions have already been answered. Refresh to continue.' });
+    }
+    // Validate every group before writing any of them, as the queue route does.
+    for (const s of submissions.values()) {
+      const matches = rows.filter(q => pendingQuestionKey(q) === s.key);
+      if (matches.some(q => answerForQuestion(pendingField(q), s.value) === null)) {
+        return reply.code(400).send({ error: 'Choose an available answer for this question.' });
       }
     }
+    const affected = new Set<string>();
+    for (const s of submissions.values()) {
+      const ids = await applyGroupedAnswer(profile.id, rows, s.key, s.value, s.remember);
+      ids.forEach(id => affected.add(id));
+    }
+    const others = [...affected].filter(id => id !== req.params.id);
 
-    const delivered = submitAnswers(req.params.id, answers.map((a) => ({
-      fieldId: a.fieldId,
-      value: a.value,
-      remember: a.remember,
-    })));
+    // Fast path unchanged: a run parked in this process is released at once
+    // with this application's own mapped answers.
+    const delivered = submitAnswers(req.params.id, submittedMine.map((row) => {
+      const key = pendingQuestionKey(row);
+      const value = submissions.get(key)!.value;
+      return {
+        fieldId: row.fieldId,
+        value: answerForQuestion(pendingField(row), value) ?? value,
+        remember: submissions.get(key)!.remember,
+      };
+    }));
 
-    if (delivered) return { ok: true };
+    if (delivered) {
+      await resumeCompletedApplications(others);
+      return { ok: true };
+    }
 
     // Not parked in this process. The run may be alive in another one (started
     // from the terminal), which watches the database and carries on within a
     // poll or two; or it may be gone, in which case starting it again is what
     // you wanted - a fresh run reuses every answer already on this application.
-    return { ok: true, ...(await resumeAfterAnswers(req.params.id)) };
+    const resumed = await resumeAfterAnswers(req.params.id);
+    await resumeCompletedApplications(others);
+    return { ok: true, resumed: resumed.resumed };
   });
 
 

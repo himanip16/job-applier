@@ -1,7 +1,7 @@
 import type { Locator, Page } from 'playwright';
 import { normalizeLabel, type FormField } from '@ja/shared';
 import { FIELD_TIMEOUT_MS, FillError, OPTION_TIMEOUT_MS, cssEscape } from './common.js';
-import { bestOption, showsChosenOption, waitForOption } from './options.js';
+import { bestOption, controlledListId, optionText, showsChosenOption, slottedOptionRoot } from './options.js';
 
 /**
  * Workday's search-and-pick box (`data-uxi-widget-type="selectinput"`): type,
@@ -191,60 +191,97 @@ function workdayHolds(want: string, chosen: string[]): boolean {
   });
 }
 
-/** Workday's button dropdown: the button shows the choice; the list opens below. */
+/**
+ * What a Workday button dropdown currently shows, as a person reads it.
+ *
+ * The shapes in the wild: a `<button>` whose text is the choice, an
+ * `<input type="button">` whose value is, and a button showing only
+ * "Select One" beside the text input that holds the real value (PayPal's
+ * Country / State / Phone Device Type all have that companion input).
+ * Reading innerText alone reports the input-button and companion shapes
+ * as empty even when the pick stuck.
+ */
+export async function workdayDropdownShown(page: Page, field: FormField): Promise<string> {
+  return page
+    .locator(field.selector)
+    .first()
+    .evaluate((node) => {
+      const own =
+        node.tagName.toLowerCase() === 'input'
+          ? ((node as HTMLInputElement).value ?? '')
+          : ((node as HTMLElement).innerText ?? node.textContent ?? '').trim();
+      if (own && !/^(select one|select\.*|choose\.*|please select)/i.test(own)) return own;
+      let box = node.parentElement;
+      for (let depth = 0; box && depth < 3; depth++, box = box.parentElement) {
+        // Stop at a box that has grown to hold another question's control.
+        if (box.querySelectorAll('button[aria-haspopup="listbox"]').length > 1) break;
+        const holder = Array.from(box.querySelectorAll<HTMLInputElement>('input')).find(
+          (i) => i !== node && (i.value ?? '').trim(),
+        );
+        if (holder) return holder.value;
+      }
+      return own;
+    })
+    .catch(() => '');
+}
+
+/** Option shapes a Workday button menu carries, innermost first. */
+const DROPDOWN_OPTIONS = [
+  '[data-automation-id="promptOption"]:visible',
+  '[role="option"]:visible',
+  '[data-automation-id="menuItem"]:visible',
+  '[role="menuitem"]:visible',
+];
+
+/**
+ * Workday's button dropdown: the button shows the choice; the menu opens as a
+ * portal at body level (PayPal's Phone Device Type and State). There is no
+ * `aria-controls` to follow and the menu is a `menu` of `menuItem`s, not a
+ * page-global `listbox` - waiting for that first was why State never picked.
+ *
+ * Scope is this control's own menu, in order: the list it names, the list
+ * inside its own box, then any visible portal menu. A menu appears on click
+ * for short lists; long ones (State) render a search box and only list
+ * matches once something is typed, and some boxes open only on typing at
+ * all - so click, ArrowDown and typing are all tried, centrally, rather
+ * than per-field.
+ */
 export async function fillWorkdayDropdown(page: Page, field: FormField, want: string): Promise<void> {
   const button = page.locator(field.selector).first();
   await button.waitFor({ state: 'attached', timeout: FIELD_TIMEOUT_MS });
-  // For input[type="button"], check the value attribute; for buttons, check innerText
-  const current = await button.evaluate((el) => {
-    if (el.tagName.toLowerCase() === 'input') {
-      return (el as HTMLInputElement).value || '';
-    }
-    return el.innerText || '';
-  }).catch(() => '');
-  if (showsChosenOption(field, want, normalizeLabel(current))) return;
+  const shownNow = async () => normalizeLabel(await workdayDropdownShown(page, field));
+  if (showsChosenOption(field, want, await shownNow())) return;
   await button.scrollIntoViewIfNeeded().catch(() => {});
-  await button.click({ timeout: FIELD_TIMEOUT_MS });
 
-  // Workday renders active popups directly in a portal at body level
-  // Wait for the listbox to appear
-  const listbox = page.locator('[role="listbox"]').filter({ has: page.locator('[role="option"]') });
-  try {
-    await listbox.waitFor({ state: 'visible', timeout: 5000 });
-  } catch {
-    await page.keyboard.press('Escape').catch(() => {});
-    throw new FillError(`Listbox did not appear for ${field.label}`, field, true);
-  }
-
-  // Find and click the matching option
   const seen: string[] = [];
-  const deadline = Date.now() + OPTION_TIMEOUT_MS;
-  let option: Locator | null = null;
+  const roots = await dropdownRoots(page, button);
+  const expanded = async () => button.getAttribute('aria-expanded').catch(() => null);
 
-  while (Date.now() < deadline) {
-    const options = listbox.locator('[role="option"]');
-    const count = await options.count();
-    const optionData: { label: string; locator: Locator }[] = [];
-
-    for (let i = 0; i < count; i++) {
-      const opt = options.nth(i);
-      const text = normalizeLabel((await opt.innerText().catch(() => '')) ?? '');
-      if (text) {
-        optionData.push({ label: text, locator: opt });
-        if (!seen.includes(text)) seen.push(text);
+  let hit: { label: string; locator: Locator } | null = null;
+  try {
+    if ((await expanded()) !== 'true') await button.click({ timeout: FIELD_TIMEOUT_MS });
+    hit = await pollDropdown(page, roots, field, want, seen, 2_500);
+    if (!hit && (await expanded()) !== 'true') {
+      await button.press('ArrowDown').catch(() => {});
+      hit = await pollDropdown(page, roots, field, want, seen, 1_500);
+    }
+    if (!hit) {
+      const search = await dropdownSearchBox(page, button);
+      if (search) {
+        const queries = [want, want.split(/[\s,(]/)[0] ?? want].filter((q, i, all) => q && all.indexOf(q) === i);
+        for (const query of queries) {
+          await search.fill('').catch(() => {});
+          await search.type(query.slice(0, 40), { delay: 15 }).catch(() => {});
+          hit = await pollDropdown(page, roots, field, want, seen, 4_000);
+          if (hit) break;
+        }
       }
     }
-
-    const matched = bestOption(optionData.map((o) => ({ label: o.label })), want);
-    if (matched) {
-      option = optionData.find((o) => normalizeLabel(o.label) === normalizeLabel(matched.label))?.locator ?? null;
-      break;
-    }
-
-    await page.waitForTimeout(250);
+  } finally {
+    await page.evaluate(() => document.querySelectorAll('[data-ja-wb-search]').forEach((n) => n.removeAttribute('data-ja-wb-search'))).catch(() => {});
   }
 
-  if (!option) {
+  if (!hit) {
     await page.keyboard.press('Escape').catch(() => {});
     throw new FillError(
       `Could not find option "${want}" for ${field.label}${seen.length ? ` (saw: ${seen.slice(0, 8).join(', ')})` : ''}`,
@@ -254,17 +291,127 @@ export async function fillWorkdayDropdown(page: Page, field: FormField, want: st
     );
   }
 
-  await option.click({ timeout: FIELD_TIMEOUT_MS });
+  await hit.locator.click({ timeout: FIELD_TIMEOUT_MS });
+  // The menu closes and the button commits; give the commit a moment, then
+  // read it back the way a person would before calling it done.
+  const deadline = Date.now() + 2_500;
+  let shown = '';
+  do {
+    shown = await shownNow();
+    if (shown === normalizeLabel(want) || shown === normalizeLabel(hit.label) || showsChosenOption(field, want, shown)) {
+      await page.keyboard.press('Escape').catch(() => {});
+      return;
+    }
+    await page.waitForTimeout(200);
+  } while (Date.now() < deadline);
+  await page.keyboard.press('Escape').catch(() => {});
+  throw new FillError(
+    `Picked "${hit.label}" for ${field.label}, but the dropdown did not take it${shown ? ` (shows: ${shown})` : ''}`,
+    field,
+    true,
+    seen,
+  );
+}
 
-  // Ensure menu closes and button value settles
-  try {
-    await listbox.waitFor({ state: 'hidden', timeout: 3000 });
-  } catch {
-    // Menu might already be closed or dismissed
-    await page.keyboard.press('Escape').catch(() => {});
-  }
+/** The menus this dropdown may open, its own first, a visible portal last. */
+async function dropdownRoots(page: Page, button: Locator): Promise<Locator[]> {
+  const roots: Locator[] = [];
+  const controls = await controlledListId(button);
+  const projected = controls ? await slottedOptionRoot(button) : null;
+  if (projected) roots.push(page.locator(projected));
+  else if (controls) roots.push(page.locator(`[id="${controls}"]`));
+  // A menu drawn inside the control's own box.
+  roots.push(button.locator('xpath=ancestor::*[1]'));
+  // Workday portals its open menu to the body: no listbox role, no linkage.
+  roots.push(page.locator('[role="listbox"]:visible, [role="menu"]:visible, [data-automation-id="menu"]:visible'));
+  return roots;
+}
 
-  await page.waitForTimeout(200);
+/** Poll the candidate menus until one offers something matching `want`. */
+async function pollDropdown(
+  page: Page,
+  roots: Locator[],
+  field: FormField,
+  want: string,
+  seen: string[],
+  ms: number,
+): Promise<{ label: string; locator: Locator } | null> {
+  const locationish = /location|city|state|country|region|address/i.test(`${field.label} ${field.canonicalKey ?? ''}`);
+  const deadline = Date.now() + ms;
+  do {
+    for (const root of roots) {
+      const offered: { label: string; locator: Locator }[] = [];
+      for (const sel of DROPDOWN_OPTIONS) {
+        const options = root.locator(sel);
+        for (let i = 0, n = await options.count().catch(() => 0); i < n; i++) {
+          const opt = options.nth(i);
+          const text = normalizeLabel(await optionText(opt));
+          if (text && !offered.some((o) => o.label === text)) offered.push({ label: text, locator: opt });
+        }
+      }
+      for (const o of offered) if (!seen.includes(o.label)) seen.push(o.label);
+      if (offered.length) {
+        const matched = bestOption(offered, want, locationish);
+        if (matched) {
+          const found = offered.find((o) => normalizeLabel(o.label) === normalizeLabel(matched.label));
+          if (found) return found;
+        }
+      }
+    }
+    await page.waitForTimeout(200);
+  } while (Date.now() < deadline);
+  return null;
+}
+
+/**
+ * Where typing drives the open menu: a search box inside the menu itself,
+ * else a visible editable box beside the button (some Workday boxes list
+ * nothing until that box has text), else the control when it is typeable.
+ * The companion value holder is not a search box, so it must be visible and
+ * editable - a hidden holder holding a GUID is left alone.
+ */
+async function dropdownSearchBox(page: Page, button: Locator): Promise<Locator | null> {
+  const popup = page
+    .locator('[role="listbox"]:visible, [role="menu"]:visible, [data-automation-id="menu"]:visible')
+    .locator('input[type="search"]:visible, input[type="text"]:visible, input:not([type]):visible')
+    .first();
+  if (await popup.count().catch(() => 0)) return popup;
+
+  const stamped = await button
+    .evaluate((el) => {
+      let box = el.parentElement;
+      for (let depth = 0; box && depth < 3; depth++, box = box.parentElement) {
+        if (box.querySelectorAll('button[aria-haspopup="listbox"]').length > 1) break;
+        const pick = Array.from(box.querySelectorAll<HTMLInputElement>('input')).find(
+          (i) =>
+            i !== (el as Element) &&
+            !i.disabled &&
+            !i.readOnly &&
+            (i.type === 'text' || i.type === 'search' || i.type === '') &&
+            (i as HTMLElement).checkVisibility(),
+        );
+        if (pick) {
+          pick.setAttribute('data-ja-wb-search', '1');
+          return true;
+        }
+      }
+      return false;
+    })
+    .catch(() => false);
+  if (stamped) return page.locator('[data-ja-wb-search="1"]').first();
+
+  const typeable = await button
+    .evaluate((el) => {
+      const i = el as HTMLInputElement;
+      return (
+        el.tagName.toLowerCase() === 'input' &&
+        !['button', 'checkbox', 'radio', 'file', 'hidden'].includes(i.type) &&
+        !i.disabled &&
+        !i.readOnly
+      );
+    })
+    .catch(() => false);
+  return typeable ? button : null;
 }
 
 /** Poll the open list until it offers something matching `want`. */
@@ -282,7 +429,9 @@ async function workdayMatch(page: Page, want: string): Promise<{ option: string 
 
 /** The open list's options, stamped so the chosen one can be clicked. */
 async function workdayOptions(page: Page): Promise<string[]> {
-  const open = '[data-automation-id="promptOption"]:not([data-automation-id="selectedItemList"] *)';
+  // Some tenants draw the search results as a role=listbox of role=option
+  // rows instead of promptOption paragraphs; both are the same open list.
+  const open = '[data-automation-id="promptOption"]:not([data-automation-id="selectedItemList"] *), [role="listbox"]:not([data-automation-id="selectedItemList"]) [role="option"]';
   return page
     .evaluate((sel) => {
       document.querySelectorAll('[data-ja-opt]').forEach((n) => n.removeAttribute('data-ja-opt'));

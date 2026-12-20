@@ -122,7 +122,9 @@ describe('answer routes', () => {
     const answer = await seedAnswer(alice.profile!.id, 'Visa?', 'Yes');
     await seedApplication(alice.profile!.id, { status: 'QUEUED', pending: [{ rawLabel: 'Visa?' }] });
     await seedApplication(alice.profile!.id, { status: 'NEEDS_INPUT', pending: [{ rawLabel: 'Visa?' }] });
-    await seedApplication(alice.profile!.id, { status: 'FILLING' });
+    // Actively consuming THIS answer: worker-owned FILLING with a matching
+    // pending question. The unrelated QUEUED row below must not count.
+    await seedApplication(alice.profile!.id, { status: 'FILLING', executionOwner: 'worker-1', pending: [{ rawLabel: 'Visa?' }] });
     await seedApplication(alice.profile!.id, { status: 'QUEUED' });
     await seedApplication(mallory.profile!.id, { status: 'QUEUED', pending: [{ rawLabel: 'Visa?' }] });
 
@@ -165,12 +167,17 @@ describe('answer routes', () => {
     expect(res.json().error).toMatch(/affected applications changed/i);
   });
 
-  it('rejects an edit while an application is active', async () => {
+  it('rejects an edit only while a matching application is active', async () => {
     const answer = await seedAnswer(alice.profile!.id, 'Visa?', 'Yes');
-    await seedApplication(alice.profile!.id, { status: 'FILLING' });
-    const res = await call('PATCH', `/api/answers/${answer.id}`, alice.cookie, { displayValue: 'No' });
+    // An unrelated application being filled must not freeze this answer.
+    await seedApplication(alice.profile!.id, { status: 'FILLING', executionOwner: 'worker-1' });
+    expect((await call('PATCH', `/api/answers/${answer.id}`, alice.cookie, { displayValue: 'No' })).statusCode).toBe(200);
+
+    // The same state on an application that actually uses this answer blocks.
+    await seedApplication(alice.profile!.id, { status: 'FILLING', executionOwner: 'worker-1', pending: [{ rawLabel: 'Visa?' }] });
+    const res = await call('PATCH', `/api/answers/${answer.id}`, alice.cookie, { displayValue: 'Yes' });
     expect(res.statusCode).toBe(409);
-    expect(res.json().error).toMatch(/active or awaiting review/i);
+    expect(res.json().error).toMatch(/using this answer/i);
   });
 
   it('will not rename a shared canonical question', async () => {

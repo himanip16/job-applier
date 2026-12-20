@@ -508,8 +508,9 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
 
 /**
  * The popup. This is what happens when the system will not guess: it asks,
- * and (unless you say otherwise) it keeps the answer for every future
- * application.
+ * and keeps the answer for every future application (policy questions are
+ * the opt-in exception). Answers submit through the shared grouped queue,
+ * so other applications blocked on the same question are filled too.
  */
 function QuestionModal({
   applicationId,
@@ -543,7 +544,8 @@ function QuestionModal({
             questionId: q.id,
             fieldId: q.fieldId,
             value: values[q.id] ?? '',
-            remember: remember[q.id] ?? false,
+            // Standard save; policy questions keep their explicit opt-in.
+            remember: q.reason === 'POLICY' ? (remember[q.id] ?? false) : true,
           })),
         }),
       });

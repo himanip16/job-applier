@@ -69,16 +69,24 @@ export function QuestionField({
 
       {renderInput(q, value, onValue)}
 
-      <label className="row small" style={{ marginTop: '.45rem' }}>
-        <input
-          type="checkbox"
-          style={{ width: 'auto' }}
-          checked={remember}
-          onChange={(e) => onRemember(e.target.checked)}
-        />
-        <span className="muted">Save to library for future applications. You can review or edit it in your Answer Library.</span>
-        {saved && <span className="muted" style={{ marginLeft: 'auto' }}>{saved}</span>}
-      </label>
+      {/* Saving to the library is standard; only policy questions opt in. */}
+      {q.reason === 'POLICY' ? (
+        <label className="row small" style={{ marginTop: '.45rem' }}>
+          <input
+            type="checkbox"
+            style={{ width: 'auto' }}
+            checked={remember}
+            onChange={(e) => onRemember(e.target.checked)}
+          />
+          <span className="muted">Save to library for future applications. You can review or edit it in your Answer Library.</span>
+          {saved && <span className="muted" style={{ marginLeft: 'auto' }}>{saved}</span>}
+        </label>
+      ) : (
+        <div className="row small" style={{ marginTop: '.45rem' }}>
+          <span className="muted">Saved to your answer library for future applications.</span>
+          {saved && <span className="muted" style={{ marginLeft: 'auto' }}>{saved}</span>}
+        </div>
+      )}
     </div>
   );
 }

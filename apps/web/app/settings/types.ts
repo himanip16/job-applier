@@ -10,6 +10,8 @@ export interface Setting {
   secret: boolean;
   origin: 'saved' | 'env' | 'unset';
   preview: string;
+  /** Passwords only: length of the saved value, so it can be verified without revealing it. */
+  valueLength?: number;
   set: boolean;
 }
 
@@ -35,6 +37,8 @@ export interface NamedKeySet {
 }
 
 export interface SettingsResponse {
+  /** Email job-site account walls are filled with, shown next to the saved password. */
+  profileEmail: string;
   settings: Setting[];
   namedKeys: Record<Provider, NamedKeySet>;
   effect: Effect;
@@ -54,6 +58,8 @@ export interface SignInCopy {
   title: string;
   body: ReactNode;
   idLabel: string;
+  /** Full placeholder for the ID input; labels alone can't say "email or phone number". */
+  idPlaceholder: string;
   passwordLabel: string;
   saved: string;
   removeConfirm: string;

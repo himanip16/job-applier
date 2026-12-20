@@ -47,6 +47,10 @@ export function registerSettingsRoutes(app: FastifyInstance) {
     const profile = await guard(req, reply);
     if (!profile) return;
     return {
+      // The email job-site account walls are filled with (see authHandlers),
+      // so the settings page can show exactly which address a saved
+      // password will be paired with. Not a secret: it is the user's own.
+      profileEmail: profile.email,
       settings: await Promise.all((Object.keys(EDITABLE_SETTINGS) as SettingKey[]).map((key) => describe(key, profile.id))),
       // Masked: a saved key must never reach the browser in full.
       namedKeys: {
@@ -243,6 +247,11 @@ async function describe(key: SettingKey, profileId: string) {
   const meta = EDITABLE_SETTINGS[key];
   const value = PERSONAL_SETTINGS.has(key) ? await profileSecret(profileId, key) : secret(key, ...(key === 'GEMINI_API_KEY' ? ['GOOGLE_API_KEY'] : []));
   const origin = PERSONAL_SETTINGS.has(key) ? (value ? 'saved' : 'unset') : secretOrigin(key, ...(key === 'GEMINI_API_KEY' ? ['GOOGLE_API_KEY'] : []));
+  const isPassword =
+    key === 'JOB_SITE_PASSWORD' ||
+    key === 'EMAIL_APP_PASSWORD' ||
+    key === 'APPLE_ID_PASSWORD' ||
+    key === 'MICROSOFT_ACCOUNT_PASSWORD';
   return {
     key,
     label: meta.label,
@@ -253,17 +262,16 @@ async function describe(key: SettingKey, profileId: string) {
     // Masked for the secrets; LLM_PROVIDER is not one, and hiding it would
     // just make the page harder to read.
     // Not even four characters of a password.
-    preview:
-      key === 'JOB_SITE_PASSWORD' ||
-      key === 'EMAIL_APP_PASSWORD' ||
-      key === 'APPLE_ID_PASSWORD' ||
-      key === 'MICROSOFT_ACCOUNT_PASSWORD'
-        ? value
-          ? '••••'
-          : ''
-        : meta.secret
-          ? maskSecret(value)
-          : value,
+    preview: isPassword
+      ? value
+        ? '••••'
+        : ''
+      : meta.secret
+        ? maskSecret(value)
+        : value,
+    // Length only: enough for the owner to confirm the saved value is the
+    // one they typed (and not truncated), not enough to reconstruct it.
+    ...(isPassword && value ? { valueLength: value.length } : {}),
     set: Boolean(value),
   };
 }

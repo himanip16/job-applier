@@ -14,7 +14,7 @@ export { openUi5ValueHelp } from './fill/dropdowns.js';
 export { bestOptionForField, bestOption, controlledListId, optionText, slottedOptionRoot } from './fill/options.js';
 export { readShown, verifyFilled } from './fill/readback.js';
 export { attachFile, fileBoxShowsFile } from './fill/upload.js';
-export { workdayPlain } from './fill/workday.js';
+export { workdayPlain, workdayDropdownShown } from './fill/workday.js';
 
 /**
  * Drive one control to a value, whatever it is made of.

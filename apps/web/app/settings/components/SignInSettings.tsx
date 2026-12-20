@@ -73,7 +73,7 @@ export function SavedSignIn({ copy, accountId, password, onChange }: { copy: Sig
         </div>
       ) : (
         <form className={s.inline} onSubmit={save}>
-          {accountId && <input type="email" placeholder={`${copy.idLabel} (blank: profile email)`} value={id} onChange={(event) => setId(event.target.value)} autoComplete="off" spellCheck={false} aria-label={copy.idLabel} />}
+          {accountId && <input type="text" placeholder={copy.idPlaceholder} value={id} onChange={(event) => setId(event.target.value)} autoComplete="off" spellCheck={false} aria-label={copy.idLabel} />}
           <input type="password" placeholder={copy.passwordLabel} value={value} onChange={(event) => setValue(event.target.value)} autoComplete="new-password" spellCheck={false} aria-label={copy.passwordLabel} />
           {password.set && <button type="button" className={`ghost ${s.pill}`} onClick={() => setEditing(false)} disabled={busy}>Cancel</button>}
           <button type="submit" className={`primary ${s.pill}`} disabled={busy || !value.trim()}>{busy ? 'Saving…' : 'Save'}</button>

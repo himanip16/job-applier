@@ -22,6 +22,7 @@ import { captureFilledForm, captureAfterSubmit } from './submissionArtifacts.js'
 import { setAside, markSubmitted, markNeedsHuman, getJobIdForApplication } from './applicationStatus.js';
 import { markLeadApplied } from './leadSync.js';
 import { assertWorker } from '../automation/workerLease.js';
+import { prisma } from '../lib/db.js';
 import { logger } from '../lib/logger.js';
 
 /**
@@ -34,6 +35,33 @@ import { logger } from '../lib/logger.js';
  * reported as needing a human, never as done.
  */
 export { SubmissionBudgetError };
+
+/**
+ * Saved answers this plan was filled from whose bank row has changed (or
+ * been deleted) since the fill. Plan entries carry savedAnswerUpdatedAt
+ * from the resolver; without a stamp the fill predates the guard and
+ * cannot be proven stale, so it is left alone.
+ *
+ * This closes the window answerImpact cannot see: a worker resolves a
+ * step into memory before checkpointing its field plan, so an edit
+ * landing in between leaves no DB trace - but the plan entry written at
+ * fill time still stamps the version it read. Updating Postgres alone
+ * cannot fix a browser already holding the old value, which is why this
+ * runs at the submit boundary, where the click has not happened yet.
+ */
+async function staleSavedAnswers(plan: FieldPlanEntry[], profileId: string): Promise<string[]> {
+  const stamped = plan.filter((p) => p.savedAnswerId && p.savedAnswerUpdatedAt);
+  if (!stamped.length) return [];
+  const ids = [...new Set(stamped.map((p) => p.savedAnswerId!))];
+  const rows = await prisma.answer.findMany({
+    where: { id: { in: ids }, profileId },
+    select: { id: true, updatedAt: true },
+  });
+  const byId = new Map(rows.map((r) => [r.id, r.updatedAt.toISOString()]));
+  return stamped
+    .filter((p) => byId.get(p.savedAnswerId!) !== p.savedAnswerUpdatedAt)
+    .map((p) => p.label);
+}
 
 export async function finishApplication(args: {
   applicationId: string;
@@ -138,6 +166,16 @@ export async function finishApplication(args: {
     )).finally(() => stopWatching.abort());
     if ('manual' in decision) {
       logger.info({ applicationId, detail: decision.manual }, '[submission] User submitted manually in the browser');
+      // The site already has the form; nothing can be un-sent. Record the
+      // divergence so the audit trail does not claim the bank value went in.
+      const staleManual = await staleSavedAnswers(plan, app.profileId);
+      if (staleManual.length) {
+        await bus.emitEvent(
+          applicationId,
+          'WARNING',
+          `A saved answer changed while this form was being filled (${[...new Set(staleManual)].join(', ')}), so the manually submitted form holds the earlier value, not the current answer bank one.`,
+        );
+      }
       abandon(reviewKey(applicationId));
       await recordManualSubmit(applicationId, page, decision.manual, { fields: fillable, answers, companyKey });
       return;
@@ -148,6 +186,28 @@ export async function finishApplication(args: {
       return;
     }
     logger.info({ applicationId }, '[submission] User approved submission');
+  }
+
+  // ---- Freshness guard ------------------------------------------------------
+  //
+  // A saved answer may have been edited between resolving this form and
+  // now (see staleSavedAnswers). The browser still holds the value it was
+  // filled with, so submitting would send the old answer under the user's
+  // name after they deliberately changed it. Hand over instead: the form
+  // stays open with the old value visible for the human to fix.
+  const stale = await staleSavedAnswers(plan, app.profileId);
+  if (stale.length) {
+    const labels = [...new Set(stale)].join(', ');
+    const reason = `A saved answer changed while this form was being filled (${labels}), and the form still holds the old value. Nothing was submitted - check the form, fix that field, then resubmit.`;
+    logger.warn({ applicationId, stale }, '[submission] Saved answer changed during fill; refusing to submit the stale value');
+    await setStatus(applicationId, 'NEEDS_HUMAN', reason, { plan, handoff: 'STALE_SAVED_ANSWER' });
+    if (!config.headless) {
+      await bestEffort(
+        () => page.bringToFront(),
+        { operation: 'bringToFront', entityId: applicationId },
+      );
+    }
+    return;
   }
 
   // ---- Submit ---------------------------------------------------------------

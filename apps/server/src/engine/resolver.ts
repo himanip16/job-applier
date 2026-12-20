@@ -526,6 +526,7 @@ async function resolveWithoutModel(field: FormField, ctx: ResolveContext): Promi
           displayValue: shaped.display,
           source: remembered.how === 'FUZZY' ? 'MEMORY_FUZZY' : 'MEMORY_EXACT',
           savedAnswerId: remembered.answer.id,
+          savedAnswerUpdatedAt: remembered.answer.updatedAt.toISOString(),
           confidence: remembered.how === 'FUZZY' ? remembered.similarity : 1,
           rationale:
             remembered.how === 'FUZZY'

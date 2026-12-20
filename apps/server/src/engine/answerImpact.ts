@@ -23,9 +23,27 @@ export function answerImpact(answer: Answer, applications: Application[]) {
       return row.savedAnswerId === answer.id || (typeof row.label === 'string'
         && normalizeLabel(row.label) === answer.normalizedLabel && /^MEMORY_/.test(String(row.source)));
     })));
-  // A worker may have read this answer without having checkpointed its field
-  // plan yet. Edits wait while a live worker can still submit an older value.
-  const active = applications.filter(app => app.executionOwner !== null || ['PREPARING', 'FILLING', 'SUBMITTING', 'REVIEW'].includes(app.status));
+  // Question-specific: only a MATCHING application that is actively
+  // consuming this answer blocks the edit. Unrelated running applications
+  // never freeze the bank, and matching queued/waiting ones simply receive
+  // the new value (the PATCH rewrites their pending questions).
+  //
+  // Actively consuming means this answer is already recorded for the
+  // application (pending question or checkpointed field-plan MEMORY row -
+  // that is what `matches` means) AND a worker owns it now, or it is in
+  // REVIEW/SUBMITTING where the filled browser form is about to be sent.
+  // A worker-owned QUEUED row is pre-resolve: claiming precedes resolving,
+  // so it will read the edited value when it prepares.
+  //
+  // Residual window: a worker can hold this answer in memory between
+  // resolving a step and checkpointing its plan, invisible here. That
+  // window is closed at the submit boundary instead - the FIELD_PLAN
+  // entry carries savedAnswerUpdatedAt and finishApplication refuses to
+  // submit a value the bank no longer holds (see submission.ts).
+  const active = matches.filter(app =>
+    app.status === 'SUBMITTING' ||
+    app.status === 'REVIEW' ||
+    (app.executionOwner !== null && ['PREPARING', 'FILLING'].includes(app.status)));
   const queued = matches.filter(app => app.status === 'QUEUED' && !active.includes(app));
   const waiting = matches.filter(app => app.status !== 'QUEUED' && !active.includes(app) && !app.reconciliationRequired);
   return { queued: queued.length, waiting: waiting.length, inProgress: active.length,
