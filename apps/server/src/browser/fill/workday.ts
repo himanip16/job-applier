@@ -1,7 +1,8 @@
 import type { Locator, Page } from 'playwright';
 import { normalizeLabel, type FormField } from '@ja/shared';
-import { FIELD_TIMEOUT_MS, FillError, OPTION_TIMEOUT_MS, cssEscape } from './common.js';
+import { FIELD_TIMEOUT_MS, FillError, OPTION_TIMEOUT_MS, cssEscape, DROPDOWN_MAX_RETRIES, DROPDOWN_POST_SELECT_WAIT_MS, DROPDOWN_VERIFICATION_ATTEMPTS, DROPDOWN_VERIFICATION_INTERVAL_MS } from './common.js';
 import { bestOption, controlledListId, optionText, showsChosenOption, slottedOptionRoot } from './options.js';
+import { openDropdownWithStrategies, waitForListbox, verifySelection } from './dropdownHelpers.js';
 
 /**
  * Workday's search-and-pick box (`data-uxi-widget-type="selectinput"`): type,
@@ -255,58 +256,80 @@ export async function fillWorkdayDropdown(page: Page, field: FormField, want: st
 
   const seen: string[] = [];
   const roots = await dropdownRoots(page, button);
-  const expanded = async () => button.getAttribute('aria-expanded').catch(() => null);
 
   let hit: { label: string; locator: Locator } | null = null;
-  try {
-    if ((await expanded()) !== 'true') await button.click({ timeout: FIELD_TIMEOUT_MS });
-    hit = await pollDropdown(page, roots, field, want, seen, 2_500);
-    if (!hit && (await expanded()) !== 'true') {
-      await button.press('ArrowDown').catch(() => {});
-      hit = await pollDropdown(page, roots, field, want, seen, 1_500);
-    }
-    if (!hit) {
-      const search = await dropdownSearchBox(page, button);
-      if (search) {
-        const queries = [want, want.split(/[\s,(]/)[0] ?? want].filter((q, i, all) => q && all.indexOf(q) === i);
-        for (const query of queries) {
-          await search.fill('').catch(() => {});
-          await search.type(query.slice(0, 40), { delay: 15 }).catch(() => {});
-          hit = await pollDropdown(page, roots, field, want, seen, 4_000);
-          if (hit) break;
+  let lastError: Error | null = null;
+
+  // Retry with different strategies
+  for (let attempt = 0; attempt < DROPDOWN_MAX_RETRIES && !hit; attempt++) {
+    try {
+      // Strategy 1: Try multiple opening methods
+      const { opened, strategy } = await openDropdownWithStrategies(page, button);
+      if (!opened && attempt === 0) {
+        // First attempt failed to open, continue to next strategy
+        lastError = new Error(`Dropdown did not open with strategy: ${strategy}`);
+        continue;
+      }
+
+      // Wait for listbox to appear with exponential backoff
+      const listboxAppeared = await waitForListbox(page, roots);
+      if (!listboxAppeared && attempt === 0) {
+        lastError = new Error('Listbox did not appear after opening dropdown');
+        continue;
+      }
+
+      // Strategy 2: Poll for options
+      hit = await pollDropdown(page, roots, field, want, seen, 2_500);
+
+      // Strategy 3: Try search box if direct poll failed
+      if (!hit) {
+        const search = await dropdownSearchBox(page, button);
+        if (search) {
+          const queries = [want, want.split(/[\s,(]/)[0] ?? want].filter((q, i, all) => q && all.indexOf(q) === i);
+          for (const query of queries) {
+            await search.fill('').catch(() => {});
+            await search.type(query.slice(0, 40), { delay: 15 }).catch(() => {});
+            hit = await pollDropdown(page, roots, field, want, seen, 4_000);
+            if (hit) break;
+          }
         }
       }
+
+      // If we found an option, try clicking it with verification
+      if (hit) {
+        await hit.locator.click({ timeout: FIELD_TIMEOUT_MS });
+        await page.waitForTimeout(DROPDOWN_POST_SELECT_WAIT_MS);
+
+        // Verify selection using multiple methods
+        const verification = await verifySelection(
+          page,
+          button,
+          want,
+          DROPDOWN_VERIFICATION_ATTEMPTS,
+          DROPDOWN_VERIFICATION_INTERVAL_MS,
+        );
+
+        if (verification.success) {
+          await page.keyboard.press('Escape').catch(() => {});
+          return;
+        }
+
+        // Selection didn't stick, try again
+        hit = null;
+        lastError = new Error(`Selection verification failed: ${verification.method}`);
+      }
+    } catch (err) {
+      lastError = err as Error;
+      // Wait before retry
+      await page.waitForTimeout(300);
     }
-  } finally {
-    await page.evaluate(() => document.querySelectorAll('[data-ja-wb-search]').forEach((n) => n.removeAttribute('data-ja-wb-search'))).catch(() => {});
   }
 
-  if (!hit) {
-    await page.keyboard.press('Escape').catch(() => {});
-    throw new FillError(
-      `Could not find option "${want}" for ${field.label}${seen.length ? ` (saw: ${seen.slice(0, 8).join(', ')})` : ''}`,
-      field,
-      true,
-      seen,
-    );
-  }
-
-  await hit.locator.click({ timeout: FIELD_TIMEOUT_MS });
-  // The menu closes and the button commits; give the commit a moment, then
-  // read it back the way a person would before calling it done.
-  const deadline = Date.now() + 2_500;
-  let shown = '';
-  do {
-    shown = await shownNow();
-    if (shown === normalizeLabel(want) || shown === normalizeLabel(hit.label) || showsChosenOption(field, want, shown)) {
-      await page.keyboard.press('Escape').catch(() => {});
-      return;
-    }
-    await page.waitForTimeout(200);
-  } while (Date.now() < deadline);
+  await page.evaluate(() => document.querySelectorAll('[data-ja-wb-search]').forEach((n) => n.removeAttribute('data-ja-wb-search'))).catch(() => {});
   await page.keyboard.press('Escape').catch(() => {});
+
   throw new FillError(
-    `Picked "${hit.label}" for ${field.label}, but the dropdown did not take it${shown ? ` (shows: ${shown})` : ''}`,
+    `Could not find option "${want}" for ${field.label}${seen.length ? ` (saw: ${seen.slice(0, 8).join(', ')})` : ''}${lastError ? ` - ${lastError.message}` : ''}`,
     field,
     true,
     seen,

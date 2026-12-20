@@ -4,6 +4,16 @@ import type { FormField } from '@ja/shared';
 export const FIELD_TIMEOUT_MS = 10_000;
 export const OPTION_TIMEOUT_MS = 5_000;
 
+// Dropdown handling configuration
+export const DROPDOWN_OPEN_STRATEGIES = ['click', 'arrowDown', 'space', 'focusType'] as const;
+export const DROPDOWN_POLL_INITIAL_MS = 100;
+export const DROPDOWN_POLL_MAX_MS = 3_000;
+export const DROPDOWN_POLL_BACKOFF = 1.5;
+export const DROPDOWN_MAX_RETRIES = 3;
+export const DROPDOWN_POST_SELECT_WAIT_MS = 300;
+export const DROPDOWN_VERIFICATION_ATTEMPTS = 5;
+export const DROPDOWN_VERIFICATION_INTERVAL_MS = 150;
+
 export class FillError extends Error {
   constructor(
     message: string,

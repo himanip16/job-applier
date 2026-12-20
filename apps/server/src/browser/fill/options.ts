@@ -1,6 +1,6 @@
 import type { Locator, Page } from 'playwright';
 import { countryFromText, normalizeLabel, type FormField } from '@ja/shared';
-import { OPTION_TIMEOUT_MS } from './common.js';
+import { OPTION_TIMEOUT_MS, DROPDOWN_POLL_INITIAL_MS, DROPDOWN_POLL_MAX_MS, DROPDOWN_POLL_BACKOFF } from './common.js';
 
 /**
  * Did the control end up on the option we asked for, even though it does not
@@ -211,11 +211,22 @@ export async function waitForOption(page: Page, field: FormField, want: string, 
         ? page.locator(`[id="${controls}"]`)
         : page;
   const options = container.locator(controls ? OWNED_OPTION : OPTION);
-  try {
-    await options.first().waitFor({ state: 'visible', timeout: OPTION_TIMEOUT_MS });
-  } catch {
-    return null;
+
+  // Use exponential backoff for waiting for options to appear
+  let currentDelay = DROPDOWN_POLL_INITIAL_MS;
+  const pollDeadline = Date.now() + DROPDOWN_POLL_MAX_MS;
+  let optionsVisible = false;
+
+  while (Date.now() < pollDeadline && !optionsVisible) {
+    try {
+      await options.first().waitFor({ state: 'visible', timeout: currentDelay });
+      optionsVisible = true;
+    } catch {
+      currentDelay = Math.min(currentDelay * DROPDOWN_POLL_BACKOFF, 500);
+    }
   }
+
+  if (!optionsVisible) return null;
 
   // The first list shown is not always the answer to what was typed. Search-
   // as-you-type lists (Rippling's Location, a places lookup) are still showing

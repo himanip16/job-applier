@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { matchCanonical, normalizeLabel, vectorize, cosine, optionsCompatible } from '@ja/shared';
+import { matchCanonical, normalizeLabel, vectorize, cosine, optionsCompatible, type FieldOption } from '@ja/shared';
 import { matchOption, findDeclineOption } from '../src/engine/optionMatch.js';
 
 describe('canonical question matching', () => {
@@ -37,6 +37,13 @@ describe('canonical question matching', () => {
     expect(matchCanonical('What excites you about this opportunity?')?.perCompany).toBe(true);
     // A plain factual question must not be marked per-company.
     expect(matchCanonical('What is your notice period?')?.perCompany).toBeFalsy();
+  });
+
+  it('flags referral and source questions as per-company', () => {
+    expect(matchCanonical('How did you hear about this role?')?.perCompany).toBe(true);
+    expect(matchCanonical('Where did you hear about us?')?.perCompany).toBe(true);
+    expect(matchCanonical('Were you referred by anyone at this company?')?.perCompany).toBe(true);
+    expect(matchCanonical('Who referred you?')?.perCompany).toBe(true);
   });
 
   it('returns nothing for a question it does not know, rather than a bad guess', () => {
@@ -87,6 +94,29 @@ describe('option compatibility', () => {
   it('lets stored free text be typed into anything', () => {
     expect(optionsCompatible(null, [{ label: 'Yes' }])).toBe(true);
     expect(optionsCompatible([{ label: 'Yes' }], undefined)).toBe(true);
+  });
+
+  it('refuses to reuse an answer value that cannot be mapped onto new options', () => {
+    // "Samsara Careers Site" exists in Samsara's options but not PayPal's
+    const samsaraOptions = [{ label: 'Samsara Careers Site' }, { label: 'LinkedIn' }, { label: 'Referral' }];
+    const paypalOptions = [{ label: 'LinkedIn' }, { label: 'Referral' }, { label: 'Indeed' }];
+
+    // The option sets are compatible (they overlap)
+    expect(optionsCompatible(samsaraOptions, paypalOptions)).toBe(true);
+
+    // But the specific value "Samsara Careers Site" cannot be mapped onto PayPal's options
+    const m = matchOption('Samsara Careers Site', paypalOptions);
+    expect(m === null || m.score < 0.7).toBe(true);
+  });
+
+  it('allows reuse when the value can be mapped onto new options', () => {
+    const storedOptions = [{ label: 'LinkedIn' }, { label: 'Referral' }];
+    const newOptions = [{ label: 'LinkedIn' }, { label: 'Referral' }, { label: 'Indeed' }];
+
+    // The value "LinkedIn" can be mapped onto the new options
+    const m = matchOption('LinkedIn', newOptions);
+    expect(m).not.toBeNull();
+    expect(m!.score).toBeGreaterThanOrEqual(0.7);
   });
 });
 

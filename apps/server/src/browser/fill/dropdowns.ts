@@ -1,8 +1,9 @@
 import type { Locator, Page } from 'playwright';
 import { normalizeLabel, type FormField } from '@ja/shared';
-import { FIELD_TIMEOUT_MS, FillError, OPTION_TIMEOUT_MS } from './common.js';
+import { FIELD_TIMEOUT_MS, FillError, OPTION_TIMEOUT_MS, DROPDOWN_MAX_RETRIES, DROPDOWN_POST_SELECT_WAIT_MS, DROPDOWN_VERIFICATION_ATTEMPTS, DROPDOWN_VERIFICATION_INTERVAL_MS } from './common.js';
 import { bestOptionForField, waitForOption } from './options.js';
 import { verifyFilled } from './readback.js';
+import { openDropdownWithStrategies, waitForListbox, verifySelection } from './dropdownHelpers.js';
 
 /**
  * select2 (Amazon's applicant forms): a hidden <select> with a drawn box

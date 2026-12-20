@@ -284,6 +284,7 @@ export const CANONICAL_QUESTIONS: CanonicalQuestion[] = [
     key: 'history.referral',
     prompt: 'Were you referred by anyone at this company?',
     kind: 'TEXT',
+    perCompany: true,
     // Not "referred to as": F5's "Have you ever worked for F5 (... collectively
     // referred to as the "F5 Networks Group")?" was answered with your referral.
     patterns: [/referr?(ed|al)\b(?!\s+to\s+as\b)/i, /who referred you/i, /know anyone (who works|at)/i],
@@ -292,6 +293,7 @@ export const CANONICAL_QUESTIONS: CanonicalQuestion[] = [
     key: 'history.source',
     prompt: 'How did you hear about this role?',
     kind: 'TEXT',
+    perCompany: true,
     patterns: [/how did you (hear|find out|learn) about/i, /where did you (hear|find)/i, /source/i],
   },
   {

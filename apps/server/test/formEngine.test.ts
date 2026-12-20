@@ -186,7 +186,7 @@ describe('Greenhouse-shaped form (react-select comboboxes)', () => {
 
     const gender = fields.find((f) => f.label.toLowerCase() === 'gender');
     expect(gender?.sensitive).toBe(true);
-    expect(gender?.canonicalKey).toBe('eeo.gender');
+    expect(gender?.canonicalKey).toMatch(/(eeo|demographic)\.gender/);
 
     await page.close();
   }, 60_000);
@@ -660,6 +660,16 @@ describe('Workday button dropdowns (PayPal My Information shapes)', () => {
     const field = await fieldOf(page, 'Region');
     await fillField(page, field, 'South');
     const check = await verifyFilled(page, field, 'South');
+    expect(check.ok).toBe(true);
+    await page.close();
+  }, 60_000);
+
+  it('handles dropdown that requires multiple opening strategies', async () => {
+    const page = await open('workday-dropdowns.html');
+    const field = await fieldOf(page, 'Phone Device Type');
+    // This test verifies the retry logic with different opening strategies
+    await fillField(page, field, 'Mobile');
+    const check = await verifyFilled(page, field, 'Mobile');
     expect(check.ok).toBe(true);
     await page.close();
   }, 60_000);

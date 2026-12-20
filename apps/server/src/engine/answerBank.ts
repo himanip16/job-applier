@@ -7,11 +7,39 @@ import {
   type SparseVector,
   type FieldOption,
 } from '@ja/shared';
+import { matchOption } from './optionMatch.js';
 
 export interface BankMatch {
   answer: Answer;
   similarity: number;
   how: 'CANONICAL' | 'EXACT' | 'FUZZY';
+}
+
+/**
+ * Check if a stored answer value can be mapped onto the current field's options.
+ * This is stricter than optionsCompatible - it validates the actual stored value,
+ * not just that the option sets overlap.
+ */
+function valueMappableToOptions(
+  storedValue: unknown,
+  storedOptions: FieldOption[] | null,
+  incomingOptions: FieldOption[] | undefined,
+  fieldLabel?: string,
+): boolean {
+  // Free text fields or fields without options can accept anything
+  if (!incomingOptions || incomingOptions.length === 0) return true;
+  if (!storedOptions || storedOptions.length === 0) return true;
+
+  // For boolean or simple text values, try to map them
+  const values = Array.isArray(storedValue) ? storedValue : [storedValue];
+  for (const v of values) {
+    if (typeof v !== 'string') continue;
+    // Try to match this value against the incoming options
+    const match = matchOption(v, incomingOptions, fieldLabel);
+    // If we can't find a match with score >= 0.7, the value isn't mappable
+    if (!match || match.score < 0.7) return false;
+  }
+  return true;
 }
 
 /**
@@ -63,7 +91,11 @@ export async function findAnswer(args: {
       where: { profileId: args.profileId, canonicalKey: args.canonicalKey, ...scopeFilter },
       orderBy: [{ source: 'asc' }, { updatedAt: 'desc' }],
     });
-    const usable = hits.find((a) => legacy(a) && optionsCompatible(a.options as FieldOption[] | null, args.options));
+    const usable = hits.find((a) =>
+      legacy(a) &&
+      optionsCompatible(a.options as FieldOption[] | null, args.options) &&
+      valueMappableToOptions(a.value, a.options as FieldOption[] | null, args.options, args.label)
+    );
     if (usable) return { answer: usable, similarity: 1, how: 'CANONICAL' };
   }
 
@@ -76,9 +108,15 @@ export async function findAnswer(args: {
   if (usableExact) return { answer: usableExact, similarity: 1, how: 'EXACT' };
   if (exactOnly) return null;
   // The same question with a different option set (a new employer's dropdown
-  // has other entries). Return it anyway: the caller shapes the stored value
-  // onto this form's options and falls through if it cannot be mapped.
-  if (sameWording.length) return { answer: sameWording[0]!, similarity: 0.9, how: 'EXACT' };
+  // has other entries). Only return it if the stored value can be mapped onto
+  // the new options. This prevents returning "Samsara Careers Site" for PayPal
+  // where that option doesn't exist.
+  if (sameWording.length) {
+    const best = sameWording[0]!;
+    if (valueMappableToOptions(best.value, best.options as FieldOption[] | null, args.options, args.label)) {
+      return { answer: best, similarity: 0.9, how: 'EXACT' };
+    }
+  }
 
   // Fuzzy: brute-force cosine over the profile's bank. An individual's bank is
   // a few hundred rows at most, so this needs no vector index or second
@@ -91,6 +129,8 @@ export async function findAnswer(args: {
   for (const a of all) {
     if (!legacy(a)) continue;
     if (!optionsCompatible(a.options as FieldOption[] | null, args.options)) continue;
+    // Additionally validate that the stored value can be mapped onto the new options
+    if (!valueMappableToOptions(a.value, a.options as FieldOption[] | null, args.options, args.label)) continue;
     const sim = cosine(target, a.vector as SparseVector);
     if (sim >= args.threshold && (!best || sim > best.similarity)) {
       best = { answer: a, similarity: sim, how: 'FUZZY' };
